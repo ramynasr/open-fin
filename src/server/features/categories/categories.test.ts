@@ -2,6 +2,7 @@ import { eq } from 'drizzle-orm';
 import { beforeEach, describe, expect, it } from 'vitest';
 import {
   categories,
+  importBatches,
   payees,
   plannedItems,
   rules,
@@ -267,6 +268,7 @@ describe('moving', () => {
 });
 
 describe('deleting', () => {
+  const deletedAt = '2026-03-11T00:00:00Z';
   const remove = (id: string, body: object = {}) => call('DELETE', `/${id}`, body);
 
   it('needs no more than a word when nothing uses it', async () => {
@@ -294,7 +296,8 @@ describe('deleting', () => {
       .run();
     db.insert(plannedItems).values({ categoryId: old, target: 1, startMonth: '2026-01' }).run();
     const uses = { transactions: 1, payees: 1, rules: 1, trackers: 1, planned: 1, savedFilters: 1 };
-    const usage: Usage = { ...uses, savedReports: 1, recurring: 0, refunds: 0, notifications: 0 };
+    const none = { inBin: 0, recurring: 0, refunds: 0, notifications: 0 };
+    const usage: Usage = { ...uses, savedReports: 1, ...none };
     expect((await call('GET', `/${old}/usage`)).body).toEqual(usage);
     expect(await remove(old)).toMatchObject({
       status: 409,
@@ -390,12 +393,80 @@ describe('deleting', () => {
     const system = addCategory(db, 'Transfers', { kind: 'transfer', systemKey: 'transfer' }).id;
     const moves = addCategory(db, 'Moves', { kind: 'transfer' }).id;
     const { id } = spend(moves);
-    updateTransactions(db, [id], { deletedAt: '2026-03-11T00:00:00Z' }, 'manual');
-    expect((await call('GET', `/${moves}/usage`)).body.transactions).toBe(0);
-    expect((await remove(moves)).status).toBe(204);
+    updateTransactions(db, [id], { deletedAt }, 'manual');
+    const codes = [];
+    for (const body of [{}, { replacementId: null, inBin: 1 }]) {
+      codes.push((await remove(moves, body)).body.error.code);
+    }
+    expect(codes).toEqual(['in_use', 'transfer_needed']);
+    expect((await remove(moves, { replacementId: system, inBin: 1 })).status).toBe(204);
     updateTransactions(db, [id], { deletedAt: null }, 'manual');
     expect(categoryOf(id)).toBe(system);
     expect(reportTotals()).toEqual([]);
+  });
+
+  it('leaves the rows of an import that is not saved yet transfers', async () => {
+    const system = addCategory(db, 'Transfers', { kind: 'transfer', systemKey: 'transfer' }).id;
+    const moves = addCategory(db, 'Moves', { kind: 'transfer' }).id;
+    const preview = (categoryId: string) => ({ rows: [{ draft: { categoryId } }] });
+    db.insert(importBatches)
+      .values({ source: 'file', status: 'preview', preview: preview(moves) })
+      .run();
+    expect((await remove(moves)).status).toBe(204);
+    expect(db.select().from(importBatches).get()?.preview).toEqual(preview(system));
+  });
+
+  describe('one that only transactions in the bin have', () => {
+    let [old, next, one, split] = ['', '', '', ''];
+    beforeEach(() => {
+      [old, next] = [addCategory(db, 'Takeout').id, addCategory(db, 'Dining').id];
+      const parts = [
+        { amount: -200, categoryId: old },
+        { amount: -100, categoryId: old },
+        { amount: -100, categoryId: next },
+      ];
+      one = spend(old).id;
+      split = addTransaction(db, { accountId, amount: -400, parts }).id;
+      updateTransactions(db, [one, split], { deletedAt }, 'manual');
+    });
+    /** The category of the one, and of the parts of the split, once they are restored. */
+    const restored = async () => {
+      const restore = requester(app, '/api/transactions');
+      const answer = await restore('POST', '/bulk/restore', { ids: [one, split] });
+      expect(answer.body.changed).toBe(2);
+      const isPart = eq(transactions.parentId, split);
+      const parts = db.select().from(transactions).where(isPart).orderBy(transactions.id).all();
+      return [categoryOf(one), ...parts.map(({ categoryId }) => categoryId)];
+    };
+
+    it('stays until the owner was told of them and chose what they get', async () => {
+      expect((await call('GET', `/${old}/usage`)).body).toMatchObject({
+        ...{ transactions: 0, inBin: 2 },
+      });
+      const early = [{}, { inBin: 2 }, { replacementId: null }, { replacementId: next, inBin: 1 }];
+      for (const body of early) {
+        expect(await remove(old, body)).toMatchObject({
+          status: 409,
+          body: { error: { code: 'in_use' } },
+        });
+      }
+      expect(await restored()).toEqual([old, old, old, next]);
+    });
+
+    it('gives them the one that takes its place', async () => {
+      expect((await remove(old, { replacementId: next, inBin: 2 })).status).toBe(204);
+      expect(await restored()).toEqual([next, next, next, next]);
+    });
+
+    it('leaves them without one when the owner chose that', async () => {
+      expect((await remove(old, { replacementId: null, inBin: 2 })).status).toBe(204);
+      expect(await restored()).toEqual([null, null, null, next]);
+    });
+
+    it('takes them along in a merge', async () => {
+      expect((await call('POST', `/${old}/merge`, { toId: next })).status).toBe(204);
+      expect(await restored()).toEqual([next, next, next, next]);
+    });
   });
 
   describe('a parent', () => {

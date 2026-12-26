@@ -66,6 +66,21 @@ describe('ids of the bank', () => {
     expect(compare([id('1')], [], { tombstones })).toEqual(['deleted']);
   });
 
+  it('tell an equal purchase that is gone from one that was added again, once both have posted', () => {
+    const externalIds = ['a|1', 'a|2'];
+    const again = known('x', '1', { externalIds, formerIds: ['w'] });
+    expect(compare([id('1'), id('2')], [again])).toEqual(['duplicate x', 'deleted']);
+    // A bank gives a row another id when it posts, so these can be one.
+    const pending = { pending: true };
+    for (const rows of [
+      [id('1'), id('2', pending)],
+      [id('1', pending), id('2')],
+      [id('1', pending), id('2', pending)],
+    ]) {
+      expect(compare(rows, [again])).toEqual(['duplicate x', 'duplicate x']);
+    }
+  });
+
   it('say so when a row is skipped for them alone', () => {
     const later = { date: '2026-04-10' };
     expect(compare([id('1', later)], [known('x', '1')])).toEqual(['duplicate x id_reused']);

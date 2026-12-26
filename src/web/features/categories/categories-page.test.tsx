@@ -415,6 +415,22 @@ describe('deleting', () => {
     await waitFor(() => expect(changes).toMatchObject([{ body: { replacementId: null } }]));
   });
 
+  it('says in what category the transactions in the bin come back', async () => {
+    const changes = open({ inBin: 2 });
+    await act('Fuel', 'Delete…');
+    expect(await screen.findByText('Used by 2 transactions in the bin.')).toBeTruthy();
+    expect(screen.queryByText(/come back/), 'not chosen yet').toBeNull();
+    const text = '2 transactions in the bin come back';
+    await choose(/^Use this instead/, /^Uncategorised/);
+    expect(await screen.findByText(`${text} without a category if you restore them.`)).toBeTruthy();
+    await choose(/^Use this instead/, /^Groceries/);
+    expect(await screen.findByText(`${text} in Groceries if you restore them.`)).toBeTruthy();
+    press('Delete category');
+    await waitFor(() =>
+      expect(changes).toMatchObject([{ body: { replacementId: groceries, inBin: 2 } }]),
+    );
+  });
+
   it('does not say that a plan loses what stays under the replacement', async () => {
     open({ planned: 1 });
     await act('Groceries', 'Delete…');

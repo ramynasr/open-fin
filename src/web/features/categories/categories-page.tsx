@@ -24,7 +24,7 @@ import { seriesColor } from '@/web/lib/chart-colors';
 import { kindLabels } from '@/web/lib/kind-labels';
 import { plural } from '@/web/lib/plural';
 import { type DialogProps, useDialogs, useRecordChange } from '../records/changes';
-import { DeleteDialog, MergeDialog } from '../records/dialogs';
+import { comesBack, DeleteDialog, MergeDialog } from '../records/dialogs';
 import { ListSearch, NoMatches, SearchNote } from '../records/list-search';
 import { isFocusFree, RowAction, RowMenu, UsageLink } from '../records/parts';
 import { categoriesQuery, useMerge } from './api';
@@ -554,8 +554,9 @@ function DeleteCategory({
           offers={(other) => !tree.whyNot(id, 'replace', other.id)}
         />
       )}
-      consequence={({ planned }, replacementId) => {
+      consequence={({ planned, inBin }, replacementId) => {
         const left = leftBy(replacementId);
+        const instead = tree.byId.get(replacementId ?? '');
         return (
           <>
             {children.length > 0 && (
@@ -567,11 +568,14 @@ function DeleteCategory({
                 {left.length > 3 ? 'what is under it' : listNames(left)}.
               </p>
             )}
+            {inBin > 0 && replacementId && (
+              <p>{comesBack(inBin, instead ? `in ${instead.name}` : 'without a category')}</p>
+            )}
           </>
         );
       }}
-      remove={(replacementId) =>
-        send(api.categories[':id'].$delete({ param: { id }, json: { replacementId } }))
+      remove={(replacementId, { inBin }) =>
+        send(api.categories[':id'].$delete({ param: { id }, json: { replacementId, inBin } }))
       }
     />
   );

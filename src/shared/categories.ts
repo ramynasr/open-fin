@@ -35,8 +35,13 @@ export const categoryPlace = z.strictObject({
 });
 export type CategoryPlace = z.infer<typeof categoryPlace>;
 
-/** What takes the place of a deleted category: another one, or null for none. */
-export const categoryDelete = z.strictObject({ replacementId: idSchema.nullable().optional() });
+export const categoryDelete = z.strictObject({
+  /** What takes its place: another one, or null for none. */
+  replacementId: idSchema.nullable().optional(),
+  /** As in `recordDelete`. */
+  inBin: z.int().min(0).default(0),
+});
+export type CategoryDelete = z.input<typeof categoryDelete>;
 export const categoryMerge = z.strictObject({ toId: idSchema });
 
 /** As in the reference data, which gives the colour and `hidden` that count. */

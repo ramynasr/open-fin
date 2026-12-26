@@ -1,7 +1,8 @@
 import type { Page } from '@playwright/test';
 import { closeDatabase, openDatabase } from '../src/db/client';
+import { accounts } from '../src/db/schema';
 import { ledgerLines } from '../src/server/lib/ledger';
-import { addPayee } from '../src/server/lib/testing';
+import { addCategory, addPayee, addTransaction } from '../src/server/lib/testing';
 import type { Reference } from '../src/shared/reference';
 import { changeDatabase } from './register';
 import { expect, test } from './test';
@@ -156,6 +157,29 @@ test('a category in use is only deleted once another takes its place', async ({
   expect(linesIn(freshApp.databasePath, to).toSorted()).toEqual(lines.toSorted());
   await usage(page, 'Dining').click();
   await expect(page).toHaveURL(`${freshApp.url}/transactions?category=${to}`);
+});
+
+test('a category that only the bin has asks what those transactions get', async ({
+  page,
+  freshApp,
+}) => {
+  changeDatabase(freshApp.databasePath, (db) => {
+    const categoryId = addCategory(db, 'QA Binned').id;
+    const accountId = db.select().from(accounts).get()?.id ?? '';
+    const deletedAt = '2026-03-11T10:00:00.000Z';
+    addTransaction(db, { accountId, categoryId, date: '2026-03-10', deletedAt, amount: -500 });
+  });
+  await open(page, freshApp.url);
+  await act(page, 'QA Binned', 'Delete…');
+  const question = page.getByRole('dialog', { name: 'Delete QA Binned?' });
+  await expect(question).toContainText('Used by 1 transaction in the bin.');
+  await pick(page, /^Use this instead: /, 'dining', /^Dining/);
+  await expect(question).toContainText(
+    '1 transaction in the bin comes back in Dining if you restore it.',
+  );
+  await question.getByRole('button', { name: 'Delete category' }).press('Enter');
+  await expect(question).toHaveCount(0);
+  await expect(actions(page, 'QA Binned')).toHaveCount(0);
 });
 
 test('a system category cannot be deleted', async ({ page, app }) => {

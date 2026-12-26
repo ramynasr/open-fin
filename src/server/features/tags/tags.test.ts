@@ -1,5 +1,13 @@
-import { beforeEach, expect, it } from 'vitest';
-import { rules, savedFilters, tags, trackers } from '../../../db/schema/index.ts';
+import { eq } from 'drizzle-orm';
+import { beforeEach, describe, expect, it } from 'vitest';
+import {
+  rules,
+  savedFilters,
+  tags,
+  trackers,
+  transactions,
+  transactionTags,
+} from '../../../db/schema/index.ts';
 import {
   addAccount,
   addTag,
@@ -69,7 +77,7 @@ it('counts each transaction once, and deleted ones not at all', async () => {
     [unused.name, 0],
     ['Trip', 2],
   ]);
-  expect((await call('GET', `/${trip}/usage`)).body.transactions).toBe(2);
+  expect((await call('GET', `/${trip}/usage`)).body).toMatchObject({ transactions: 2, inBin: 2 });
 });
 
 it('renames and colours', async () => {
@@ -119,4 +127,52 @@ it('deletes a tag and leaves its transactions', async () => {
   expect(await counts()).toEqual([]);
   expect(db.query.transactions.findFirst().sync()).toMatchObject({ id: transaction.id });
   expect(db.select().from(rules).get()?.actions).toEqual({ addTagIds: [], reviewed: true });
+});
+
+describe('a tag that only transactions in the bin have', () => {
+  let tagId: string;
+  let ids: string[];
+  /** One on the whole, and one on two parts of a split. */
+  beforeEach(() => {
+    tagId = addTag(db, 'Binned').id;
+    const part = { amount: -200, tagIds: [tagId] };
+    ids = [
+      spend(tagId).id,
+      addTransaction(db, { accountId, amount: -400, parts: [part, part] }).id,
+    ];
+    updateTransactions(db, ids, { deletedAt: '2026-03-11T10:00:00.000Z' }, 'manual');
+  });
+  /** The tags of all that is there once they are restored. */
+  const restored = async () => {
+    const restore = requester(app, '/api/transactions');
+    expect((await restore('POST', '/bulk/restore', { ids })).body.changed).toBe(2);
+    return db
+      .select({ tagId: transactionTags.tagId })
+      .from(transactionTags)
+      .innerJoin(transactions, eq(transactions.id, transactionTags.transactionId))
+      .all()
+      .map((row) => row.tagId);
+  };
+
+  it.each(['', '?inBin=1'])('is not deleted with “%s” before that was said', async (query) => {
+    expect(await call('DELETE', `/${tagId}${query}`)).toMatchObject({
+      status: 409,
+      body: { error: { code: 'in_use' } },
+    });
+    expect(await restored()).toEqual([tagId, tagId, tagId]);
+  });
+
+  it('is deleted once it was, and they come back without it', async () => {
+    expect((await call('GET', `/${tagId}/usage`)).body).toMatchObject({
+      ...{ transactions: 0, inBin: 2 },
+    });
+    expect((await call('DELETE', `/${tagId}?inBin=2`)).status).toBe(204);
+    expect(await restored()).toEqual([]);
+  });
+
+  it('takes them along into another tag', async () => {
+    const other = addTag(db, 'Other').id;
+    expect((await call('POST', '/merge', { fromIds: [tagId], toId: other })).status).toBe(204);
+    expect(await restored()).toEqual([other, other, other]);
+  });
 });

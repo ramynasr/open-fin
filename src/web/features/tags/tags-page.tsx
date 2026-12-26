@@ -6,9 +6,10 @@ import { Button } from '@/web/components/ui/button';
 import { api, send } from '@/web/lib/api';
 import { seriesColor } from '@/web/lib/chart-colors';
 import { useDialogs } from '../records/changes';
+import { comesBack } from '../records/dialogs';
 import { Dot } from '../records/parts';
 import { RecordList } from '../records/record-list';
-import { mergeTags, tagsQuery } from './api';
+import { deleteTag, mergeTags, tagsQuery } from './api';
 import { TagForm } from './tag-form';
 
 export function TagsPage() {
@@ -37,11 +38,11 @@ export function TagsPage() {
         columns={noColumns}
         filterFor={(id) => ({ tagIds: [id] })}
         usage={(id) => send(api.tags[':id'].usage.$get({ param: { id } }))}
-        remove={(id) => send(api.tags[':id'].$delete({ param: { id } }))}
+        remove={deleteTag}
         merge={mergeTags}
         picker={(target, offers) => <SingleTagPicker label="Tag" {...target} offers={offers} />}
         form={(tag, dialog) => <TagForm tag={tag} {...dialog} />}
-        consequence={({ transactions, rules }) => (
+        consequence={({ transactions, inBin, rules }) => (
           <>
             {transactions > 0 && (
               <p>
@@ -49,6 +50,7 @@ export function TagsPage() {
                 this tag.
               </p>
             )}
+            {inBin > 0 && <p>{comesBack(inBin, 'without this tag')}</p>}
             {rules > 0 && <p>Rules that add this tag stop doing so. What else they do stays.</p>}
           </>
         )}

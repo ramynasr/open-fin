@@ -11,6 +11,7 @@ import {
 } from '../../db/schema/index.ts';
 import { nameKey } from '../../shared/names.ts';
 import type { Usage } from '../../shared/records.ts';
+import { fail } from './errors.ts';
 import { byNameKey } from './names.ts';
 import { holdsId, readableRules, rulesForPayee, type StoredUse, storedIds } from './reassign.ts';
 
@@ -18,6 +19,11 @@ const parent = alias(transactions, 'parent');
 /** A part of a split stands for the whole transaction. */
 const transactionId = sql<string>`coalesce(${transactions.parentId}, ${transactions.id})`;
 const isLive = and(isNull(transactions.deletedAt), isNull(parent.deletedAt));
+/** The bin has whole transactions, and their parts come back with them. */
+const isInBin = or(
+  and(isNull(transactions.parentId), isNotNull(transactions.deletedAt)),
+  isNotNull(parent.deletedAt),
+);
 
 /** The categories of each transaction: one for each, or those of the parts of a split. */
 export const transactionsByCategory = (db: Db) =>
@@ -122,15 +128,16 @@ export function readUsage(db: Db, kind: 'category' | 'payee' | 'tag', id: string
     kind === 'tag'
       ? sql`${transactions.id} in (select transaction_id from ${transactionTags} where tag_id = ${id})`
       : eq(isCategory ? transactions.categoryId : transactions.payeeId, id);
-  const used = db
-    .select({ count: countDistinct(transactionId) })
-    .from(transactions)
-    .leftJoin(parent, eq(parent.id, transactions.parentId))
-    .where(and(isLive, isUsing))
-    .get();
+  const countWhere = (where: SQL | undefined) =>
+    db
+      .select({ count: countDistinct(transactionId) })
+      .from(transactions)
+      .leftJoin(parent, eq(parent.id, transactions.parentId))
+      .where(and(where, isUsing))
+      .get()?.count ?? 0;
   return {
-    transactions: used?.count ?? 0,
-    ...(kind === 'payee' && { inBin: countInBin(db).get(id) ?? 0 }),
+    transactions: countWhere(isLive),
+    inBin: countWhere(isInBin),
     payees: isCategory ? count(payees, eq(payees.defaultCategoryId, id)) : 0,
     rules: payee ? rulesForPayee(db, payee.name).length : storing('rules'),
     trackers: storing('trackers'),
@@ -141,4 +148,17 @@ export function readUsage(db: Db, kind: 'category' | 'payee' | 'tag', id: string
     savedReports: storing('savedReports'),
     notifications: storing('notifications'),
   };
+}
+
+/** Refuses to delete a record that more transactions in the bin have than the owner was told of. */
+export function refuseUntold(
+  kind: Parameters<typeof readUsage>[1],
+  { name }: { name: string },
+  { inBin }: Usage,
+  toldInBin: number,
+) {
+  if (inBin <= toldInBin) return;
+  const which = inBin === 1 ? 'a transaction' : `${inBin} transactions`;
+  const message = `“${name}” has ${which} in the bin, which would come back without this ${kind}. Confirm that first.`;
+  fail(409, message, { code: 'in_use' });
 }

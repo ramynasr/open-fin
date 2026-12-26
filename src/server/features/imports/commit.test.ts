@@ -10,6 +10,7 @@ import {
   transactions,
 } from '../../../db/schema/index.ts';
 import type { ImportBatch, ImportPreview, ImportProfile } from '../../../shared/imports.ts';
+import { saveAnchor } from '../../lib/anchors.ts';
 import { registerListener } from '../../lib/hooks.ts';
 import { accountBalance } from '../../lib/ledger.ts';
 import { addAccount, addCategory, addPayee, addTag, testApp } from '../../lib/testing.ts';
@@ -340,6 +341,26 @@ describe('rows from a sync', () => {
     expect(await call('GET', `/${id}/undo`)).toMatchObject({ removed: 2, edited: 0 });
     await undo(id);
     expect(all()).toEqual([]);
+  });
+
+  it('are taken off an earlier balance by that day too, and not by their own', async () => {
+    // The bank's balance of the 5th has the first row, which is not here yet.
+    saveAnchor(db, { accountId, date: '2026-03-05', balance: 10_000, source: 'sync' });
+    const rows = [
+      row(1, '2026-03-05', -4000),
+      row(2, '2026-03-05', -1000, '2026-03-07'),
+      // The balance of the 8th does not have it yet.
+      row(3, '2026-03-05', -300, '2026-03-09'),
+    ];
+    const parsed = {
+      rows,
+      balances: [{ accountKey: 'K', currency: 'CAD', date: '2026-03-08', balance: 9000 }],
+      ...{ periods: [], linesLeftOut: 0, hasInvestments: false, balanceDisagrees: false },
+    };
+    const routes = [{ key: 'K', name: null, currency: 'CAD', rows: 0, accountId }];
+    const id = await createFromSource(db, parsed, { source: 'sync', idSource: 'demo', routes });
+    const { balances } = await call<ImportPreview>('GET', `/${id}`);
+    expect(balances).toMatchObject([{ balance: 9000, ledger: 9000 }]);
   });
 });
 

@@ -13,12 +13,18 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { gunzipSync, gzipSync } from 'node:zlib';
 import SqliteDatabase from 'better-sqlite3';
+import { ne } from 'drizzle-orm';
 import { describe, expect, it, vi } from 'vitest';
-import { settings, syncConnections } from '../../../db/schema/index.ts';
+import {
+  settings,
+  syncConnections,
+  transactionExternalIds,
+  transactions,
+} from '../../../db/schema/index.ts';
 import { type CheckedBackup, dataVersionHeader } from '../../../shared/data.ts';
 import { newId } from '../../../shared/ids.ts';
 import { addAccount, addTransaction, requester, testApp } from '../../lib/testing.ts';
-import { importCalls } from '../imports/testing.ts';
+import { importCalls, statement } from '../imports/testing.ts';
 import { exportedTables } from './export.ts';
 import { nameForReplaced, removeLeftovers } from './files.ts';
 import { checkUpload } from './service.ts';
@@ -270,6 +276,37 @@ describe('restoring', () => {
     expect(checked).toMatchObject({ accounts: 1, isUpgraded: true });
     await call('POST', `/restore/${checked.id}`);
     expect(await names()).toEqual(['Old']);
+  });
+
+  it('gives a transaction in it all that an earlier version left out', async () => {
+    const { app, db, call, upload, backup } = fileApp();
+    const accountId = addAccount(db, { name: 'Everyday' }).id;
+    const imports = importCalls(() => ({ app, accountId }));
+    const bank = statement([['K1', '2026-03-03', '-5.00', 'CAFE LUNA']]);
+    const list = 'Date,Description,Amount\n2026-03-03,Cafe Luna Toronto,-5.00\n';
+    const purge = async () => {
+      const ids = db
+        .select()
+        .from(transactions)
+        .all()
+        .map(({ id }) => id);
+      const send = requester(app, '/api/transactions');
+      await send('POST', '/bulk/delete', { target: { kind: 'rows', ids } });
+      expect((await send('POST', '/deleted/purge', { ids })).status).toBe(200);
+    };
+    for (const file of [bank, list]) await imports.importFile(file);
+    await purge();
+    const { id } = await imports.upload(bank);
+    await imports.decide(id, { action: 'add', rows: { proposal: 'deleted', except: [] } });
+    await imports.commit(id);
+    // It took over nothing then.
+    db.delete(transactionExternalIds).where(ne(transactionExternalIds.externalId, 'K1')).run();
+    await purge();
+    expect((await imports.upload(list)).proposed).toMatchObject({ new: 1, deleted: 0 });
+
+    const checked = await (await upload(await backup())).json();
+    expect((await call('POST', `/restore/${checked.id}`)).status).toBe(204);
+    expect((await imports.upload(list)).proposed).toMatchObject({ new: 0, deleted: 1 });
   });
 
   describe('refuses, and says why', () => {
