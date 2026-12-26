@@ -447,3 +447,39 @@ test('a day of the month leads to exactly its transactions, a year back too', as
     await expect(page.getByText('Nothing in or out')).toHaveCount(0);
   }
 });
+
+/** How far the text of an element stands out from what is behind it, as WCAG 1.4.3 counts it. */
+const contrastOf = (locator: Locator) =>
+  locator.evaluate((element) => {
+    const pixel = new OffscreenCanvas(1, 1).getContext('2d', { willReadFrequently: true });
+    if (!pixel) throw new Error('There is no canvas to mix the colours on');
+    const backgrounds: string[] = [];
+    for (let box: Element | null = element; box; box = box.parentElement) {
+      backgrounds.unshift(getComputedStyle(box).backgroundColor);
+    }
+    /** How light it is with every colour laid over the one before, as they may be see-through. */
+    const lightness = (colours: string[]) => {
+      for (const colour of colours) {
+        pixel.fillStyle = colour;
+        pixel.fillRect(0, 0, 1, 1);
+      }
+      const [red = 0, green = 0, blue = 0] = [...pixel.getImageData(0, 0, 1, 1).data].map((part) =>
+        part <= 10 ? part / 255 / 12.92 : ((part / 255 + 0.055) / 1.055) ** 2.4,
+      );
+      return 0.2126 * red + 0.7152 * green + 0.0722 * blue;
+    };
+    const behind = lightness(backgrounds);
+    const text = lightness([...backgrounds, getComputedStyle(element).color]);
+    return (Math.max(behind, text) + 0.05) / (Math.min(behind, text) + 0.05);
+  });
+
+for (const colorScheme of ['light', 'dark'] as const) {
+  test(`both tabs can be read in ${colorScheme} appearance`, async ({ page }) => {
+    await page.emulateMedia({ colorScheme, reducedMotion: 'reduce' });
+    await page.goto('/calendar');
+    await expect(page.locator('html')).toHaveCSS('color-scheme', colorScheme);
+    for (const name of ['Projected balance', 'Month']) {
+      expect(await contrastOf(page.getByRole('tab', { name })), name).toBeGreaterThanOrEqual(4.5);
+    }
+  });
+}
