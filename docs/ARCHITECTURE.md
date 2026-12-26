@@ -355,23 +355,31 @@ before, so that an expense entered on the same day still counts. It refuses to r
 from the bank or the owner for that day unless `replace` is set.
 
 **Writing names.** Payees, tags and categories have a unique `name_key` next to their `name`. Write
-both with `named(name)` from `src/shared/names.ts`, for changes as well: `set(named(name))`. Look a
-name up by `nameKey(name)`. Category names are unique within their parent. The key tells accents
-apart, because bank files can hold both "Été" and "Ete", but takes any space between two words for
-one, as a page shows it. Records from before that keep their name and key until the name is changed,
-so look them up in memory with `byNameKey` from `src/server/lib/names.ts`, which finds those too. Adding or renaming one of these records
-goes through `refuseTakenName` from `src/server/lib/names.ts` first, which does not: it answers 409
-`name_taken` with the record that has the name in the details. A payee typed on a transaction is
-never refused: `payeeIdFor(db, name)` in `src/server/lib/payees.ts` finds the one with its key, or adds
-one. The name of a payee has one limit wherever it is made or changed: `payeeNameSchema` and
-`longestPayeeName` in `src/shared/payees.ts`.
-Accounts have no key, but `createAccount` and `updateAccount` refuse a name that another one has, also a
-closed or hidden one.
+both with `named(name)` from `src/shared/names.ts`, for changes as well: `set(named(name))`.
+Category names are unique within their parent. The key tells accents apart, because bank files can
+hold both "Été" and "Ete", but takes any space between two words for one, as a page shows it.
 
-**Unused payees.** `usedPayees` in `src/server/lib/usage.ts` gives those that anything refers to, for
-`isUsed` in the list of payees. It counts as `readUsage` does, and also the transactions in the bin, which come
-back with their payee. A new place that keeps a payee's id has to be in both. `POST /api/payees/delete` deletes
-several, and refuses when one of them has a transaction.
+A record from before the key did that keeps its name and key until its name is changed. So never
+compare the stored `name_key` alone: look a name up with `byNameKey` from `src/server/lib/names.ts`,
+or a payee with `payeeNamed` from `src/server/lib/payees.ts`. Both find such a record too, but give
+the one with the right key when two look the same, and so does `categoryFinder` for the paths in a
+file.
+
+Adding or renaming a payee, tag or category goes through `refuseTakenName` from
+`src/server/lib/names.ts` first. It is stricter than the key, as names that differ only by accents
+are the same to it, and it finds the records from before as well. It answers 409 `name_taken` with
+the record that has the name in the details. A payee typed on a transaction is never refused:
+`payeeIdFor(db, name)` in `src/server/lib/payees.ts` finds the one with that name, or adds one. The
+name of a payee has one limit wherever it is made or changed: `payeeNameSchema` and
+`longestPayeeName` in `src/shared/payees.ts`. Accounts have no key, but `createAccount` and
+`updateAccount` refuse a name that another one has, also a closed or hidden one.
+
+**Unused payees.** `usedPayees` in `src/server/lib/usage.ts` gives those that anything refers to,
+for `isUsed` in the list of payees. It counts as `readUsage` does, and also the transactions in the
+bin, which come back with their payee. A new place that keeps a payee's id has to be in both;
+`usage.test.ts` has one test for each. `POST /api/payees/delete` deletes several, and refuses when
+one of them has a transaction. With `onlyUnused`, which the page sends when it says that nothing
+uses them, it refuses when anything does by now.
 
 **Periods.** "Prior period" always comes from `comparePeriod`, or `compareRange` for the dates of a
 filter, which compare finished periods whole and the one in progress with the same days of its counterpart; see "Comparing periods".
