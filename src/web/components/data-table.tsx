@@ -13,6 +13,7 @@ import { useVirtualizer } from '@tanstack/react-virtual';
 import { cn } from 'cn';
 import { ArrowDown, ArrowUp, ChevronRight, Inbox } from 'lucide-react';
 import {
+  type CSSProperties,
   type KeyboardEvent,
   type MouseEvent,
   type ReactNode,
@@ -542,6 +543,8 @@ export function DataTable<T extends object>({
     onRowActivate && 'Enter opens it.',
     asCards ? cardKeyHelp : keyHelp,
   ];
+  /** A card is as high as what is in it. */
+  const rowHeight = asCards ? undefined : rowHeights[density];
   const minWidth = visible.reduce((sum, { width = 140 }) => sum + width, 0);
 
   return (
@@ -675,7 +678,7 @@ export function DataTable<T extends object>({
                     }}
                   >
                     {selection && (
-                      <BodyCell className="pl-3">
+                      <BodyCell height={rowHeight} className="pl-3">
                         {row.depth === 0 && (
                           <Checkbox
                             tabIndex={-1}
@@ -690,7 +693,7 @@ export function DataTable<T extends object>({
                       </BodyCell>
                     )}
                     {getSubRows && (
-                      <BodyCell>
+                      <BodyCell height={rowHeight}>
                         {row.getCanExpand() && (
                           <Button
                             variant="ghost"
@@ -720,7 +723,7 @@ export function DataTable<T extends object>({
                       visible.map((column, position) => (
                         <BodyCell
                           key={column.id}
-                          height={rowHeights[density]}
+                          height={rowHeight}
                           indent={position === 0 ? 10 + row.depth * INDENT : undefined}
                           className={cn('truncate px-2.5', alignment(column))}
                         >
@@ -790,6 +793,10 @@ function alignment({ align, numeric }: Pick<DataColumn<never>, 'align' | 'numeri
   );
 }
 
+/** No control makes a row higher than it is counted with, or reaches into the next: see `tap-high`. */
+const tapHeight = (rowHeight: number) =>
+  ({ '--tap': `${Math.min(rowHeight - 1, 40)}px` }) as CSSProperties;
+
 function HeaderCell({
   label,
   sorted,
@@ -810,7 +817,7 @@ function HeaderCell({
         'sticky top-0 z-10 truncate border-b bg-card text-xs text-muted-foreground',
         className,
       )}
-      style={{ height: HEADER_HEIGHT }}
+      style={{ height: HEADER_HEIGHT, ...tapHeight(HEADER_HEIGHT) }}
     >
       {children}
     </th>
@@ -832,7 +839,7 @@ function SortButton<T>({
       type="button"
       onClick={onClick}
       className={cn(
-        'group/sort inline-flex max-w-full items-center gap-1 rounded-sm outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset',
+        'group/sort tap-text inline-flex max-w-full items-center gap-1 rounded-sm outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset',
         // Keeps the heading flush with the figures below it.
         column.numeric && 'flex-row-reverse',
       )}
@@ -859,7 +866,7 @@ function BodyCell({
 }) {
   return (
     <td
-      style={{ height, paddingLeft: indent }}
+      style={{ height, paddingLeft: indent, ...(height && tapHeight(height)) }}
       className={cn(
         'border-b border-border/60 group-focus-visible/grid:group-data-active/row:bg-ring/15 group-focus-visible/grid:group-data-active/row:first:shadow-[inset_3px_0_0_var(--ring)]',
         className,

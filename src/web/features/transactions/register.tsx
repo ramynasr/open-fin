@@ -70,7 +70,7 @@ const viewFilter = (value: RegisterFilter['view']): ExtraFilter => ({
   chip: () => 'To review',
   control: (value, onChange) => (
     // biome-ignore lint/a11y/noLabelWithoutControl: the checkbox brings its own input
-    <label className="flex min-h-9 items-center gap-2.5">
+    <label className="flex min-h-9 tap-high items-center gap-2.5">
       <Checkbox
         aria-label="Only what is left to review"
         checked={value === 'review'}

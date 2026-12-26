@@ -189,7 +189,7 @@ function NameLink({
         to="/accounts/$accountId"
         params={{ accountId: id }}
         className={cn(
-          'truncate rounded-sm font-medium outline-none hover:underline focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset',
+          'tap-text truncate rounded-sm font-medium outline-none hover:underline focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset',
           !counted && 'text-muted-foreground',
         )}
       >

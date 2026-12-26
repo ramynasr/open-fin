@@ -179,7 +179,7 @@ function Trouble({
               href={`https://${host}`}
               target="_blank"
               rel="noreferrer"
-              className="underline underline-offset-4"
+              className="tap-text underline underline-offset-4"
             >
               {host}
             </a>

@@ -75,7 +75,11 @@ export function DatePicker({ value, onChange, min, max, ...props }: DatePickerPr
           >
             <CalendarDays aria-hidden />
           </PopoverTrigger>
-          <PopoverContent align="end" aria-label="Calendar" className="w-auto p-1">
+          <PopoverContent
+            align="end"
+            aria-label="Calendar"
+            className="max-h-(--available-height) w-auto overflow-y-auto p-1"
+          >
             <Calendar
               mode="single"
               autoFocus

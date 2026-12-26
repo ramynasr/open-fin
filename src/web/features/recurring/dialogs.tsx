@@ -274,7 +274,7 @@ function ChangeDialog({ occurrence, ...dialog }: OccurrenceDialogProps) {
           name="excludeFromPlan"
           render={({ field: { value, onChange } }) => (
             // biome-ignore lint/a11y/noLabelWithoutControl: the switch brings its own input
-            <label className="flex min-h-9 items-center gap-3">
+            <label className="flex min-h-9 tap-high items-center gap-3">
               <Switch
                 aria-label="Leave out of the plan"
                 checked={value ?? false}

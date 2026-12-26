@@ -728,7 +728,7 @@ export function TransactionDialog({
               name={name}
               render={({ field: { value, onChange } }) => (
                 // biome-ignore lint/a11y/noLabelWithoutControl: the switch brings its own input
-                <label className="flex min-h-9 items-center gap-3">
+                <label className="flex min-h-9 tap-high items-center gap-3">
                   <Switch
                     aria-label={exclusionLabels[name]}
                     checked={value}

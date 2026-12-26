@@ -71,7 +71,7 @@ const Nothing = ({ children }: { children: ReactNode }) => (
 );
 
 const linkLook =
-  'rounded-sm text-left wrap-anywhere underline decoration-input underline-offset-4 outline-none hover:decoration-foreground focus-visible:ring-2 focus-visible:ring-ring';
+  'tap-text rounded-sm text-left wrap-anywhere underline decoration-input underline-offset-4 outline-none hover:decoration-foreground focus-visible:ring-2 focus-visible:ring-ring';
 /** A figure or name that opens the lines behind it. */
 const OpenLines = ({ children, onClick }: { children: ReactNode; onClick: () => void }) => (
   <button type="button" className={linkLook} onClick={onClick}>

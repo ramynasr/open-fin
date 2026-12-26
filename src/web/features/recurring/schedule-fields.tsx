@@ -231,7 +231,7 @@ function Toggles({ label, options, nameOf, textOf = nameOf, value, onChange }: T
             <label
               key={option}
               className={cn(
-                'relative inline-flex h-9 min-w-11 cursor-pointer items-center justify-center rounded-lg border px-2.5 has-focus-visible:ring-2 has-focus-visible:ring-ring',
+                'relative inline-flex h-9 min-w-11 tap-high cursor-pointer items-center justify-center rounded-lg border px-2.5 has-focus-visible:ring-2 has-focus-visible:ring-ring',
                 isOn ? 'border-primary bg-primary text-primary-foreground' : 'hover:bg-muted',
               )}
             >

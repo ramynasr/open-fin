@@ -40,7 +40,7 @@ function Group({ group: { kind, accounts, subtotals } }: { group: AccountGroup }
           <Money key={currency} amount={balance} currency={currency} />
         ))}
       </div>
-      <ul className="space-y-1 text-muted-foreground">
+      <ul className="space-y-1 text-muted-foreground pointer-coarse:space-y-3">
         {accounts.slice(0, most).map(({ id, name, balance, currency }) => (
           <li key={id} className="flex items-baseline gap-3">
             <Link

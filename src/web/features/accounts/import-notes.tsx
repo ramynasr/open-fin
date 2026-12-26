@@ -50,7 +50,7 @@ function Dismiss({ account }: { account: Account }) {
       variant="ghost"
       size="icon-xs"
       // As large as a finger needs on a phone, without making its line higher.
-      className="relative -my-1 shrink-0 max-md:after:absolute max-md:after:-inset-2"
+      className="-my-1 shrink-0 [--tap-width:--spacing(10)]"
       aria-label={`Dismiss the import reminder of ${account.name}`}
       disabled={isPending}
       focusableWhenDisabled

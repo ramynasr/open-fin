@@ -154,7 +154,7 @@ export function ReportControls({ state, isCompared, onChange }: ReportControlsPr
           </Setting>
         )}
         {/* biome-ignore lint/a11y/noLabelWithoutControl: the switch is the control */}
-        <label className="flex h-8 cursor-pointer items-center gap-2">
+        <label className="flex h-8 tap-high cursor-pointer items-center gap-2">
           <Switch
             checked={excluded === 'show'}
             onCheckedChange={(isOn) => set({ excluded: isOn ? 'show' : undefined })}

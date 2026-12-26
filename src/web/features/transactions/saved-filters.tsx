@@ -62,7 +62,7 @@ export function PinnedFilters({ value, onApply }: SavedFiltersProps) {
             size="sm"
             variant={isInForce ? 'secondary' : 'outline'}
             aria-current={isInForce || undefined}
-            className="max-w-60 pointer-coarse:h-10"
+            className="max-w-60"
             onClick={() => (filter ? onApply(filter) : toast.error(`${name}: ${unreadable}`))}
           >
             <Pin aria-hidden />
@@ -86,10 +86,7 @@ export function SavedFilters({ value, onApply }: SavedFiltersProps) {
         <DropdownMenuTrigger render={<Button variant="outline" />}>
           <Bookmark aria-hidden /> Saved <ChevronDown aria-hidden />
         </DropdownMenuTrigger>
-        <DropdownMenuContent
-          align="start"
-          className="w-72 max-w-[calc(100vw-1.5rem)] pointer-coarse:[&_[role=menuitem]]:min-h-10"
-        >
+        <DropdownMenuContent align="start" className="w-72 max-w-[calc(100vw-1.5rem)]">
           {data.map(({ id, name, pinned, filter }) => (
             <DropdownMenuItem key={id} disabled={!filter} onClick={() => filter && onApply(filter)}>
               <span className="min-w-0 truncate">{name}</span>

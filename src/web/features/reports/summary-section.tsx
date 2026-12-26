@@ -215,7 +215,7 @@ export function SummarySection({ summary, section, reference, onDrill }: Section
 
 const cardLabels = { income: 'Income', spending: 'Spending', amount: 'Net income' } as const;
 const textLink =
-  'rounded-sm text-muted-foreground underline decoration-input underline-offset-3 outline-none hover:decoration-current focus-visible:ring-2 focus-visible:ring-ring';
+  'tap-text rounded-sm text-muted-foreground underline decoration-input underline-offset-3 outline-none hover:decoration-current focus-visible:ring-2 focus-visible:ring-ring';
 
 const datesOfAverage = ({ net }: Summary, comparison: PeriodComparison) =>
   comparedDates('average-12', 'month', {
