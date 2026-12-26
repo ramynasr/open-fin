@@ -597,6 +597,47 @@ describe('Heatgrid extras', () => {
     expect(onSelectGroup).toHaveBeenCalledWith(groups[1]);
   });
 
+  it('is one Tab stop with something to open, and the arrow keys reach every cell', () => {
+    const [onSelect, onSelectGroup] = [vi.fn(), vi.fn()];
+    const extraColumns = [{ key: 'sum', heading: 'Sum', cell: () => 'sum' }];
+    const props = { formatValue, periods, groups, totals, extraColumns };
+    const view = render(<Heatgrid label="Grid" {...props} {...{ onSelect, onSelectGroup }} />);
+    const stops = () => view.container.querySelectorAll('[tabindex="0"]');
+    const press = (key: string, ctrlKey = false) =>
+      fireEvent.keyDown(document.activeElement as Element, { key, ctrlKey });
+    const at = () => {
+      expect([...stops()]).toEqual([document.activeElement]);
+      return document.activeElement?.textContent;
+    };
+    expect(stops()).toHaveLength(1);
+    (stops()[0] as HTMLElement).focus();
+    expect(at()).toBe('Food');
+    press('ArrowRight');
+    expect(at()).toBe('$30');
+    press('End');
+    expect(at()).toBe('sum');
+    press('ArrowLeft');
+    press('ArrowDown');
+    press('ArrowDown');
+    expect(at(), 'without a figure').toBe('–');
+    press('End', true);
+    press('Home');
+    expect(at()).toBe('All');
+    press('ArrowUp');
+    press('End');
+    const fewer = {
+      periods: periods.slice(0, 1),
+      groups: groups.slice(0, 1).map((group) => ({ ...group, values: group.values.slice(0, 1) })),
+      totals: { ...totals, values: totals.values.slice(0, 1) },
+      extraColumns: [],
+    };
+    view.rerender(<Heatgrid label="Grid" {...{ ...props, ...fewer, onSelect, onSelectGroup }} />);
+    expect(stops(), 'the row and the column of the last one are gone').toHaveLength(1);
+    view.rerender(<Heatgrid label="Grid" {...props} />);
+    expect(stops(), 'nothing to open').toHaveLength(0);
+    expect(screen.getByRole('table', { name: 'Grid' })).toBeTruthy();
+  });
+
   it('gives a cut name in full, and opens nothing for a group without any figure', () => {
     const gone = { key: 'gone', label: 'Boats and other things that float', values: [null, null] };
     const props = {

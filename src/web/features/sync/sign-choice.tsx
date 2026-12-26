@@ -21,6 +21,6 @@ export const SignChoice = ({
     value={isInverted === null ? null : isInverted ? 'above' : 'below'}
     onChange={(value) => onChange(value === 'above')}
     className="flex flex-wrap gap-2"
-    tileClassName="h-9 rounded-lg border px-3 max-md:h-10 has-checked:border-ring has-checked:bg-accent has-checked:font-medium"
+    tileClassName="h-9 tap-high rounded-lg border px-3 max-md:h-10 has-checked:border-ring has-checked:bg-accent has-checked:font-medium"
   />
 );

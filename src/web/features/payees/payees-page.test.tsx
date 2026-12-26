@@ -114,13 +114,12 @@ describe('after a save', () => {
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
   }
 
-  it('leaves the focus on a row that is still there, and the arrow keys go on from it', async () => {
+  it('gives the list the focus, and the arrow keys go on from a row that is still there', async () => {
     await openInTheMiddle();
     await rename('Shop 2260', 'Shop 2260 b');
-    const button = await screen.findByRole('button', { name: 'Actions for Shop 2260 b' });
-    await waitFor(() => expect(document.activeElement).toBe(button));
+    await screen.findByText('Shop 2260 b');
+    await waitFor(() => expect(document.activeElement).toBe(grid()));
     expect(active()).toBe('Actions for Shop 2260 b');
-    grid().focus();
     fireEvent.keyDown(grid(), { key: 'ArrowDown' });
     expect(active()).toBe('Actions for Shop 2261');
     expect(frame().scrollTop).toBe(90_000);

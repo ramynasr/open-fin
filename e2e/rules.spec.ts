@@ -270,8 +270,9 @@ test('templates become rules, and show as added from then on', async ({ page, fr
   await dialog.getByRole('button', { name: 'Add 2 rules' }).click();
   await expect(dialog).toHaveCount(0);
   await expect(page.getByText('2 rules added')).toBeVisible();
-  await expect(opener).toBeFocused();
+  await expect(page.getByRole('grid', { name: 'Rules' })).toBeFocused();
   await expect(rows(page)).toHaveCount(5);
+  await expect(rows(page).nth(3)).toHaveAttribute('data-active', 'true');
   await expect(rows(page).nth(3)).toContainText('Note: e-Transfer sent');
   await expect(rows(page).nth(4)).toContainText('Category: Account fees');
 
@@ -281,6 +282,7 @@ test('templates become rules, and show as added from then on', async ({ page, fr
   await expect(fees.getByRole('checkbox')).toHaveCount(0);
   await dialog.getByRole('button', { name: 'Cancel' }).click();
   await expect(dialog).toHaveCount(0);
+  await expect(opener).toBeFocused();
 
   // It is a rule like any other, and what it finds only changes once it is run.
   await rows(page)
@@ -308,6 +310,42 @@ test('templates become rules, and show as added from then on', async ({ page, fr
   await expect(form).toHaveCount(0);
   await expect(rows(page).nth(3)).toContainText('To people');
   await expect(rows(page).nth(3)).toContainText('Payee: from the rest of the text');
+});
+
+test('a dialog that fades out leaves the focus to a menu opened meanwhile', async ({
+  page,
+  freshApp,
+}) => {
+  await page.goto(`${freshApp.url}/settings/rules`);
+  await expect(rows(page)).toHaveCount(3);
+  // Long enough for the menu to be open before the dialog is gone.
+  const content =
+    '[role=dialog]:is([data-closed], [data-ending-style]) { animation-duration: 1s !important; transition-duration: 1s !important }';
+  await page.addStyleTag({ content });
+  const [dialog, menu] = [page.getByRole('dialog'), page.getByRole('menu')];
+  const actions = page.getByRole('button', { name: 'Actions for Coffee places' });
+  const press = (name: string) => () => page.getByRole('button', { name }).click();
+  const openers = {
+    'Run on transactions so far…': async () => {
+      await actions.click();
+      await page.getByRole('menuitem', { name: 'Run on transactions so far…' }).click();
+    },
+    'Run all rules…': press('Run all rules…'),
+    'Add from templates…': press('Add from templates…'),
+    'Add rule': press('Add rule'),
+  };
+  for (const [name, open] of Object.entries(openers)) {
+    await open();
+    await expect(menu).toHaveCount(0);
+    await dialog.getByRole('button', { name: 'Cancel' }).click();
+    await actions.press('Enter');
+    await expect(menu.locator(':focus')).toBeVisible();
+    await expect(dialog, `${name} is still there`).toHaveCount(1);
+    await expect(dialog).toHaveCount(0);
+    await expect(menu.locator(':focus'), name).toBeVisible();
+    await page.keyboard.press('Escape');
+    await expect(menu).toHaveCount(0);
+  }
 });
 
 test('a long list has a search, and shows a rule where it goes', async ({ page, freshApp }) => {
@@ -340,6 +378,13 @@ test('a long list has a search, and shows a rule where it goes', async ({ page, 
   await expect(grid).toBeFocused();
   await expect(added).toHaveAttribute('data-active', 'true');
   await expect(added).toBeInViewport({ ratio: 1 });
+  // It is the last one, where the message is.
+  const message = page.locator('[data-sonner-toast]');
+  await expect(message).toBeVisible();
+  await message.evaluate((toast) => Promise.all(toast.getAnimations().map((a) => a.finished)));
+  const [ruleBox, messageBox] = [await added.boundingBox(), await message.boundingBox()];
+  if (!ruleBox || !messageBox) throw new Error('The rule or the message is not on screen');
+  expect(ruleBox.y + ruleBox.height).toBeLessThanOrEqual(messageBox.y);
 
   const sent: string[] = [];
   page.on('request', (request) => {

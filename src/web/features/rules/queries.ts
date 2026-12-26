@@ -134,7 +134,9 @@ export function useAddTemplates() {
   const client = useQueryClient();
   return useMutation({
     mutationFn: (keys: TemplateKey[]) => send(api.rules.templates.$post({ json: { keys } })),
-    onSuccess({ length }) {
+    onSuccess(added) {
+      const { length } = added;
+      for (const rule of added) showSaved(client, rule);
       if (length === 0) toast.info('You had these rules already');
       else {
         toast.success(`${plural(length, 'rule')} added`, {

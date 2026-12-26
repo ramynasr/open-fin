@@ -363,7 +363,7 @@ test('an OFX file in the folder needs nobody once one of its account was importe
   const may = march
     .replaceAll('202603', '202605')
     .replaceAll('T-000', 'T-100')
-    .replace('2840.50', '4681.00');
+    .replace('2840.50', '4700.00');
   await writeFile(join(folder, 'may.ofx'), may);
   await expect.poll(() => readdir(folder), { timeout: 30_000 }).toEqual(['Imported']);
   await expect(page.getByRole('link', { name: 'may.ofx', exact: true })).toBeVisible();
@@ -376,7 +376,8 @@ test('an OFX file in the folder needs nobody once one of its account was importe
   await page.getByRole('button', { name: 'Watch this folder' }).click();
   await expect(byItself).not.toBeChecked();
   await expect(move).not.toBeChecked();
-  await balanceIs(page, url, name, '$4,681.00');
+  // It is what the file says, and more than its rows add up to.
+  await balanceIs(page, url, name, '$4,700.00');
 });
 
 test('a file of another bank is known by its account, which then says how far it is imported', async ({

@@ -49,10 +49,109 @@ function transactionsWith(databasePath: string, filter: Filter): Set<string> {
   }
 }
 
+test.describe('the keys of the list go on after', () => {
+  const active = (page: Page) => page.locator('tr[data-active]');
+
+  /** Goes down to a row, and picks an action from the menu that M opens. */
+  async function actByKey(page: Page, label: string, name: string, action: string) {
+    await page.getByRole('grid', { name: label }).focus();
+    await page.keyboard.press('Home');
+    await expect(async () => {
+      if (!(await active(page).textContent())?.includes(name)) {
+        await page.keyboard.press('ArrowDown');
+      }
+      await expect(active(page)).toContainText(name, { timeout: 100 });
+    }).toPass();
+    await page.keyboard.press('m');
+    const menu = page.getByRole('menu', { name: `Actions for ${name}`, exact: true });
+    await menu.getByRole('menuitem', { name: action, exact: true }).press('Enter');
+  }
+
+  /** The arrow keys and M do what they do in a list, and not what they do on the button of a menu. */
+  async function expectKeys(page: Page, label: string, isGone = false) {
+    const grid = page.getByRole('grid', { name: label });
+    await expect(grid).toBeFocused();
+    // Once the active row is gone, the arrow keys start again from the first one in sight.
+    const next = isGone ? 'tbody tr[data-row]' : 'tr[data-active] + tr[data-row]';
+    const id = (await grid.locator(next).first().getAttribute('data-row')) ?? '';
+    await page.keyboard.press('ArrowDown');
+    await expect(active(page)).toHaveAttribute('data-row', id);
+    await expect(page.getByRole('menu')).toHaveCount(0);
+    await page.keyboard.press('m');
+    await expect(page.getByRole('menu')).toBeVisible();
+    await page.keyboard.press('Escape');
+    await expect(page.getByRole('menu')).toHaveCount(0);
+    await expect(grid).toBeFocused();
+  }
+
+  const saves = [
+    { label: 'Tags', from: 'Cottage', to: 'Cottage 2', what: 'stays' },
+    { label: 'Tags', from: 'Birthdays', to: 'Trip: Banff', what: 'moves' },
+    { label: 'Payees', from: 'Bent Walnut Hardware', to: 'Bent Walnut Hardware 2', what: 'stays' },
+    { label: 'Payees', from: 'Bent Walnut Hardware', to: 'Woolly Radish Hardware', what: 'moves' },
+  ];
+  for (const { label, from, to, what } of saves) {
+    test(`a save of ${label.toLowerCase()} whose row ${what}`, async ({ page, freshApp }) => {
+      await page.goto(`${freshApp.url}/settings/${label.toLowerCase()}`);
+      await actByKey(page, label, from, 'Edit…');
+      const form = page.getByRole('dialog', { name: /^Edit / });
+      await form.getByRole('textbox', { name: 'Name' }).fill(to);
+      await form.getByRole('button', { name: 'Save' }).press('Enter');
+      await expect(form).toHaveCount(0);
+      await expect(active(page)).toContainText(to);
+      await expectKeys(page, label);
+    });
+  }
+
+  for (const [label, name, other] of [
+    ['Tags', 'Cottage', 'Birthdays'],
+    ['Payees', 'Bent Walnut Hardware', 'Bills Chequing'],
+  ] as const) {
+    test(`a merge and a deletion of ${label.toLowerCase()}`, async ({ page, freshApp }) => {
+      await page.goto(`${freshApp.url}/settings/${label.toLowerCase()}`);
+      await actByKey(page, label, name, 'Merge into another…');
+      await choose(page, /^(Tag|Payee): /, other);
+      const merge = page.getByRole('dialog', { name: `Merge ${name}` });
+      await merge.getByRole('button', { name: 'Merge' }).press('Enter');
+      await expect(merge).toHaveCount(0);
+      await expect(actions(page, name)).toHaveCount(0);
+      await expectKeys(page, label, true);
+
+      await actByKey(page, label, other, 'Delete…');
+      const question = page.getByRole('dialog', { name: `Delete ${other}?` });
+      const remove = question.getByRole('button', { name: /^Delete (tag|payee)$/ });
+      await expect(remove, 'once the dialog knows what uses it').toBeEnabled();
+      await remove.press('Enter');
+      await expect(question).toHaveCount(0);
+      await expect(actions(page, other)).toHaveCount(0);
+      await expectKeys(page, label, true);
+    });
+  }
+});
+
 test.describe('tags', () => {
   test.beforeEach(async ({ page, freshApp }) => {
     await page.goto(`${freshApp.url}/settings/tags`);
     await expect(actions(page, 'Cottage')).toBeVisible();
+  });
+
+  test('the list is one Tab stop, and its keys reach what is in a row', async ({ page }) => {
+    const grid = page.getByRole('grid', { name: 'Tags' });
+    const active = grid.locator('tr[data-active]');
+    await expect(grid.locator('tbody').locator('a, button')).not.toHaveCount(0);
+    await expect(grid.locator('tbody').locator(':is(a, button):not([tabindex="-1"])')).toHaveCount(
+      0,
+    );
+    await grid.focus();
+    await page.keyboard.press('Home');
+    const name = (await active.getByRole('button').first().getAttribute('aria-label')) ?? '';
+    await page.keyboard.press('m');
+    await expect(page.getByRole('menu', { name })).toBeVisible();
+    await page.keyboard.press('Escape');
+    await expect(page.getByRole('menu')).toHaveCount(0);
+    await expect(grid).toBeFocused();
+    await page.keyboard.press('t');
+    await expect(page).toHaveURL(/\/transactions\?tag=/);
   });
 
   test('two merged tags become one with the use of both', async ({ page, freshApp }) => {
@@ -227,12 +326,10 @@ test.describe('payees', () => {
       const before = await scrollTop(page);
       for (const to of [undefined, `${row} 2`]) {
         await edit(page, row, to);
-        await expect(actions(page, to ?? row)).toBeFocused();
+        await expect(grid(page)).toBeFocused();
         await expect(activeRow(page)).toContainText(to ?? row);
         expect(await scrollTop(page)).toBe(before);
       }
-      await grid(page).focus();
-      await expect(activeRow(page)).toContainText(`${row} 2`);
       await page.keyboard.press('ArrowDown');
       await expect(activeRow(page)).toContainText(next);
       await page.keyboard.press('ArrowUp');

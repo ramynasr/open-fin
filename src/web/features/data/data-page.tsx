@@ -22,8 +22,15 @@ import {
 } from './queries';
 
 const time = new Intl.DateTimeFormat('en-CA', { dateStyle: 'medium', timeStyle: 'short' });
+const exactTime = new Intl.DateTimeFormat('en-CA', { dateStyle: 'medium', timeStyle: 'medium' });
 
-const whenReplaced = ({ replacedAt }: ReplacedDatabase) => time.format(new Date(replacedAt));
+const minuteOf = ({ replacedAt }: ReplacedDatabase) => time.format(new Date(replacedAt));
+
+/** With the seconds when another was replaced in the same minute, to tell them apart. */
+const whenReplaced = (kept: ReplacedDatabase, all: readonly ReplacedDatabase[]) =>
+  all.some((other) => other.id !== kept.id && minuteOf(other) === minuteOf(kept))
+    ? exactTime.format(new Date(kept.replacedAt))
+    : minuteOf(kept);
 
 export function DataPage() {
   const check = useCheckBackup();
@@ -115,7 +122,7 @@ export function DataPage() {
             </div>
             <ul className="divide-y">
               {replaced.map((kept) => {
-                const when = whenReplaced(kept);
+                const when = whenReplaced(kept, replaced);
                 return (
                   <li key={kept.id} className="flex flex-wrap items-center gap-2 py-2">
                     <span className="mr-auto">
@@ -163,7 +170,14 @@ export function DataPage() {
         open={isAsking}
         onOpenChange={(open) => !open && close()}
         title="Replace all your records?"
-        description={check.data && <Summary found={check.data} goesBackTo={goesBackTo} />}
+        description={
+          check.data && (
+            <Summary
+              found={check.data}
+              goesBackTo={goesBackTo && whenReplaced(goesBackTo, replaced)}
+            />
+          )
+        }
         confirmLabel="Replace my records"
         typeToConfirm="replace"
         anyCase
@@ -192,7 +206,7 @@ export function DataPage() {
         title="Delete these replaced records?"
         description={
           toDelete &&
-          `Those replaced ${whenReplaced(toDelete)} (${fileSize(toDelete.bytes)}). You can no longer go back to them after this.`
+          `Those replaced ${whenReplaced(toDelete, replaced)} (${fileSize(toDelete.bytes)}). You can no longer go back to them after this.`
         }
         confirmLabel="Delete them"
         destructive
@@ -246,13 +260,13 @@ function AttachedFiles() {
   );
 }
 
-function Summary({ found, goesBackTo }: { found: CheckedBackup; goesBackTo?: ReplacedDatabase }) {
+function Summary({ found, goesBackTo }: { found: CheckedBackup; goesBackTo?: string }) {
   const { createdAt, accounts, transactions, from, to, isUpgraded, files, missingFiles } = found;
   const dates = from && to && `, from ${formatDate(from)} to ${formatDate(to)}`;
   return (
     <>
       {goesBackTo
-        ? `The records replaced ${whenReplaced(goesBackTo)} have `
+        ? `The records replaced ${goesBackTo} have `
         : createdAt
           ? `This backup from ${time.format(new Date(createdAt))} has `
           : 'This file has '}

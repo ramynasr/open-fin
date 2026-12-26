@@ -1,7 +1,15 @@
 import { useInfiniteQuery, useQuery } from '@tanstack/react-query';
 import { cn } from 'cn';
 import { CircleCheck, Download, ReceiptText, SearchX } from 'lucide-react';
-import { type CSSProperties, useCallback, useMemo, useRef, useState } from 'react';
+import {
+  type CSSProperties,
+  type RefObject,
+  useCallback,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
 import { type Filter, filterToParams } from '@/shared/filters';
 import {
   inAccount,
@@ -97,8 +105,31 @@ const edges = {
   ].join(),
 } as CSSProperties;
 
-/** On a page of its own, the list leaves room for what is above and below it: only the list scrolls. */
-const ownPage = 'max-h-[70dvh] sm:max-h-[max(20rem,min(70dvh,calc(100dvh-18.5rem)))]';
+/**
+ * On a page of its own, the list leaves room for what is above and below it: only the list scrolls.
+ * Below it are the totals, the bar of what is selected and the margin of the page.
+ */
+const ownPage =
+  'max-h-[70dvh] sm:max-h-[max(20rem,min(70dvh,calc(100dvh-9.0625rem-var(--list-top,9.4375rem))))]';
+
+/** Tells the styles where on the page the list begins: the filters above it take one row or several. */
+function useListTop(box: RefObject<HTMLElement | null>) {
+  const measure = useCallback(() => {
+    const frame = box.current?.querySelector('table')?.parentElement;
+    if (!frame) return;
+    const top = Math.round(frame.getBoundingClientRect().top + window.scrollY);
+    box.current?.style.setProperty('--list-top', `${top}px`);
+  }, [box]);
+  // Another filter draws this again. A narrower window or a hint below the search does not.
+  useLayoutEffect(measure);
+  useLayoutEffect(() => {
+    if (!box.current) return;
+    // In the next frame, as it makes the list, and so what is observed, another size.
+    const observer = new ResizeObserver(() => requestAnimationFrame(measure));
+    observer.observe(box.current);
+    return () => observer.disconnect();
+  }, [box, measure]);
+}
 
 /**
  * Headings only make sense in order of date. What is pending counts as the newest: the server puts it
@@ -141,6 +172,7 @@ export function Register({
   const isOneAccount = onlyAccount(query) !== undefined;
   const { mutate: editRow } = useEditRow();
   const box = useRef<HTMLDivElement>(null);
+  useListTop(box);
   const toTable = () => box.current?.querySelector('table') ?? null;
   const rule = useRuleFrom(toTable);
   const { open: linkSeries, dialog: linkDialog } = useLinkSeries(toTable);

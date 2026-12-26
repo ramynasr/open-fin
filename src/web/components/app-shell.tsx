@@ -58,7 +58,7 @@ export function AppShell({ children }: { children: ReactNode }) {
 
 function Sidebar() {
   const hasPassword = useHasPassword();
-  const signOut = useSignOut();
+  const { signOut, isPending } = useSignOut();
   const [choices, setChoices] = useState(() => ({
     wide: readStored(COLLAPSED_KEYS.wide) === 'true',
     tablet: readStored(COLLAPSED_KEYS.tablet) !== 'false',
@@ -88,12 +88,7 @@ function Sidebar() {
           <ThemeToggle />
           <PrivacyToggle />
           {hasPassword && (
-            <Toggle
-              icon={LogOut}
-              label="Sign out"
-              disabled={signOut.isPending}
-              onPress={() => signOut.mutate()}
-            />
+            <Toggle icon={LogOut} label="Sign out" disabled={isPending} onPress={signOut} />
           )}
         </div>
         <Button variant="ghost" size="icon-lg" aria-label={label} title={label} onClick={toggle}>
@@ -106,7 +101,7 @@ function Sidebar() {
 
 function TopBar() {
   const hasPassword = useHasPassword();
-  const signOut = useSignOut();
+  const { signOut, isPending } = useSignOut();
   const [open, setOpen] = useState(false);
   const isPageChosen = useRef(false);
   const handleOpenChange = (next: boolean) => {
@@ -145,8 +140,8 @@ function TopBar() {
             <Button
               variant="ghost"
               className="mt-0.5 h-11 shrink-0 justify-start gap-3 px-2.5 font-normal text-muted-foreground"
-              disabled={signOut.isPending}
-              onClick={() => signOut.mutate()}
+              disabled={isPending}
+              onClick={signOut}
             >
               <LogOut className="size-4.5" strokeWidth={1.75} />
               Sign out

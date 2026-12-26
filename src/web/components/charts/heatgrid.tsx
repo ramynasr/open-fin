@@ -1,6 +1,7 @@
 import { cn } from 'cn';
-import { type ReactNode, useEffect, useRef } from 'react';
+import { type KeyboardEvent, type ReactNode, useEffect, useId, useRef, useState } from 'react';
 import type { ChartGroup, ChartPeriod } from '@/web/lib/chart-groups';
+import { gridMove } from '@/web/lib/grid-keys';
 import { type ChartProps, chartPlaceholder } from './chart-frame';
 import type { ChartSelection } from './charts';
 
@@ -40,10 +41,15 @@ const heatColor = (value: number | null, largest: number) =>
 
 const headingLook = 'border-b px-2.5 py-2 text-xs font-medium text-muted-foreground';
 const nameLook = 'block max-sm:line-clamp-2 max-sm:leading-tight max-sm:wrap-anywhere sm:truncate';
+const cellLook =
+  'outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset';
 const buttonLook =
   'rounded-sm outline-none hover:ring-1 hover:ring-input focus-visible:ring-2 focus-visible:ring-ring';
 
-/** Groups against periods, shaded by size, to find the months that stand out. */
+/**
+ * Groups against periods, shaded by size, to find the months that stand out. With something to open it
+ * is one Tab stop, with the arrow keys between its cells.
+ */
 export function Heatgrid({
   label,
   status,
@@ -60,6 +66,9 @@ export function Heatgrid({
   onSelectGroup,
 }: HeatgridProps) {
   const frame = useRef<HTMLDivElement>(null);
+  const helpId = useId();
+  /** The cell that Tab stops at. It stays the same one when others come in front of it. */
+  const [active, setActive] = useState({ row: '', column: 0 });
   const isEmpty = groups.length === 0 || periods.length === 0;
   const state = { label, status, onRetry, emptyText, className: cn('h-56', className), isEmpty };
   const placeholder = chartPlaceholder(state);
@@ -94,21 +103,52 @@ export function Heatgrid({
     ...groups.flatMap(({ values }) => values.map((value) => Math.abs(value ?? 0))),
   );
 
+  const isGrid = Boolean(onSelect || onSelectGroup);
+  const all = totals ? [...groups, totals] : groups;
+  const size = { rows: all.length, columns: 1 + periods.length + extraColumns.length };
+  const activeRow = all.findIndex(({ key }) => key === active.row);
+  const place = { row: Math.max(activeRow, 0), column: Math.min(active.column, size.columns - 1) };
+  /** For the cell of a column, or the button in it. */
+  const stopAt = (group: ChartGroup, column: number) =>
+    isGrid ? { tabIndex: all[place.row] === group && column === place.column ? 0 : -1 } : {};
+
+  function handleKeyDown(event: KeyboardEvent) {
+    const next = gridMove(event, place, size);
+    if (!next) return;
+    event.preventDefault();
+    const row = frame.current?.querySelectorAll('tbody tr')[next.row];
+    const cell = row?.children[next.column] as HTMLElement | undefined;
+    (cell?.querySelector('button') ?? cell)?.focus();
+  }
+  function handleFocus({ target }: { target: Element }) {
+    const cell = target.closest<HTMLTableCellElement>('td, th');
+    const group = all[(cell?.parentElement as HTMLTableRowElement | null)?.sectionRowIndex ?? -1];
+    if (cell && group) setActive({ row: group.key, column: cell.cellIndex });
+  }
+
+  const opens = (group: ChartGroup, isTotal = false) =>
+    onSelectGroup && !isTotal && group.values.some((value) => value !== null);
+
   const row = (group: ChartGroup, isTotal?: true) => (
     <tr key={group.key} className={cn(isTotal && 'font-semibold *:border-t')}>
       <th
         scope="row"
         title={group.label}
-        className="sticky left-0 z-10 max-w-36 min-w-36 bg-card px-2.5 text-left font-medium max-sm:py-1 sm:max-w-44 sm:min-w-40"
+        {...(!opens(group, isTotal) && stopAt(group, 0))}
+        className={cn(
+          cellLook,
+          'sticky left-0 z-10 max-w-36 min-w-36 bg-card px-2.5 text-left font-medium max-sm:py-1 sm:max-w-44 sm:min-w-40',
+        )}
       >
-        {onSelectGroup && !isTotal && group.values.some((value) => value !== null) ? (
+        {opens(group, isTotal) ? (
           <button
             type="button"
+            {...stopAt(group, 0)}
             className={cn(
               buttonLook,
               '-mx-1 block max-w-full px-1 text-left focus-visible:ring-inset',
             )}
-            onClick={() => onSelectGroup(group)}
+            onClick={() => onSelectGroup?.(group)}
           >
             <span className={nameLook}>{group.label}</span>
           </button>
@@ -119,15 +159,18 @@ export function Heatgrid({
       {periods.map((period, index) => {
         const value = group.values[index] ?? null;
         const text = value === null ? '–' : formatValue(value);
+        const stop = stopAt(group, index + 1);
+        const isButton = onSelect && value !== null;
         return (
-          <td key={period.key} className="p-px">
+          <td key={period.key} {...(!isButton && stop)} className={cn(cellLook, 'p-px')}>
             <div
               className="flex h-8 min-w-16 rounded-sm"
               style={{ backgroundColor: isTotal ? undefined : heatColor(value, largest) }}
             >
-              {onSelect && value !== null ? (
+              {isButton ? (
                 <button
                   type="button"
+                  {...stop}
                   aria-label={`${group.label}, ${period.label}: ${text}`}
                   className={cn(buttonLook, 'flex-1 px-2 text-right')}
                   onClick={() => onSelect({ period, group, ...(isTotal && { isTotal }) })}
@@ -141,8 +184,12 @@ export function Heatgrid({
           </td>
         );
       })}
-      {extraColumns.map((column) => (
-        <td key={column.key} className="px-2.5 text-right">
+      {extraColumns.map((column, index) => (
+        <td
+          key={column.key}
+          {...stopAt(group, 1 + periods.length + index)}
+          className={cn(cellLook, 'px-2.5 text-right')}
+        >
           {column.cell(group)}
         </td>
       ))}
@@ -153,9 +200,23 @@ export function Heatgrid({
     // Positioned, so that text for screen readers in a cell scrolls with it and does not widen the page.
     <div
       ref={frame}
-      className={cn('relative scroll-pl-40 overflow-x-auto rounded-xl border bg-card', className)}
+      className={cn('relative scroll-pl-44 overflow-x-auto rounded-xl border bg-card', className)}
     >
-      <table aria-label={label} className="w-full border-separate border-spacing-0">
+      {isGrid && (
+        <p id={helpId} className="sr-only">
+          Arrow keys move between the cells. Enter opens one.
+        </p>
+      )}
+      <table
+        aria-label={label}
+        {...(isGrid && {
+          role: 'grid',
+          'aria-describedby': helpId,
+          onKeyDown: handleKeyDown,
+          onFocus: handleFocus,
+        })}
+        className="w-full border-separate border-spacing-0"
+      >
         <thead>
           <tr>
             <th scope="col" className={cn(headingLook, 'sticky left-0 z-10 bg-card text-left')}>

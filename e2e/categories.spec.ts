@@ -220,6 +220,26 @@ const order = (page: Page) =>
     .getByRole('button', { name: /^Actions for / })
     .evaluateAll((rows) => rows.map((row) => row.ariaLabel?.replace('Actions for ', '') ?? ''));
 
+test('the keyboard is back on the category when its form is closed without saving', async ({
+  page,
+}) => {
+  await open(page);
+  const form = page.getByRole('dialog', { name: 'Edit category' });
+  const closed = () => expect(page.locator('[role$=dialog]')).toHaveCount(0);
+  await act(page, 'Dining', 'Edit…');
+  await expect(form.getByRole('textbox', { name: 'Name' })).toBeFocused();
+  await page.keyboard.press('Escape');
+  await closed();
+  await expect(actions(page, 'Dining')).toBeFocused();
+
+  await act(page, 'Groceries', 'Edit…');
+  await form.getByRole('textbox', { name: 'Name' }).fill('Something else');
+  await page.keyboard.press('Escape');
+  await page.getByRole('button', { name: 'Discard changes' }).click();
+  await closed();
+  await expect(actions(page, 'Groceries')).toBeFocused();
+});
+
 test('the keyboard goes on from the nearest category when one is gone', async ({ page }) => {
   const garden = await add(page, 'Allotment', null);
   for (const name of ['Seeds', 'Tools', 'Water']) await add(page, name, garden);

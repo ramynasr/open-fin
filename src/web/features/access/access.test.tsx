@@ -210,6 +210,8 @@ it('says nothing wrong when the session had ended before signing out, and sends 
   const button = await screen.findByRole('button', { name: 'Sign out' });
   const said = vi.spyOn(toast, 'error');
   fireEvent.click(button);
+  // Before it is drawn that the first one is on its way, and after.
+  fireEvent.click(button);
   await waitFor(() => expect(button.getAttribute('aria-disabled')).toBe('true'));
   fireEvent.click(button);
   answer.resolve();

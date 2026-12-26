@@ -1318,7 +1318,10 @@ rule about writing transactions, and there because the helper keeps from happeni
   grid of figures takes its keys from `gridMove()` in `src/web/lib/grid-keys.ts`.
 - After a change of the path, `PageChange` in the app shell puts the focus on the page and announces its
   title. A page that has a better place for the focus takes it as it appears, and then keeps it. When a
-  control goes away with what it did, `useKeptFocus()` says where the focus goes.
+  control goes away with what it did, `useKeptFocus()` says where the focus goes. A dialog gives the
+  focus back only once it has faded out. Where people go straight on to a menu, as on the page of rules,
+  its `finalFocus` should return `false` when `isFocusFree()` is false, or it takes the focus from that
+  menu.
 
 ## Shared components
 
@@ -1353,7 +1356,7 @@ invented data in all its states.
 | `ChipRow` | Chosen things, each with a button to take it off |
 | `charts/`: `BarSeries`, `StackedBars`, `LineSeries`, `Donut` | One figure over time; its make-up over time; movement; shares of one total. The table that stands for a chart is one Tab stop, and Enter opens a figure |
 | `charts/`: `Flow` | What came in on the left and where it went on the right, as shares of one total |
-| `charts/`: `Heatgrid`, `Sparkline` | Groups against periods; a trend inside a card or table row |
+| `charts/`: `Heatgrid`, `Sparkline` | Groups against periods, as one Tab stop when its cells open something; a trend inside a card or table row |
 
 - Charts take plain numbers and a `formatValue` callback. Colours come from
   `src/web/lib/chart-colors.ts` only. Pass a record's stored colour with its series, so that it looks

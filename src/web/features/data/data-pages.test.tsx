@@ -56,6 +56,30 @@ it('restores only after the backup is checked and the word is typed', async () =
   expect(changes).toHaveLength(4);
 });
 
+it('tells records apart that were replaced in the same minute', async () => {
+  const kept = (last: number, replacedAt: string) => ({
+    ...{ id: `${checked.id.slice(0, -1)}${last}`, replacedAt, bytes: 2 * 1024 ** 2 },
+  });
+  const replaced = [
+    kept(1, '2026-03-02T16:30:41.000Z'),
+    kept(2, '2026-03-02T16:30:09.000Z'),
+    kept(3, '2026-03-02T16:29:58.000Z'),
+  ];
+  openPage('/settings/data', ({ path }) => {
+    if (path === '/api/data/preferences') return preferences;
+    return path === '/api/data/replaced' ? replaced : null;
+  });
+  const buttons = await screen.findAllByRole('button', { name: /^Delete the records replaced/ });
+  const names = buttons.map((button) => button.getAttribute('aria-label')?.replaceAll(/\s/g, ' '));
+  expect(names).toEqual([
+    'Delete the records replaced Mar 2, 2026, 11:30:41 a.m.',
+    'Delete the records replaced Mar 2, 2026, 11:30:09 a.m.',
+    'Delete the records replaced Mar 2, 2026, 11:29 a.m.',
+  ]);
+  fireEvent.click(buttons[1] as HTMLElement);
+  expect((await screen.findByRole('alertdialog')).textContent).toMatch(/11:30:09.a\.m\./);
+});
+
 it('says which replaced records it goes back to and deletes, and that a restore is done', async () => {
   const kept = { id: checked.id, replacedAt: '2026-03-02T16:30:00.000Z', bytes: 2 * 1024 ** 2 };
   openPage('/settings/data', ({ path }) => {

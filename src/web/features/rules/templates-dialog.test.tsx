@@ -129,14 +129,10 @@ it('adds those that are picked with one request, also after a double press', asy
     { method: 'POST', path: '/api/rules/templates', body: { keys: ['pay', 'bank_fee'] } },
   ]);
   expect(screen.getByText('2 rules added')).toBeTruthy();
-  // The button is another one by then, as these were the first rules.
-  await screen.findByRole('grid', { name: 'Rules' });
-  expect(await screen.findByRole('switch', { name: 'Use Pay' })).toBeTruthy();
-  await waitFor(() =>
-    expect(document.activeElement).toBe(
-      screen.getByRole('button', { name: 'Add from templates…' }),
-    ),
-  );
+  // The keys go on from the topmost of them.
+  const grid = await screen.findByRole('grid', { name: 'Rules' });
+  await waitFor(() => expect(document.activeElement).toBe(grid));
+  expect(grid.querySelector('[data-active]')?.textContent).toContain('Pay');
 });
 
 it('says why nothing was added, and keeps what was picked', async () => {

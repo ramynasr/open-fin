@@ -249,7 +249,7 @@ it('gives no percentage against a period that the records cover only partly', as
   cleanup();
   serve(base, '2026-04-02');
   open('?view=grid');
-  const grid = await screen.findByRole('table', { name: 'Last 12 months by category, CAD' });
+  const grid = await screen.findByRole('grid', { name: 'Last 12 months by category, CAD' });
   expect(grid.textContent).toContain('Down $20.00');
   expect(grid.textContent).toContain('Up $30.00');
   expect(grid.textContent).not.toMatch(/%|new/);
@@ -567,6 +567,15 @@ it('draws how the total grew, and opens what was spent up to a day', async () =>
   expect(search().until).toBe('2026-05-02');
 });
 
+it('draws no line along zero for a period without spending', async () => {
+  serve([spent('2026-05-02', 1000, [food]), spent('2026-05-02', -1000, [food])]);
+  open('?compare=none');
+  await card(/^Total spent/);
+  // Neither here nor in the chart of the categories.
+  expect(screen.getAllByText('Nothing to chart for this period.')).toHaveLength(2);
+  expect(screen.queryByRole('figure', { name: 'Spending so far, day by day' })).toBeNull();
+});
+
 it('counts the days that only the other period has', async () => {
   serve([...base, spent('2026-01-31', 700, [car])]);
   open('?period=2026-02');
@@ -829,7 +838,7 @@ it.each([
 ])('sets the last twelve months by %s side by side', async (by, group) => {
   serve(base);
   const { search, path, back } = open(`?view=grid&by=${by}`);
-  const grid = await screen.findByRole('table', { name: `Last 12 months by ${by}, CAD` });
+  const grid = await screen.findByRole('grid', { name: `Last 12 months by ${by}, CAD` });
   const heads = within(grid).getAllByRole('columnheader');
   expect(heads.map(({ textContent }) => textContent).slice(-4)).toEqual([
     'May 2026',
@@ -857,12 +866,12 @@ it.each([
   expect(path()).toContain(`/reports/${by}/`);
   expect(search()).toMatchObject({ type: 'spending', date: 'recent-12-month' });
   back();
-  await screen.findByRole('table', { name: `Last 12 months by ${by}, CAD` });
+  await screen.findByRole('grid', { name: `Last 12 months by ${by}, CAD` });
   cleanup();
   serve(base);
   // The twelve that end with a period that is over have fixed dates.
   const past = open(`?view=grid&by=${by}&period=2026-04`);
-  const other = await screen.findByRole('table', { name: `Last 12 months by ${by}, CAD` });
+  const other = await screen.findByRole('grid', { name: `Last 12 months by ${by}, CAD` });
   fireEvent.click(within(other).getByRole('button', { name: group }));
   await waitFor(() => expect(past.search().date).toBe('2025-05-01..2026-04-30'));
 });
@@ -870,7 +879,7 @@ it.each([
 it('has nothing to open in the total of a month without lines', async () => {
   serve(base);
   open('?view=grid');
-  const grid = await screen.findByRole('table', { name: 'Last 12 months by category, CAD' });
+  const grid = await screen.findByRole('grid', { name: 'Last 12 months by category, CAD' });
   const total = within(within(grid).getAllByRole('row').at(-1) as HTMLElement);
   expect(total.getAllByRole('cell')[9]?.textContent).toBe('–');
   expect(total.getAllByRole('button').map((cell) => cell.getAttribute('aria-label'))).toEqual([
@@ -939,7 +948,7 @@ it('leaves the difference out of the grid without a comparison, and shows many g
   );
   serve(many);
   open('?view=grid&by=payee&compare=none');
-  const grid = await screen.findByRole('table', { name: 'Last 12 months by payee, CAD' });
+  const grid = await screen.findByRole('grid', { name: 'Last 12 months by payee, CAD' });
   expect(within(grid).queryByRole('columnheader', { name: /^On / })).toBeNull();
   // With the heading and the total.
   expect(within(grid).getAllByRole('row')).toHaveLength(27);
@@ -954,7 +963,7 @@ it('has the groups that only the comparison has in the grid, so that the changes
     spent('2026-05-02', 8000, [food]),
   ]);
   open('?view=grid&compare=last-year');
-  const grid = await screen.findByRole('table', { name: 'Last 12 months by category, CAD' });
+  const grid = await screen.findByRole('grid', { name: 'Last 12 months by category, CAD' });
   const changes = within(grid)
     .getAllByRole('row')
     .slice(1)
@@ -974,7 +983,7 @@ it('has the groups that only the comparison has in the grid, so that the changes
   cleanup();
   serve([spent('2025-05-03', 20000, [car])]);
   open('?view=grid&compare=last-year');
-  const only = await screen.findByRole('table', { name: 'Last 12 months by category, CAD' });
+  const only = await screen.findByRole('grid', { name: 'Last 12 months by category, CAD' });
   expect(within(only).getByRole('row', { name: /^Car/ }).textContent).toContain('Down $200.00');
 });
 
@@ -987,7 +996,7 @@ it('counts the groups that only the comparison has among those not shown', async
   );
   serve(many);
   open('?view=grid&by=payee&compare=last-year');
-  const grid = await screen.findByRole('table', { name: 'Last 12 months by payee, CAD' });
+  const grid = await screen.findByRole('grid', { name: 'Last 12 months by payee, CAD' });
   expect(within(grid).getAllByRole('row')).toHaveLength(27);
   expect(screen.getByText(/^These are the largest 25\./).textContent).toBe(
     'These are the largest 25. The total has all of them, and the 4 that only the comparison has.',

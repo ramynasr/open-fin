@@ -216,12 +216,12 @@ for (const [by, { keysOf }] of Object.entries(groupings)) {
       Math.abs(spent(inMonth(all, lastMonth)) - spent(inMonth(all, months[10] as string)));
 
     await page.goto(`/spending?period=${lastMonth}&view=grid&by=${by}`);
-    const grid = page.getByRole('table', { name: `Last 12 months by ${by}, CAD` });
+    const grid = page.getByRole('grid', { name: `Last 12 months by ${by}, CAD` });
     for (const [at, all] of [
       [1, own],
       [-1, lines],
     ] as const) {
-      const cells = grid.getByRole('row').nth(at).getByRole('cell');
+      const cells = grid.getByRole('row').nth(at).getByRole('gridcell');
       await expect(cells).toHaveCount(15);
       const texts = await cells.allInnerTexts();
       expect(texts.slice(0, 13)).toEqual(row(all));
@@ -232,17 +232,27 @@ for (const [by, { keysOf }] of Object.entries(groupings)) {
     const places = [
       grid.locator('..'),
       first.getByRole('rowheader'),
-      first.getByRole('cell').nth(11),
+      first.getByRole('gridcell').nth(11),
     ];
     const [frame, names, latest] = await Promise.all(places.map((place) => place.boundingBox()));
     if (!frame || !names || !latest) throw new Error('The grid is not on screen');
     expect(latest.x).toBeGreaterThanOrEqual(names.x + names.width - 2);
     expect(latest.x + latest.width).toBeLessThanOrEqual(frame.x + frame.width);
-    await first.getByRole('cell').nth(11).getByRole('button').press('Enter');
+    await first.getByRole('gridcell').nth(11).getByRole('button').press('Enter');
     await expect(panel(page)).toContainText(cad(spent(inMonth(own, lastMonth))));
     await page.keyboard.press('Escape');
     await expect(panel(page)).toHaveCount(0);
-    await first.getByRole('rowheader').getByRole('button').press('Enter');
+    // The arrow keys go on from there, and show the oldest month beside the names.
+    const button = first.getByRole('rowheader').getByRole('button');
+    await button.press('ArrowRight');
+    const oldest = first.getByRole('gridcell').first();
+    expect(await oldest.evaluate((cell) => cell.contains(document.activeElement))).toBe(true);
+    const x = async () => (await oldest.boundingBox())?.x;
+    // The browser takes a cell to be in view when no more than its edge is covered.
+    await expect.poll(x).toBeGreaterThan(names.x + names.width - 16);
+    await page.keyboard.press('Home');
+    await expect(button).toBeFocused();
+    await page.keyboard.press('Enter');
     await expect(page).toHaveURL(new RegExp(`/reports/${by}/${largest.key}\\?`));
     await expect(card(page, /^Spent, /)).toContainText(cad(largest.amount));
     expect(await overflow(page)).toBe(0);
@@ -251,7 +261,7 @@ for (const [by, { keysOf }] of Object.entries(groupings)) {
 
 test('the grid stays where it was scrolled to when the comparison changes', async ({ page }) => {
   await page.goto(`/spending?period=${lastMonth}&view=grid`);
-  const grid = page.getByRole('table', { name: 'Last 12 months by category, CAD' });
+  const grid = page.getByRole('grid', { name: 'Last 12 months by category, CAD' });
   const heads = grid.getByRole('columnheader');
   await expect(heads).toHaveCount(16);
   const position = () => grid.locator('..').evaluate((frame) => frame.scrollLeft);

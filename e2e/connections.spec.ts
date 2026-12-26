@@ -53,7 +53,11 @@ test.afterEach(async ({ page }) => {
   expect(overflow).toBe(0);
 });
 
-test('two accounts sync, and a second sync adds only what is new', async ({ page, freshApp }) => {
+test('two accounts sync, and a second sync adds only what is new', async ({
+  page,
+  freshApp,
+  hasTouch,
+}) => {
   await connect(page, 'demo');
   await expect(card(page).getByRole('button', { name: 'Sync now' })).toBeDisabled();
   await chooseAccount(page, 'Day to Day 4821', 'Everyday Chequing');
@@ -73,6 +77,13 @@ test('two accounts sync, and a second sync adds only what is new', async ({ page
   const agree = panel.getByRole('button', { name: 'These are right' });
   await expect(agree).toBeDisabled();
   const signs = panel.getByRole('group', { name: 'How your bank writes money out' });
+  if (hasTouch) {
+    // From this width on, only the finger makes a choice this high.
+    const narrow = page.viewportSize();
+    await page.setViewportSize({ width: 1024, height: 768 });
+    await expect(signs.locator('label').first()).toHaveCSS('height', '40px');
+    if (narrow) await page.setViewportSize(narrow);
+  }
   await signs.getByRole('radio', { name: 'With a minus', exact: true }).press('Space');
   await expect(panel.getByText('The amounts below are as Open Fin adds them.')).toBeVisible();
   await agree.press('Enter');
