@@ -295,6 +295,41 @@ it('opens a bar from anywhere in its column, unless it opens nothing', async () 
   expect(onSelect.mock.calls.map(([bar]) => bar.key)).toEqual(['2025-01']);
 });
 
+it('has no pointer over a month without a value, and opens nothing there', async () => {
+  giveSize();
+  vi.spyOn(HTMLElement.prototype, 'offsetWidth', 'get').mockReturnValue(600);
+  vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockReturnValue(
+    new DOMRect(0, 0, 600, 300),
+  );
+  const onSelect = vi.fn();
+  const { container } = render(
+    <BarSeries
+      label="Spent by month"
+      formatValue={formatValue}
+      data={[
+        { key: '2025-01', label: 'Jan', value: 120 },
+        { key: '2025-02', label: 'Feb', value: null },
+      ]}
+      onSelect={onSelect}
+    />,
+  );
+  const drawing = container.querySelector('.recharts-wrapper') as HTMLElement;
+  const hasPointer = () => drawing.className.includes('cursor-pointer');
+  const clickAt = async (clientX: number) => {
+    fireEvent.click(drawing, { clientX, clientY: 150 });
+    // The chart answers a click one frame later.
+    for (const _frame of [1, 2]) await new Promise((done) => requestAnimationFrame(done));
+  };
+  fireEvent.mouseMove(drawing, { clientX: 500, clientY: 150 });
+  await waitFor(() => expect(hasPointer()).toBe(false));
+  await clickAt(500);
+  expect(onSelect).not.toHaveBeenCalled();
+  fireEvent.mouseMove(drawing, { clientX: 200, clientY: 150 });
+  await waitFor(() => expect(hasPointer()).toBe(true));
+  await clickAt(200);
+  expect(onSelect.mock.calls.map(([bar]) => bar.key)).toEqual(['2025-01']);
+});
+
 it('draws a bar for everything else in grey, like the other charts do', () => {
   giveSize();
   const { container } = render(
