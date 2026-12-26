@@ -153,7 +153,7 @@ export function CategoriesPage() {
   useEffect(() => {
     if (isOutOfSight) focusSearch();
   }, [isOutOfSight]);
-  // The menu of that row takes the focus, unless the table has it: then its active row is that one.
+  // The menu of that row gives the focus to the table, whose keys then go on from that row.
   const showLanding = useEffectEvent(() => {
     const isHere = document.activeElement?.closest('[role=treegrid]');
     if (focusId && (isHere || isFocusFree())) table.current?.showRow(focusId);

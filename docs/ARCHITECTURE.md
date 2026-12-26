@@ -1302,7 +1302,12 @@ rule about writing transactions, and there because the helper keeps from happeni
 - The value axis of a chart takes cents: it writes them with `formatTick`, or with `formatValue` when a step
   is no whole amount. Bars that are all zero give the empty state, and so do lines with `isZeroEmpty`,
   for amounts spent. A balance of zero is still drawn.
-- Accessibility: every control reachable by keyboard, labelled inputs, visible focus.
+- Accessibility: every control reachable by keyboard, labelled inputs, visible focus. What has many
+  controls is one Tab stop, with the arrow keys inside: a list of records is a `DataTable`, and another
+  grid of figures takes its keys from `gridMove()` in `src/web/lib/grid-keys.ts`.
+- After a change of the path, `PageChange` in the app shell puts the focus on the page and announces its
+  title. A page that has a better place for the focus takes it as it appears, and then keeps it. When a
+  control goes away with what it did, `useKeptFocus()` says where the focus goes.
 
 ## Shared components
 
@@ -1335,7 +1340,7 @@ invented data in all its states.
 | `PayeeInput` | The payee of a transaction: completes known names, accepts new ones |
 | `FilterBar` | The filters of a page, with a chip for each active one. See "Filters" below |
 | `ChipRow` | Chosen things, each with a button to take it off |
-| `charts/`: `BarSeries`, `StackedBars`, `LineSeries`, `Donut` | One figure over time; its make-up over time; movement; shares of one total |
+| `charts/`: `BarSeries`, `StackedBars`, `LineSeries`, `Donut` | One figure over time; its make-up over time; movement; shares of one total. The table that stands for a chart is one Tab stop, and Enter opens a figure |
 | `charts/`: `Flow` | What came in on the left and where it went on the right, as shares of one total |
 | `charts/`: `Heatgrid`, `Sparkline` | Groups against periods; a trend inside a card or table row |
 
@@ -1385,7 +1390,9 @@ invented data in all its states.
   `tabIndex={-1}`, because the table is one Tab stop. Say what the keys do in `keyHelp`, which screen
   readers read out with the table, and in the control's `title`. The cards of a narrow screen have
   controls of their own, so say in `cardKeyHelp` which keys those take.
-  Reset the selection when the query changes, and call `pruneSelection` when a complete list
+- Records that are under each other, such as the categories, give `DataTable` a `tree` along with
+  `getSubRows`. The page holds which are open.
+- Reset the selection when the query changes, and call `pruneSelection` when a complete list
   refreshes without some of its rows. A list with pages may do so too if a refresh loads as many pages
   as before. Give the query as `queryKey` too, so that the table goes back to
   its top when it changes.
