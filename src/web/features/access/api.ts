@@ -1,7 +1,7 @@
 import { useMutation } from '@tanstack/react-query';
 import type { z } from 'zod';
 import type { passwordChange } from '@/shared/access';
-import { api, send } from '@/web/lib/api';
+import { ApiError, api, send } from '@/web/lib/api';
 import { featureQuery } from '@/web/lib/invalidation';
 
 export const accessQuery = featureQuery({
@@ -10,7 +10,16 @@ export const accessQuery = featureQuery({
   queryFn: () => send(api.access.$get()),
 });
 
-export const signIn = (password: string) => send(api.access.login.$post({ json: { password } }));
+/** Signs in. Where no password is asked any more that is already so, and nothing went wrong. */
+export async function signIn(password: string) {
+  try {
+    await send(api.access.login.$post({ json: { password } }));
+  } catch (error) {
+    if (!(error instanceof ApiError && error.status === 409)) throw error;
+    const access = await send(api.access.$get()).catch(() => null);
+    if (!access?.signedIn) throw error;
+  }
+}
 export const signOut = () => send(api.access.logout.$post());
 export const changePassword = (json: z.infer<typeof passwordChange>) =>
   send(api.access.password.$put({ json }));

@@ -1,12 +1,14 @@
 import { act, cleanup, fireEvent, screen, waitFor } from '@testing-library/react';
 import { toast } from 'sonner';
 import { afterEach, expect, it, vi } from 'vitest';
+import { pollInterval } from '@/web/lib/data-version';
 import { signedIn } from '@/web/lib/sign-in';
 import { openPage, press, refusal } from '../records/testing';
 
 afterEach(() => {
   cleanup();
   signedIn();
+  vi.useRealTimers();
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
 });
@@ -20,6 +22,7 @@ function openLocked(state: { hasPassword: boolean; signedIn: boolean }, path = '
   const changes = openPage(path, ({ method, path, body }) => {
     if (path === '/api/access') return { ...state };
     if (path === '/api/access/login') {
+      if (!state.hasPassword) return refusal(409, 'conflict', 'There is no password');
       if ((body as { password: string }).password !== 'right words')
         return refusal(422, 'wrong_password', 'That is not the password');
       state.signedIn = true;
@@ -56,6 +59,36 @@ it('opens by itself when the browser was signed in from another tab', async () =
   state.signedIn = true;
   fireEvent(document, new Event('visibilitychange', { bubbles: true }));
   expect(await screen.findByRole('heading', { name: 'Tags' })).toBeTruthy();
+});
+
+it('opens by itself when the password is taken away elsewhere', async () => {
+  vi.useFakeTimers({ shouldAdvanceTime: true });
+  const { state } = openLocked({ hasPassword: true, signedIn: false });
+  await screen.findByLabelText('Password');
+  Object.assign(state, { hasPassword: false, signedIn: true });
+  await act(() => vi.advanceTimersByTimeAsync(pollInterval));
+  expect(await screen.findByRole('heading', { name: 'Tags' })).toBeTruthy();
+});
+
+it('shows the page when no password is asked any more as one is sent', async () => {
+  const { state } = openLocked({ hasPassword: true, signedIn: false });
+  await screen.findByLabelText('Password');
+  Object.assign(state, { hasPassword: false, signedIn: true });
+  type('Password', 'any words');
+  press('Sign in');
+  expect(await screen.findByRole('heading', { name: 'Tags' })).toBeTruthy();
+});
+
+it('says so when the password was changed as one is sent', async () => {
+  const message = 'The password was changed just now. Try again.';
+  openPage('/settings/tags', ({ path }) => {
+    if (path === '/api/access') return { hasPassword: true, signedIn: false };
+    return path === '/api/access/login' ? refusal(409, 'conflict', message) : loginNeeded();
+  });
+  await screen.findByLabelText('Password');
+  type('Password', 'right words');
+  press('Sign in');
+  expect(await screen.findByText(message)).toBeTruthy();
 });
 
 it('sets a password, and wants it typed twice', async () => {

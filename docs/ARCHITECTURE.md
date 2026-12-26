@@ -2017,7 +2017,8 @@ Optional, and off until the owner sets one. `features/access` has it all, apart 
 - **Never** put what someone typed as a password in a message, an error or the log.
 
 In the web app, `fetchData` sees a 401 and `lib/sign-in.ts` tells `App`, which forgets everything loaded and shows the
-login page in place of the app. A mutation that takes a password goes through `usePasswordMutation`, which does not
+login page in place of the app. That page asks `GET /api/access` every 15 s and shows the app once the browser is signed
+in or no password is asked any more. A mutation that takes a password goes through `usePasswordMutation`, which does not
 keep it.
 
 ## Overview
