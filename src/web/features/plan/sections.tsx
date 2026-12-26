@@ -71,7 +71,7 @@ const Nothing = ({ children }: { children: ReactNode }) => (
 );
 
 const linkLook =
-  'rounded-sm text-left underline decoration-input underline-offset-4 outline-none hover:decoration-foreground focus-visible:ring-2 focus-visible:ring-ring';
+  'rounded-sm text-left wrap-anywhere underline decoration-input underline-offset-4 outline-none hover:decoration-foreground focus-visible:ring-2 focus-visible:ring-ring';
 /** A figure or name that opens the lines behind it. */
 const OpenLines = ({ children, onClick }: { children: ReactNode; onClick: () => void }) => (
   <button type="button" className={linkLook} onClick={onClick}>
@@ -143,7 +143,7 @@ function MoneyRows({
             className="flex flex-wrap items-center gap-x-3 gap-y-1 py-2.5"
           >
             <div className="min-w-0 flex-1 basis-32">
-              <div className="break-words">
+              <div>
                 {transactionId ? (
                   <OpenLines onClick={() => onOpen(section, key)}>{title}</OpenLines>
                 ) : (
@@ -310,7 +310,7 @@ export function GoalsSection({ plan: { goals, currency }, answer }: SectionProps
           {goals.rows.map(({ id, name, counted, due, contributed, released }) => (
             <li key={id} className="flex flex-wrap items-center gap-x-3 py-2.5">
               <div className="min-w-0 flex-1 basis-40">
-                <div className="break-words">
+                <div>
                   <Link to="/goals/$goalId" params={{ goalId: id }} className={linkLook}>
                     {name}
                   </Link>

@@ -149,11 +149,11 @@ function Plan({
         <Notices data={data} plan={plan} />
         <Summary plan={plan} state={data.state} />
         <div className="grid items-start gap-5 lg:grid-cols-2">
-          <div className="space-y-5">
+          <div className="min-w-0 space-y-5">
             <IncomeSection {...sections} />
             <BillsSection {...sections} />
           </div>
-          <div className="space-y-5">
+          <div className="min-w-0 space-y-5">
             <PlannedSection {...sections} />
             <OtherSection {...sections} />
             <GoalsSection {...sections} />
