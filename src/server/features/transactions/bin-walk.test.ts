@@ -61,6 +61,7 @@ const openings = [
   [],
   ['list', 'export', 'undo', 'list', 'delete', 'purge', 'list'],
   ['statement', 'list', 'move', 'delete', 'purge', 'statement', 'move'],
+  ['statement', 'delete', 'purge', 'statement', 'move', 'keep', 'delete', 'purge'],
 ] as const;
 type Step = (typeof openings)[number][number];
 
@@ -88,8 +89,8 @@ async function walk(seed: string, opening: readonly Step[], length = 25) {
   const about = (purchase: Purchase) => known.get(purchase) ?? expect.fail();
   /** Transactions that were added for a purchase that was gone for good. */
   const again = new Set<string>();
-  /** The imports in place, and how to forget what each was the first to say of a purchase. */
-  const imports: { id: string; taught: Map<Purchase, () => void> }[] = [];
+  /** The imports in place, the rows each added, and how to forget what it was the first to say of a purchase. */
+  const imports: { id: string; added: Set<string>; taught: Map<Purchase, () => void> }[] = [];
   const exports: { text: string; rows: Map<Purchase, Exported> }[] = [];
   const find = () => {
     const rows = db.select().from(transactions).all();
@@ -144,12 +145,14 @@ async function walk(seed: string, opening: readonly Step[], length = 25) {
     const names = taken.map(({ purchase }) => purchase.id).join('+');
     steps.push(`${own ? `own ${exports.indexOf(own)}` : kind} as ${id.slice(-4)} of ${names}`);
     const [after, taught] = [find(), new Map<Purchase, () => void>()];
+    const added = new Set<string>();
     for (const { purchase, proposal } of taken) {
       const row = after.get(purchase) ?? expect.fail(why());
       const mine = about(purchase);
       const isNew = !before.get(purchase);
       if (isNew && mine.isGone) again.add(row.id);
       if (isNew) mine.ids.add(row.id);
+      if (isNew) added.add(row.id);
       const it = own?.rows.get(purchase);
       // One that is known already teaches nothing new, and neither does one that comes back.
       if (it && !isNew && proposal !== 'match') continue;
@@ -163,18 +166,19 @@ async function walk(seed: string, opening: readonly Step[], length = 25) {
         if (it && !hasId) mine.ids.delete(it.id);
       });
     }
-    imports.push({ id, taught });
+    imports.push({ id, added, taught });
   };
 
-  const undoOne = async () => {
+  const undoOne = async (keeps = random() < 0.5) => {
     const one = pick(imports);
     if (!one) return;
     const { blockedBy, edited } = await call<UndoPlan>('GET', `/${one.id}/undo`);
     if (blockedBy.length > 0) return;
     const before = find();
     // Only a move is work on it here.
-    await undo(one.id, edited > 0 ? 'remove' : undefined);
-    steps.push(`undo ${one.id.slice(-4)}`);
+    const choice = edited > 0 ? (keeps ? 'keep' : 'remove') : undefined;
+    await undo(one.id, choice);
+    steps.push(`${choice === 'keep' ? 'keep' : 'undo'} ${one.id.slice(-4)}`);
     imports.splice(imports.indexOf(one), 1);
     const after = find();
     for (const [purchase, row] of before) {
@@ -184,6 +188,11 @@ async function walk(seed: string, opening: readonly Step[], length = 25) {
         continue;
       }
       const isLeft = after.get(purchase) !== undefined;
+      // One that this import added and that the owner kept goes on being known by all.
+      if (isLeft && one.added.has(row.id)) {
+        expect(choice, why()).toBe('keep');
+        continue;
+      }
       if (isLeft || again.has(row.id)) one.taught.get(purchase)?.();
       else known.set(purchase, nothing());
       if (!isLeft) about(purchase).ids.delete(row.id);
@@ -259,7 +268,7 @@ async function walk(seed: string, opening: readonly Step[], length = 25) {
 
   for (const step of opening) {
     if (step === 'export') await exportAll();
-    else if (step === 'undo') await undoOne();
+    else if (step === 'undo' || step === 'keep') await undoOne(step === 'keep');
     else if (step === 'list' || step === 'statement') await importSome(step, true);
     else await change(step);
     await check();
@@ -268,7 +277,7 @@ async function walk(seed: string, opening: readonly Step[], length = 25) {
   while (steps.length < length) {
     const had = steps.length;
     const changes = [changeOne, changeOne, changeOne, changeOne];
-    await pick([...changes, importAny, importAny, undoOne, exportAll])();
+    await pick([...changes, importAny, importAny, () => undoOne(), exportAll])();
     if (steps.length > had) await check();
   }
   return steps;
@@ -276,11 +285,12 @@ async function walk(seed: string, opening: readonly Step[], length = 25) {
 
 it('brings back nothing that is gone for good, and has nothing twice, in any order', async () => {
   const steps: string[] = [];
-  for (let index = 0; index < 12; index++) {
+  for (let index = 0; index < 16; index++) {
     steps.push(...(await walk(`bin-${index}`, openings[index % openings.length] ?? [])));
   }
   // Otherwise the walks would show nothing.
-  for (const step of ['purge', 'undo', 'restore', 'move', 'export', 'own']) {
-    expect(steps.filter((one) => one.startsWith(step)).length, step).toBeGreaterThan(8);
+  for (const step of ['purge', 'undo', 'keep', 'restore', 'move', 'export', 'own']) {
+    const count = steps.filter((one) => one.startsWith(step)).length;
+    expect(count, step).toBeGreaterThan(step === 'keep' ? 3 : 8);
   }
 });
