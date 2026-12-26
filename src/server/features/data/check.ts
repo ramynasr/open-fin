@@ -8,6 +8,7 @@ import { accounts, transactions } from '../../../db/schema/index.ts';
 import type { CheckedBackup } from '../../../shared/data.ts';
 import { fail } from '../../lib/errors.ts';
 import { markAsNew } from '../../lib/live-db.ts';
+import { repairInherited } from '../imports/repair.ts';
 
 const migrations = readMigrationFiles({
   migrationsFolder: fileURLToPath(new URL('../../../../drizzle', import.meta.url)),
@@ -51,6 +52,7 @@ export function prepareDatabase(
     const live = db.select({ count: count(), from: min(date), to: max(date) }).from(transactions);
     const found = live.where(and(isNull(deletedAt), isNull(parentId))).get();
     markAsNew(db);
+    repairInherited(db);
     db.$client.pragma('journal_mode = DELETE');
     return {
       accounts: db.select({ count: count() }).from(accounts).get()?.count ?? 0,

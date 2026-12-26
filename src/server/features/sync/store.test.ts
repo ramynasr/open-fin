@@ -1,7 +1,5 @@
 import { spawn, spawnSync } from 'node:child_process';
-import { once } from 'node:events';
 import { mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs';
-import { type AddressInfo, createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { eq } from 'drizzle-orm';
@@ -11,6 +9,7 @@ import { settings } from '../../../db/schema/index.ts';
 import { randomFor } from '../../../db/seed/index.ts';
 import { today } from '../../../shared/dates.ts';
 import { requester, testApp } from '../../lib/testing.ts';
+import { startServer } from '../../lib/testing-server.ts';
 import { syncDaily } from './run.ts';
 import { configureSync } from './setup.ts';
 import {
@@ -101,33 +100,6 @@ function runKilled(script: string) {
   expect(signal, stderr).toBe('SIGKILL');
 }
 
-/** Starts the real server, and gives what `look` finds at the moment it begins to answer. */
-async function startServer<T>(look: () => T): Promise<T> {
-  const probe = createServer().listen(0, '127.0.0.1');
-  await once(probe, 'listening');
-  const { port } = probe.address() as AddressInfo;
-  await new Promise((resolve) => probe.close(resolve));
-  const server = spawn(process.execPath, [join(process.cwd(), 'src/server/index.ts')], {
-    env: { ...process.env, NODE_ENV: 'test', OPENFIN_DB: path, API_PORT: String(port) },
-  });
-  const ended = once(server, 'exit');
-  let output = '';
-  try {
-    return await new Promise((resolve, reject) => {
-      server.stderr.on('data', (text) => {
-        output += text;
-      });
-      server.stdout.on('data', (text) => {
-        if (String(text).includes('is listening on')) resolve(look());
-      });
-      server.once('exit', () => reject(new Error(`The server ended early: ${output}`)));
-    });
-  } finally {
-    server.kill('SIGKILL');
-    await ended;
-  }
-}
-
 // In each of these a page was split, which left a second copy of the secret that goes last.
 const histories: [string, number][] = [
   ['s168', 42],
@@ -172,7 +144,7 @@ describe('an old secret', () => {
           setTimeout(() => other.exec('commit'), 2_000);
         }
       }
-      expect(await startServer(() => isStored(secretOf(1)))).toBe(false);
+      expect(await startServer(path, () => isStored(secretOf(1)))).toBe(false);
       const mark = eq(settings.key, 'sync.leftovers');
       expect(open().select().from(settings).where(mark).all(), 'nothing is left to do').toEqual([]);
     },

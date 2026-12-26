@@ -397,9 +397,10 @@ showed as still used elsewhere, and it refuses when that goes for any other by n
 
 **Records of the bin.** Transactions in the bin come back with their payee, category and tags, so
 `readUsage` counts them too, apart from the others, as `inBin`. A request that deletes a payee, a tag or a
-category takes as `inBin` how many of them the owner was told of, for a selection of payees all together,
-and refuses when there are more (`refuseUntold`). So none loses a record before the page has said how it
-comes back. A category that only they have still asks what takes its place, which they then get.
+category takes as `inBin` how many of them the owner was told of, and refuses when there are more
+(`refuseUntold`). For a selection of payees that is one number for all of them, which `deletePayees`
+checks itself. So none loses a record before the page has said how it comes back. A category that only
+they have still asks what takes its place, which they then get.
 
 **Periods.** "Prior period" always comes from `comparePeriod`, or `compareRange` for the dates of a
 filter, which compare finished periods whole and the one in progress with the same days of its counterpart; see "Comparing periods".
@@ -1183,10 +1184,13 @@ the preview until someone chooses another one.
   that had the purchase goes on finding it, also when it is deleted again. A transaction that is
   still in the bin can have tombstones too, for what an import that was undone had known it by, and
   `loadKnown` counts them as its own. `bin-walk.test.ts` tries all of this in many orders.
-  Imports from before `inherit` are repaired at the start of the server (`repairInherited`), from what each
-  of them noted in `unburied`. It changes no transaction, and leaves a case alone when another row has
-  something of it by now. When a file has two equal purchases whose ids are both of one that was added
-  again, only one of them is here, and the other is called deleted (`isOtherOfTwo` in `dedupe.ts`).
+  Imports from before `inherit` are repaired at the start of the server and in a backup that is restored
+  (`repairInherited`), from what each of them noted in `unburied`. It changes no transaction, takes no lock
+  when there is nothing to do, and only warns when it fails. It leaves a case alone when another row has one
+  of its ids by now, or got the same content after that import, as that can be the same purchase. An equal
+  one that was there all along does not matter. When a file has two equal purchases whose ids are both of
+  one that was added again, only one of them is here, and the other is called deleted (`isOtherOfTwo` in
+  `dedupe.ts`).
 - `accounts.imported_through` is the last day that any import still in place covers: the end of the
   period in the file, or its last row. Rows more than a year ahead do not count. `readProgress`
   (`progress.ts`) turns it into the last day on which a new download still joins up, by how far back the
