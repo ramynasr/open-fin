@@ -2497,7 +2497,9 @@ pnpm e2e          # playwright, against the built app and seeded scratch databas
 - **On `main`, after every few merges**: all six gates, in a fresh clone. A green run gets the tag
   `stable-YYYY-MM-DD-N`. A red one is fixed forward by the owner of the area, before other work, starting from
   `git diff <last stable tag>..main`.
-- **CI** runs all six on a PR and on `main` when GitHub Actions is available. At the moment a PR does not wait for it.
+- **CI** runs all six on a PR and on `main`, in jobs beside each other (`.github/workflows/ci.yml`). The job `gates`
+  passes when all of them did. At the moment a PR does not wait for it. Its machines can be five times slower
+  than a fast desktop: a test that needs long there sets its own limit in its file.
 - Use at most 2 workers on a machine that others share, as above. Without the options, the caps outside CI are 4
   Vitest and 3 Playwright workers; `OPENFIN_TEST_WORKERS` and `OPENFIN_E2E_WORKERS` change them. Each Playwright
   worker has its own server, database and browser, about 0.7 GB together.
