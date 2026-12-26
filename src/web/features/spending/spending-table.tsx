@@ -21,6 +21,15 @@ interface SpendingTableProps {
   onOpenGroup: (key: string) => void;
 }
 
+/**
+ * The keys of the groups that are shares of the income: all but those below zero, and what is beside or
+ * inside them. The total does not matter: nothing spent in the end is a share of 0%.
+ */
+function withShares(groups: SpendingGroup[]): string[] {
+  if (groups.some(({ amount }) => amount < 0)) return [];
+  return groups.flatMap(({ key, children }) => [key, ...withShares(children)]);
+}
+
 /** Every group with its amount, its share, and how it compares. Categories open to show their parts. */
 export function SpendingTable({
   section,
@@ -35,10 +44,10 @@ export function SpendingTable({
   const { currency, groups, total, compared } = section;
   const change = useChange(currency, isPartly, { marksNew: true });
   const money = (amount: number) => <Money amount={amount} currency={currency} />;
-  const shareIn = ({ amount, share }: SpendingGroup) => {
-    // Groups that are no shares of what was spent are none of the income either.
-    if (income === undefined || share === null) return share;
-    return income > 0 ? shareOf(amount, income) : null;
+  const ofIncome = new Set(income !== undefined && income > 0 ? withShares(groups) : []);
+  const shareIn = ({ key, amount, share }: SpendingGroup) => {
+    if (income === undefined) return share;
+    return ofIncome.has(key) ? shareOf(amount, income) : null;
   };
   const columns: DataColumn<SpendingGroup>[] = [
     { id: 'name', header: heading, value: ({ name }) => name, width: 220, footer: 'Total' },
