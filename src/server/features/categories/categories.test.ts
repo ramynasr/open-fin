@@ -2,6 +2,7 @@ import { eq } from 'drizzle-orm';
 import { beforeEach, describe, expect, it } from 'vitest';
 import {
   categories,
+  importBatches,
   payees,
   plannedItems,
   rules,
@@ -402,6 +403,17 @@ describe('deleting', () => {
     updateTransactions(db, [id], { deletedAt: null }, 'manual');
     expect(categoryOf(id)).toBe(system);
     expect(reportTotals()).toEqual([]);
+  });
+
+  it('leaves the rows of an import that is not saved yet transfers', async () => {
+    const system = addCategory(db, 'Transfers', { kind: 'transfer', systemKey: 'transfer' }).id;
+    const moves = addCategory(db, 'Moves', { kind: 'transfer' }).id;
+    const preview = (categoryId: string) => ({ rows: [{ draft: { categoryId } }] });
+    db.insert(importBatches)
+      .values({ source: 'file', status: 'preview', preview: preview(moves) })
+      .run();
+    expect((await remove(moves)).status).toBe(204);
+    expect(db.select().from(importBatches).get()?.preview).toEqual(preview(system));
   });
 
   describe('one that only transactions in the bin have', () => {
