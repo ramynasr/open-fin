@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs';
 import type { Locator, Page } from '@playwright/test';
 import { addressOf, appPages, settle, uploadStatement } from './pages';
 import { expectNoSidewaysScroll, register } from './register';
@@ -270,6 +271,56 @@ test('tables and the sidebar are large enough for a finger on a tablet', async (
     await page.goto(path);
     await settle(page);
     await expectLargeEnough(page, path);
+  }
+  // A link counts as text above, but in the sidebar it is what a page is worked with.
+  const links = page.getByRole('navigation', { name: 'Main' }).getByRole('link');
+  const lowest = () =>
+    links.evaluateAll((all) => Math.min(...all.map((link) => link.getBoundingClientRect().height)));
+  expect.soft(await lowest(), 'with the names').toBeGreaterThanOrEqual(MAIN);
+  await page.getByRole('button', { name: 'Collapse sidebar' }).click();
+  expect.soft(await lowest(), 'with the icons alone').toBeGreaterThanOrEqual(MAIN);
+
+  // Between a phone and a tablet there are tables too, and no sidebar.
+  await page.setViewportSize({ width: 700, height: 900 });
+  for (const path of ['/transactions', '/accounts', '/settings/rules', '/settings/payees']) {
+    await page.goto(path);
+    await settle(page);
+    await expectLargeEnough(page, `${path} at 700`);
+  }
+});
+
+test('the choice when an import is undone is large enough for a finger', async ({
+  page,
+  freshApp,
+}) => {
+  test.skip(!isPhone(), 'A mouse needs no more than it can see.');
+  const send = async (path: string, options: Parameters<typeof page.request.post>[1]) => {
+    const response = await page.request.post(`${freshApp.url}/api/${path}`, options);
+    expect(response.ok()).toBe(true);
+    return (await response.json()) as { id: string };
+  };
+  const { id: accountId } = await send('accounts', { data: { name: 'Heron', type: 'chequing' } });
+  const file = {
+    ...{ name: 'bank-sgml.ofx', mimeType: 'application/x-ofx' },
+    buffer: readFileSync('fixtures/imports/bank-sgml.ofx'),
+  };
+  const { id } = await send('imports', { multipart: { accountId, file } });
+  await page.goto(`${freshApp.url}/settings/import/${id}`);
+  await page.getByRole('button', { name: 'Import 4 transactions' }).click();
+  await expect(page.getByText('4 added.')).toBeVisible();
+  // It only asks about transactions that were changed since.
+  await page.route('**/api/imports/*/undo', async (route) => {
+    const response = await route.fetch();
+    await route.fulfill({ response, json: { ...(await response.json()), edited: 1 } });
+  });
+  // From this width on, only the finger makes a choice this high.
+  for (const width of [1024, 390]) {
+    await page.setViewportSize({ width, height: 844 });
+    await page.goto(`${freshApp.url}/settings/import`);
+    await page.getByRole('button', { name: 'Undo bank-sgml.ofx' }).click();
+    const choice = page.getByRole('group', { name: 'Transactions you have changed' });
+    await expect(choice.getByRole('radio')).toHaveCount(2);
+    await expectLargeEnough(page, `at ${width}`, '[role=alertdialog]');
   }
 });
 

@@ -189,7 +189,7 @@ function MainNav({
           onClick={onNavigate}
           title={collapsed ? label : undefined}
           activeOptions={{ exact: to === '/' }}
-          className="group relative flex h-9 shrink-0 items-center gap-3 rounded-md px-2.5 text-muted-foreground outline-none hover:bg-accent/60 hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset data-[status=active]:bg-card data-[status=active]:font-semibold data-[status=active]:text-foreground max-md:h-11 last:mt-auto"
+          className="group relative flex h-9 shrink-0 items-center gap-3 rounded-md px-2.5 text-muted-foreground outline-none hover:bg-accent/60 hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset data-[status=active]:bg-card data-[status=active]:font-semibold data-[status=active]:text-foreground max-md:h-11 md:pointer-coarse:h-10 last:mt-auto"
         >
           <Icon aria-hidden className="size-4.5 shrink-0" strokeWidth={1.75} />
           <span className={cn(collapsed && 'sr-only')}>{label}</span>

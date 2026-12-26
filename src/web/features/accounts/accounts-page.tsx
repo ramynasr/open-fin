@@ -63,7 +63,7 @@ export function AccountsPage() {
     };
     return (
       // Side by side they fit the column, also as high as a finger needs them.
-      <span className="flex justify-end max-md:w-22 md:pointer-coarse:*:w-8 md:pointer-coarse:*:min-w-8">
+      <span className="flex justify-end max-md:w-22 sm:pointer-coarse:w-auto sm:pointer-coarse:*:w-8 sm:pointer-coarse:*:min-w-8">
         {group.length > 1 && (
           <MoveHandle
             name={account.name}

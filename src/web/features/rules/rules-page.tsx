@@ -145,7 +145,7 @@ export function RulesPage() {
     };
     return (
       // Side by side they fit the column, also as high as a finger needs them.
-      <span className="flex justify-end md:pointer-coarse:*:w-8 md:pointer-coarse:*:min-w-8">
+      <span className="flex justify-end sm:pointer-coarse:*:w-8 sm:pointer-coarse:*:min-w-8">
         {rules.length > 1 && !isSearching && (
           <MoveHandle
             name={name}
