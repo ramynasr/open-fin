@@ -125,3 +125,23 @@ test('a refund is entered, found again in the calendar, and linked by the owner'
   await page.getByRole('button', { name: 'Undo' }).click();
   await expect(page.getByRole('button', { name: `Link the transaction of ${name}` })).toBeVisible();
 });
+
+test('a payee nobody knows leaves the rest of the form in reach, and Escape to the form', async ({
+  page,
+}) => {
+  await page.goto('/calendar/refunds');
+  await page.getByRole('button', { name: 'Add refund' }).first().click();
+  const form = page.getByRole('dialog', { name: 'Add a refund' });
+  const from = form.getByRole('combobox', { name: 'From' });
+  await from.pressSequentially('zz nobody');
+  await expect(from).toHaveAttribute('aria-expanded', 'false');
+  await expect(page.getByRole('listbox')).toHaveCount(0);
+  // By role, which leaves out what is hidden from a screen reader.
+  await expect(form.getByRole('button', { name: 'Cancel' })).toBeVisible();
+  await expect(form.getByRole('textbox', { name: /^Amount/ })).toBeVisible();
+  await page.keyboard.press('Escape');
+  const question = page.getByRole('alertdialog', { name: 'Discard your changes?' });
+  await expect(question, 'after one press').toBeVisible();
+  await question.getByRole('button', { name: 'Discard changes' }).press('Enter');
+  await expect(form).toHaveCount(0);
+});
