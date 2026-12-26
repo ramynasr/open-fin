@@ -1,7 +1,7 @@
 import { useInfiniteQuery, useQuery } from '@tanstack/react-query';
 import { cn } from 'cn';
 import { CircleCheck, Download, ReceiptText, SearchX } from 'lucide-react';
-import { useCallback, useMemo, useRef, useState } from 'react';
+import { type CSSProperties, useCallback, useMemo, useRef, useState } from 'react';
 import { type Filter, filterToParams } from '@/shared/filters';
 import {
   inAccount,
@@ -81,7 +81,29 @@ const viewFilter = (value: RegisterFilter['view']): ExtraFilter => ({
   ),
 });
 
-/** Headings only make sense in order of date, where the server puts pending rows first. */
+/**
+ * A shadow at each side of the list with columns beyond it. The two that cover them scroll along with
+ * the columns, and so uncover a side for as long as there is more of it.
+ */
+const edge = (side: 'left' | 'right', from: string, size: string, moves: 'local' | 'scroll') =>
+  `linear-gradient(to ${side === 'left' ? 'right' : 'left'}, ${from}, transparent) ${side} / ${size} 100% no-repeat ${moves}`;
+const shade = 'color-mix(in oklab, var(--foreground) 28%, transparent)';
+const edges = {
+  '--edges': [
+    edge('left', 'var(--card) 50%', '3rem', 'local'),
+    edge('right', 'var(--card) 50%', '3rem', 'local'),
+    edge('left', shade, '1rem', 'scroll'),
+    edge('right', shade, '1rem', 'scroll'),
+  ].join(),
+} as CSSProperties;
+
+/** On a page of its own, the list leaves room for what is above and below it: only the list scrolls. */
+const ownPage = 'max-h-[70dvh] sm:max-h-[max(20rem,min(70dvh,calc(100dvh-18.5rem)))]';
+
+/**
+ * Headings only make sense in order of date. What is pending counts as the newest: the server puts it
+ * first, or last when the oldest comes first.
+ */
 function sectionOf({ status, date }: TransactionRow, sort: SortState | null) {
   if (sort?.id !== 'date') return null;
   if (status === 'pending') return { key: 'pending', label: 'Pending', pinned: sort.desc };
@@ -173,11 +195,13 @@ export function Register({
     <div
       ref={box}
       aria-busy={isPlaceholderData}
+      style={edges}
       className={cn('space-y-3', isPlaceholderData && '**:[tbody]:opacity-60')}
     >
       {savedOnes && <PinnedFilters {...savedOnes} />}
       <DataTable<RegisterRow>
         label="Transactions"
+        className={cn('[background:var(--edges)]', accountId ? 'max-h-[70dvh]' : ownPage)}
         rows={rows}
         queryKey={queryKey}
         columns={columns}
@@ -190,7 +214,7 @@ export function Register({
         manualSort
         getSubRows={partRows}
         onRowActivate={(row) => onOpen(row.part?.whole ?? row)}
-        keyHelp="C changes the category, T the tags, and R whether it is reviewed. M opens a menu of actions. The right arrow shows the parts of a split, and the left arrow hides them."
+        keyHelp="C changes the category, T the tags, F the flag, and R whether it is reviewed, in the columns that are shown. M opens a menu of actions. The right arrow shows the parts of a split, and the left arrow hides them."
         selection={{
           value: selection.value,
           onChange: selection.set,
@@ -258,12 +282,15 @@ export function Register({
               isOneAccount={accountId !== undefined}
             />
             {isNarrow && <SortSelect value={sort} onChange={onSortChange} />}
-            <FilterBar
-              value={filter}
-              onChange={onFilterChange}
-              types={accountId ? typesInAccount : panelTypes}
-              extra={[viewFilter(view)]}
-            />
+            {/* With one filter, however long its chip would be, all of this is one row at 1280 px. */}
+            <div className="contents sm:[&_fieldset>span]:max-w-72">
+              <FilterBar
+                value={filter}
+                onChange={onFilterChange}
+                types={accountId ? typesInAccount : panelTypes}
+                extra={[viewFilter(view)]}
+              />
+            </div>
             {savedOnes && <SavedFilters {...savedOnes} />}
             <a
               href={exportUrl(query)}
