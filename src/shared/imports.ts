@@ -518,7 +518,10 @@ export interface SavedImport extends ImportBatch {
    * wanted that. 0 while it is in place.
    */
   kept: number;
-  /** Balances of the file that the records did not come to with its rows, while it is in place. */
+  /**
+   * Balances of the file that the records did not come to with its rows, while it is in place. Never
+   * any for a sync.
+   */
   gaps: { accountId: string; date: string; balance: number; ledger: number }[];
 }
 

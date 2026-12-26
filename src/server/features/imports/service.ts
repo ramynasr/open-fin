@@ -723,8 +723,11 @@ export function viewSaved(db: Db, batch: Batch): SavedImport {
     kept = 0,
     balances = [],
   } = (batch.changes ?? {}) as Partial<BatchChanges>;
+  // A sync has no file to be wrong about. A bank also corrects and adds rows of days that its balance
+  // before had counted, so there the two can differ with nothing missing.
+  const isFile = batch.source !== 'sync';
   const gaps = balances.flatMap(({ accountId, date, balance, ledger = null }) =>
-    batch.status === 'committed' && ledger !== null && ledger !== balance
+    isFile && batch.status === 'committed' && ledger !== null && ledger !== balance
       ? [{ accountId, date, balance, ledger }]
       : [],
   );

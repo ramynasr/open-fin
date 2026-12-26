@@ -542,6 +542,31 @@ describe('the balance of the bank', () => {
       { date: '2026-03-11', balance: 5, source: 'manual' },
     ]);
   });
+
+  it.each([
+    ['corrects an amount', [posted('T1', '2026-03-08', '-12.50')], '997.50'],
+    [
+      'posts a row late under an older day',
+      [posted('T1', '2026-03-08', '-10.00'), posted('T2', '2026-03-07', '-7.00')],
+      '993.00',
+    ],
+  ])('is not said to be off in an import when the bank %s', async (_name, rows, balance) => {
+    Object.assign(bridge.set.accounts[0] ?? {}, { balance: '1000.00' });
+    const { connection } = await started(posted('T1', '2026-03-08', '-10.00'));
+    days(1);
+    const asOf = seconds('2026-03-11T15:00:00Z');
+    Object.assign(bridge.set.accounts[0] ?? {}, { balance, 'balance-date': asOf });
+    sends(...rows);
+    await sync(connection);
+    const [, second] = batches();
+    // What was kept does differ: the bank changed a day that an earlier balance had counted already.
+    expect(second).toMatchObject({
+      source: 'sync',
+      changes: { balances: [{ balance: Number(balance) * 100, ledger: 100_000 }] },
+    });
+    const { body } = await requester(app, '/api/imports')('GET', `/${second?.id}`);
+    expect(body).toMatchObject({ status: 'committed', gaps: [] });
+  });
 });
 
 describe('when the import does not work', () => {
