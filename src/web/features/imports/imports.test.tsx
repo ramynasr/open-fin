@@ -1211,6 +1211,25 @@ describe('the list of imports', () => {
     await waitFor(() => expect(document.activeElement).toBe(heading));
   });
 
+  it('keeps a saved way that could not be forgotten, and says why', async () => {
+    const way = { id: testId(95), name: 'Teal download', accountId: null, mapping };
+    openPage('/settings/import', ({ method, path }) => {
+      if (path.endsWith('/folder')) return noFolder;
+      if (method === 'DELETE') return refusal(400, 'broken', 'It broke.');
+      if (path.endsWith('/profiles')) return { items: [{ ...way, updatedAt: batch.createdAt }] };
+      return { items: [], nextCursor: null };
+    });
+    const forget = await screen.findByRole('button', { name: 'Forget Teal download' });
+    forget.focus();
+    fireEvent.click(forget);
+    const dialog = await screen.findByRole('alertdialog');
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Forget it' }));
+    expect(await screen.findByText('It broke.')).toBeTruthy();
+    await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull());
+    expect(screen.getByText('Teal download')).toBeTruthy();
+    await waitFor(() => expect(document.activeElement).toBe(forget));
+  });
+
   it('says when the saved ways to read a file cannot load', async () => {
     openPage('/settings/import', ({ path }) =>
       path.endsWith('/folder')
