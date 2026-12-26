@@ -578,6 +578,31 @@ test('what is reviewed leaves the list of what is left to review', async ({ page
   await expect(totals(page)).toContainText('1 transaction');
 });
 
+test('Shift and a click from elsewhere leave the list where it is', async ({ page }) => {
+  test.skip(isPhone(), 'Its list scrolls with the page, and what is above it goes out of sight.');
+  await page.goto('/transactions');
+  await selectRow(page, 0);
+  await expect(page.getByText('1 row selected')).toBeVisible();
+  const frame = page.getByRole('treegrid', { name: 'Transactions' }).locator('..');
+  const place = () => frame.evaluate((element) => element.scrollTop);
+  await frame.evaluate((element) => element.scrollTo(0, 1500));
+  await page.getByRole('combobox', { name: 'Search transactions' }).click();
+  /** The row in the middle of what is in sight, once the rows of this place are drawn. */
+  const inMiddle = () =>
+    frame.evaluate((element) => {
+      const { left, top, height } = element.getBoundingClientRect();
+      const row = document.elementFromPoint(left + 200, top + height / 2)?.closest('tr');
+      return row?.dataset.row ?? '';
+    });
+  await expect.poll(inMiddle).not.toBe('');
+  await page
+    .locator(`tr[data-row="${await inMiddle()}"]`)
+    .getByRole('checkbox')
+    .click({ modifiers: ['Shift'] });
+  await expect(page.getByText(/^\d\d rows selected/)).toBeVisible();
+  expect(await place()).toBe(1500);
+});
+
 test('in a low window the keyboard acts on no row under the bars at the bottom', async ({
   page,
 }) => {

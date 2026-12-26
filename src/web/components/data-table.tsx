@@ -396,10 +396,13 @@ export function DataTable<T extends object>({
     else row.toggleExpanded();
   }
 
+  const isActivating = useRef(false);
   /** Marks a row that was clicked, and puts the keyboard where the pointer is. */
   function activate(id: string) {
     setActiveId(id);
+    isActivating.current = true;
     gridRef.current?.focus({ preventScroll: true });
+    isActivating.current = false;
   }
 
   /** From the element itself, because the virtualizer hears of a scroll a moment later. */
@@ -594,6 +597,8 @@ export function DataTable<T extends object>({
             onFocus={(event) => {
               if (event.target === event.currentTarget) {
                 ensureActive();
+                // The row that was clicked is not the active one here yet.
+                if (isActivating.current) return;
                 // Whoever comes back with Tab goes on from the same row, so it should be in sight.
                 const isByTab = event.relatedTarget && event.target.matches(':focus-visible');
                 const position = rowItems.findIndex(({ key }) => key === activeId);
