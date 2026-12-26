@@ -169,7 +169,8 @@ export interface ReportGroup extends Figure {
   colour: Colour | null;
   /**
    * What it is of the total, as `shareOf` gives it. Null when the total is zero or less, and when it or
-   * a group beside it is below zero: the others would then add up to more than the whole.
+   * a group beside it is below zero: the others would then add up to more than the whole. Null as well
+   * when one of them is more than the total, as a tag can be when money came back under another tag.
    */
   share: number | null;
   /** One for each of the report's periods. Null when the group has no lines in it. */
@@ -433,7 +434,10 @@ export function buildReport<Bucket extends ReportBucket>(
       const total = tally.figure;
       const groupsIn = ({ children }: Tally, isShared: boolean): ReportGroup[] => {
         const hasShares =
-          isShared && [...children.values()].every(({ figure }) => figure.amount >= 0);
+          isShared &&
+          [...children.values()].every(
+            ({ figure }) => figure.amount >= 0 && figure.amount <= total.amount,
+          );
         return [...children]
           .map(([key, child]) => ({
             key,

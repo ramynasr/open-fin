@@ -388,6 +388,52 @@ describe('order and shares', () => {
       [-10, null],
     ]);
   });
+
+  it('gives no tag a share when one of them is more than the total', () => {
+    // The refund has only one of the two tags, so the other one is left above the total.
+    const lines = [
+      line('food', -10_000, { tagIds: ['trip', 'gift'] }),
+      line('food', 3000, { tagIds: ['gift'] }),
+    ];
+    const { groups, total } = only(build(lines, { by: 'tag' }));
+    expect(total.amount).toBe(7000);
+    expect(groups.map(({ name, amount, share }) => [name, amount, share])).toEqual([
+      ['Trip', 10_000, null],
+      ['Gift', 7000, null],
+    ]);
+  });
+
+  it('keeps the share of a group that is the whole total, also beside one that overlaps it', () => {
+    const [food] = only(build([line('groceries', -333)])).groups;
+    expect([food?.share, food?.children[0]?.share]).toEqual([10_000, 10_000]);
+    const lines = [
+      line('food', -100, { tagIds: ['trip', 'gift'] }),
+      line('food', -50, { tagIds: ['trip'] }),
+    ];
+    expect(only(build(lines, { by: 'tag' })).groups.map(({ share }) => share)).toEqual([
+      10_000, 6670,
+    ]);
+  });
+
+  it('gives no share to anything inside a main category below zero, or beside one', () => {
+    const shares = (groups: ReportGroup[]): unknown[] =>
+      groups.flatMap(({ amount, share, children }) => [[amount, share], ...shares(children)]);
+    const inside = [line('groceries', -10), line('dining', 40), line('home', -90)];
+    expect(shares(only(build(inside)).groups)).toEqual([
+      [90, null],
+      [-30, null],
+      [10, null],
+      [-40, null],
+    ]);
+    // None of the parts is more than the total of 35.
+    const beside = [line('groceries', -30), line('dining', -10), line('home', 5)];
+    expect(shares(only(build(beside)).groups)).toEqual([
+      [40, null],
+      [30, null],
+      [10, null],
+      [-5, null],
+    ]);
+  });
 });
 
 describe('periods', () => {

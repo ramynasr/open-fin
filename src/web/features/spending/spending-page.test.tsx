@@ -425,6 +425,60 @@ it('gives no share of the income either, once a group is below zero', async () =
   expect(grid.textContent).not.toContain('%');
 });
 
+it('has a share of the income for a month that was paid back in full', async () => {
+  const lines = [spent('2026-05-02', 8000, [food]), spent('2026-05-04', -8000, [food])];
+  serve([...lines, earned('2026-05-01', 40000, [pay])]);
+  open('?view=flow&compare=none');
+  expect(texts(await table('Spending by category, CAD'))).toEqual([
+    'Food | $0.00 | 0.0%',
+    'Total | $0.00',
+  ]);
+  cleanup();
+  // Nothing to divide by.
+  serve(lines);
+  open('?view=flow&compare=none');
+  expect(texts(await table('Spending by category, CAD'))[0]).toBe('Food | $0.00 | –');
+  cleanup();
+  serve([...lines, spent('2026-05-05', -100, [car]), earned('2026-05-01', 40000, [pay])]);
+  open('?view=flow&compare=none');
+  expect(texts(await table('Spending by category, CAD'))).toEqual([
+    'Food | $0.00 | –',
+    'Car | -$1.00 | –',
+    'Total | -$1.00',
+  ]);
+});
+
+it('has no share of the income inside a category with a part below zero', async () => {
+  serve([
+    spent('2026-05-02', 8000, [food, groceries]),
+    spent('2026-05-04', -8000, [food, testId(12)]),
+    spent('2026-05-05', 1000, [car]),
+    earned('2026-05-01', 40000, [pay]),
+  ]);
+  open('?view=flow&compare=none');
+  const grid = await table('Spending by category, CAD');
+  fireEvent.click(within(grid).getByRole('button', { name: 'Show parts of Food' }));
+  await waitFor(() => expect(texts(grid)).toHaveLength(5));
+  const shares = texts(grid).map((text) => text.split(' | ')[2]);
+  expect(shares).toEqual(['2.5%', '0.0%', '–', '–', undefined]);
+});
+
+it('has shares of the income for tags that are more than the total', async () => {
+  const [trip, gift] = [testId(30), testId(31)];
+  serve([
+    spent('2026-05-02', 10000, [food], { tagIds: [trip, gift] }),
+    spent('2026-05-04', -3000, [food], { tagIds: [gift] }),
+    earned('2026-05-01', 40000, [pay]),
+  ]);
+  open('?view=flow&by=tag&compare=none');
+  const shares = async () =>
+    texts(await table('Spending by tag, CAD')).map((text) => text.split(' | ').slice(1).join(' '));
+  expect(await shares()).toEqual(['$100.00 25.0%', '$70.00 17.5%', '$70.00']);
+  choose('Shares');
+  await screen.findByRole('columnheader', { name: 'Share of total' });
+  expect(await shares()).toEqual(['$100.00 –', '$70.00 –', '$70.00']);
+});
+
 it('opens the page of a group from the table, with something in the period or not', async () => {
   serve(base);
   const { path, back } = open('?view=shares');

@@ -76,3 +76,31 @@ it('leaves a group that only another report has empty, as long as the report is'
   });
   expect(emptyFigure()).not.toHaveProperty('leftOut');
 });
+
+it('gives a part that only another report has a share of nothing, or none where its category has none', () => {
+  const shares = ({ key, share, children }: AlignedGroup): unknown[] => [
+    key,
+    share,
+    ...children.map(shares),
+  ];
+  const before = [
+    group('food', 7, [group('bread', 5), group('cake', 2)]),
+    group('home', 4, [group('rent', 4)]),
+  ];
+  const food = group('food', 3, [group('bread', 3)]);
+  expect(alignGroups([food], [before], 2).map(shares)).toEqual([
+    ['food', 0, ['bread', 0], ['cake', 0]],
+    ['home', 0, ['rent', 0]],
+  ]);
+  // As in a report with a main category below zero.
+  const bread = { ...group('bread', 3), share: null };
+  const now = [
+    { ...group('food', 3, [bread]), share: null },
+    { ...group('car', -1), share: null },
+  ];
+  expect(alignGroups(now, [before], 2).map(shares)).toEqual([
+    ['food', null, ['bread', null], ['cake', null]],
+    ['car', null],
+    ['home', null, ['rent', null]],
+  ]);
+});

@@ -485,3 +485,19 @@ test('small amounts have an axis with cents, and no share beside a group below z
   await expect(row(page, groceries)).toContainText('$0.00');
   await expect(page.getByText('Nothing to chart for this period.')).toBeVisible();
 });
+
+test('Back leaves a period to come that was replaced, and does not return to it', async ({
+  page,
+}) => {
+  for (const path of ['/spending', '/reports/summary']) {
+    await page.goto(`${path}?period=${lastMonth}`);
+    await settled(page);
+    await page.goto(`${path}?period=${addPeriods(thisMonth, 1)}`);
+    await expect(page).toHaveURL(new RegExp(`${path}\\?period=${thisMonth}$`));
+    await page.goBack();
+    await expect(page).toHaveURL(new RegExp(`${path}\\?period=${lastMonth}$`));
+    await settled(page);
+    await expect(page).toHaveURL(new RegExp(`${path}\\?period=${lastMonth}$`));
+    await expect(page.getByText(/to come are not shown/)).toHaveCount(0);
+  }
+});

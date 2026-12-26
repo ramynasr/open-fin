@@ -315,6 +315,13 @@ it('says that there is nothing to chart when all there is comes to zero', async 
   expect(screen.getByText('Nothing to chart for this period.')).toBeTruthy();
 });
 
+it('says the same for net income that is zero in every period', async () => {
+  serve([line(120, -4000, [car]), line(121, 4000, [car])]);
+  open('?type=net&date=last-3-month');
+  expect(await screen.findByText('Nothing to chart for this period.')).toBeTruthy();
+  expect(screen.queryByRole('figure', { name: 'Income, spending and net income' })).toBeNull();
+});
+
 it('has no donut when more came back than was spent in a group, and says why', async () => {
   serve([...base, line(107, 6000, [car])]);
   const search = open('?chart=donut');
