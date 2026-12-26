@@ -123,6 +123,20 @@ test('a CSV is mapped, flags the two rows that are already here, and can be undo
   await expect(question).toHaveCount(0);
   await expect(page.getByText('Undone', { exact: true })).toBeVisible();
   await balanceIs(page, url, name, '$5,078.73');
+
+  // The way it was read in stays until the owner says otherwise.
+  await page.goto(`${url}/settings/import`);
+  const forget = page.getByRole('button', { name: 'Forget Otter download' });
+  await forget.click();
+  const which = page.getByRole('alertdialog', { name: 'Forget “Otter download”?' });
+  await expect(which).toContainText('Otter Chequing · CSV');
+  await which.getByRole('button', { name: 'Cancel' }).click();
+  await expect(which).toHaveCount(0);
+  await forget.click();
+  await which.getByRole('button', { name: 'Forget it' }).click();
+  await expect(which).toHaveCount(0);
+  await expect(forget).toHaveCount(0);
+  await expect(page.getByRole('heading', { name: 'Saved ways to read a file' })).toBeFocused();
 });
 
 test('an OFX file imported twice adds nothing the second time', async ({
