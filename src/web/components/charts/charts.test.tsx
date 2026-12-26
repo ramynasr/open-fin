@@ -823,4 +823,52 @@ describe('what a tap on the drawing opens', () => {
     expect(onSelect).toHaveBeenCalledTimes(drawn.length);
     for (const call of onSelect.mock.calls) expect(fromTable).toContainEqual(call);
   });
+
+  // Only February has a button.
+  const canSelect = ({ key }: { key: string }) => key === '2025-02';
+  it.each<[string, (onSelect: Open) => ReactElement]>([
+    ['bars', (onSelect) => <BarSeries {...props} data={bars} {...{ onSelect, canSelect }} />],
+    [
+      'lines',
+      (onSelect) => (
+        <LineSeries {...props} {...{ periods, onSelect, canSelect }} lines={groups.slice(0, 1)} />
+      ),
+    ],
+  ])('is nothing where the table has no button: %s', async (_, draw) => {
+    giveSize();
+    const onSelect = vi.fn();
+    const { container } = render(draw(onSelect));
+    expect(screen.getAllByRole('button')).toHaveLength(1);
+    const drawing = container.querySelector('.recharts-wrapper') as HTMLElement;
+    const tap = async (clientX: number, period: string) => {
+      fireEvent.mouseMove(drawing, { clientX, clientY: 150 });
+      await waitFor(() =>
+        expect(container.querySelector('.recharts-tooltip-wrapper')?.textContent).toContain(period),
+      );
+      fireEvent.click(drawing, { clientX, clientY: 150 });
+      // The chart answers a click one frame later.
+      for (const _frame of [1, 2]) await new Promise((done) => requestAnimationFrame(done));
+    };
+    await tap(130, 'Jan');
+    expect(onSelect).not.toHaveBeenCalled();
+    await tap(560, 'Feb');
+    expect(onSelect).toHaveBeenCalledTimes(1);
+    expect(onSelect.mock.calls[0]?.[0]).toMatchObject({ key: '2025-02' });
+  });
+
+  it('is nothing where the table has no button: stacked bars', () => {
+    giveSize();
+    const onSelect = vi.fn();
+    const { container } = render(
+      <StackedBars
+        {...props}
+        {...{ periods, groups, onSelect }}
+        canSelect={({ period }) => canSelect(period)}
+      />,
+    );
+    const buttons = screen.getAllByRole('button').length;
+    for (const mark of container.querySelectorAll('.recharts-bar-rectangle')) fireEvent.click(mark);
+    expect(onSelect).toHaveBeenCalledTimes(buttons);
+    for (const [{ period }] of onSelect.mock.calls) expect(period.key).toBe('2025-02');
+  });
 });

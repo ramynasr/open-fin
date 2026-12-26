@@ -379,13 +379,14 @@ export function StackedBars({
   const last = stacked ? other : comparison;
   const stacks = last ? [...shown, last] : shown;
   const colors = seriesColors(shown).set(last?.key ?? OTHER_KEY, neutralColor);
+  const rows = toTable(periods, stacks, formatValue, onSelect, canSelect);
   return (
     <ChartFrame
       {...props}
       isEmpty={isZero(stacks)}
       legend={stacks.map(({ key, label }) => ({ key, label, color: colors.get(key) ?? '' }))}
       headings={[heading, ...stacks.map(({ label }) => label)]}
-      rows={toTable(periods, stacks, formatValue, onSelect, canSelect)}
+      rows={rows}
       chart={
         <BarChart data={toChartData(periods, stacks)} stackOffset="sign" accessibilityLayer={false}>
           {axes(
@@ -405,10 +406,7 @@ export function StackedBars({
               maxBarSize={32}
               isAnimationActive={false}
               className={onSelect && 'cursor-pointer'}
-              onClick={(_, position) => {
-                const period = periods[position];
-                if (period) onSelect?.({ period, group });
-              }}
+              onClick={(_, position) => rows[position]?.cells[index]?.onSelect?.()}
             />
           ))}
         </BarChart>
@@ -435,7 +433,10 @@ export interface LineSeriesProps extends ChartProps {
   isZeroEmpty?: boolean;
   /** A figure in the table also says which line it is of. A click on the drawing is on none. */
   onSelect?: (period: ChartPeriod, line?: ChartGroup) => void;
-  /** Leaves out the button of a figure in the table with nothing behind it. */
+  /**
+   * Leaves out the button of a figure in the table with nothing behind it. A click on a period with no
+   * button at all does nothing.
+   */
   canSelect?: (period: ChartPeriod, line: ChartGroup) => boolean;
 }
 
@@ -457,19 +458,20 @@ export function LineSeries({
       ? { ...line, color: neutralColor, dashed: true }
       : { ...line, color: colors.get(line.key) ?? '', dashed: false },
   );
+  const rows = toTable(
+    periods,
+    all,
+    formatValue,
+    onSelect && (({ period, group }) => onSelect(period, group)),
+    canSelect && (({ period, group }) => canSelect(period, group)),
+  );
   return (
     <ChartFrame
       {...props}
       isEmpty={isZeroEmpty ? isZero(all) : isBlank(all)}
       legend={all.length > 1 ? looks : []}
       headings={['Period', ...all.map(({ label }) => label)]}
-      rows={toTable(
-        periods,
-        all,
-        formatValue,
-        onSelect && (({ period, group }) => onSelect(period, group)),
-        canSelect && (({ period, group }) => canSelect(period, group)),
-      )}
+      rows={rows}
       chart={
         <LineChart
           data={toChartData(periods, all)}
@@ -477,8 +479,11 @@ export function LineSeries({
           className={onSelect && 'cursor-pointer'}
           {...clickAnywhere}
           onClick={({ activeTooltipIndex }) => {
-            const period = periods[Number(activeTooltipIndex ?? -1)];
-            if (period) onSelect?.(period);
+            const index = Number(activeTooltipIndex ?? -1);
+            const period = periods[index];
+            // Only what the table has a button for, on one of the lines.
+            const isOpen = rows[index]?.cells.some((cell) => cell.onSelect);
+            if (period && isOpen) onSelect?.(period);
           }}
         >
           {axes({ formatValue, formatTick }, { isFlat: isZero(all) })}
