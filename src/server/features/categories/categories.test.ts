@@ -88,6 +88,24 @@ describe('the list', () => {
       ownHidden: false,
     });
   });
+
+  it('counts the rules and payees that put new transactions in it or under it', async () => {
+    const food = addCategory(db, 'Food').id;
+    const dining = under(food, 'Dining').id;
+    const pay = addCategory(db, 'Pay', { kind: 'income', sortOrder: 9 }).id;
+    const add = (name: string, actions: object) =>
+      db.insert(rules).values({ name, conditions: {}, actions }).run();
+    add('A', { categoryId: dining });
+    add('B', { categoryId: food });
+    add('C', { reviewed: true });
+    db.insert(payees).values({ name: 'P', nameKey: 'p', defaultCategoryId: dining }).run();
+    const all = await list();
+    expect(all.map(({ id, filedBy }) => [id, filedBy])).toEqual([
+      [food, { rules: 2, payees: 1 }],
+      [dining, { rules: 1, payees: 1 }],
+      [pay, { rules: 0, payees: 0 }],
+    ]);
+  });
 });
 
 describe('adding', () => {

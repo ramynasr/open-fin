@@ -98,6 +98,16 @@ describe('the list', () => {
     expect(row('Late').getByRole('switch').getAttribute('aria-checked')).toBe('false');
   });
 
+  it('marks a rule whose category is hidden', async () => {
+    await open({}, [
+      rule(60, { name: 'Tyres', actions: { categoryId: testId(15) } }),
+      rule(61, { name: 'Petrol', actions: { categoryId: testId(14) } }),
+    ]);
+    await screen.findByText('Tyres');
+    expect(row('Tyres').getByText('Winter is a hidden category')).toBeTruthy();
+    expect(row('Petrol').queryByText(/hidden category/)).toBeNull();
+  });
+
   it('says what is wrong with a rule', async () => {
     const unreadable = { conditions: null, actions: null, problems: ['unreadable' as const] };
     await open({}, [

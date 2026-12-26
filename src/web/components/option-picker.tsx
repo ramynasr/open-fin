@@ -60,6 +60,8 @@ type OptionPickerProps = PickerProps & {
   source: { data: unknown; isError: boolean; refetch: () => unknown };
   /** Offers to create what was searched for when no option has that name. */
   onCreate?: (name: string) => void;
+  /** Said when there are no options at all, for example why. */
+  emptyText?: string;
   /** Names that exist without being among the options, and cannot be created either. */
   takenNames?: string[];
   /** Replaces the chosen names on the button, for a picker that shows them elsewhere. */
@@ -95,6 +97,7 @@ export function OptionPicker(props: OptionPickerProps) {
     source,
     onCreate,
     buttonText,
+    emptyText = 'Nothing to choose from yet',
     limit,
   } = props;
   const [query, setQuery] = useState('');
@@ -175,7 +178,7 @@ export function OptionPicker(props: OptionPickerProps) {
         </Combobox.Trigger>
         <OptionPopup
           label={label}
-          empty={name ? `Nothing matches “${name}”` : 'Nothing to choose from yet'}
+          empty={name ? `Nothing matches “${name}”` : emptyText}
           note={
             limit !== undefined &&
             found.length > limit &&

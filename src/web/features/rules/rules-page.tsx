@@ -410,13 +410,21 @@ function Does({ rule: { actions, stopProcessing }, lookup }: PartProps) {
     ...describeActions(actions, lookup),
     ...(stopProcessing ? ['Stop here for the rules below'] : []),
   ].join(' · ');
+  const category = lookup.categories.get(actions.categoryId ?? '');
   return (
-    <span
-      className="line-clamp-2 whitespace-normal wrap-anywhere max-md:line-clamp-none"
-      title={texts}
-    >
-      {texts}
-    </span>
+    <>
+      <span
+        className="line-clamp-2 whitespace-normal wrap-anywhere max-md:line-clamp-none"
+        title={texts}
+      >
+        {texts}
+      </span>
+      {category?.hidden && (
+        <span className="block text-xs whitespace-normal wrap-anywhere text-muted-foreground">
+          {category.name} is a hidden category
+        </span>
+      )}
+    </>
   );
 }
 

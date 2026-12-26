@@ -12,6 +12,7 @@ import { Field } from '@/web/components/field';
 import { FormDialog } from '@/web/components/form-dialog';
 import { SegmentedControl } from '@/web/components/segmented-control';
 import { Button } from '@/web/components/ui/button';
+import { Input } from '@/web/components/ui/input';
 import { api, send } from '@/web/lib/api';
 import { kindLabels } from '@/web/lib/kind-labels';
 import { clashIn, type DialogProps, useRecordChange } from '../records/changes';
@@ -141,6 +142,11 @@ export function CategoryForm(props: CategoryFormProps) {
           )}
         />
       )}
+      {category && (
+        <Field label="Kind" hint="A category keeps the kind it was added with.">
+          {(tied) => <Input readOnly value={kindLabels[category.kind]} {...tied} />}
+        </Field>
+      )}
       <Controller
         control={control}
         name="colour"
@@ -168,7 +174,14 @@ export function CategoryForm(props: CategoryFormProps) {
         name="icon"
         render={({ field: { value, onChange } }) => (
           <Field label="Icon">
-            <IconPicker label="Icon" value={value} onChange={onChange} />
+            <div className="space-y-2">
+              <IconPicker label="Icon" value={value} onChange={onChange} />
+              {value !== null && (
+                <Button variant="ghost" size="sm" onClick={() => onChange(null)}>
+                  No icon
+                </Button>
+              )}
+            </div>
           </Field>
         )}
       />
@@ -180,10 +193,11 @@ interface ParentFieldProps {
   value: string | null;
   onChange: (id: string | null) => void;
   offers: (category: { id: string }) => boolean;
+  emptyText?: string;
 }
 
 /** The category it goes under, or none for the top level. */
-function ParentField({ value, onChange, offers }: ParentFieldProps) {
+function ParentField({ value, onChange, offers, emptyText }: ParentFieldProps) {
   return (
     <Field label="Under">
       <div className="flex flex-wrap items-center gap-2 sm:flex-nowrap">
@@ -195,6 +209,7 @@ function ParentField({ value, onChange, offers }: ParentFieldProps) {
           value={value}
           onChange={onChange}
           offers={offers}
+          emptyText={emptyText}
         />
         {value !== null && (
           <Button variant="ghost" onClick={() => onChange(null)}>
@@ -221,6 +236,10 @@ export function MoveDialog({ tree, category, onMoved, ...dialog }: MoveDialogPro
     onMoved(parentId);
   });
   const json = { parentId, beforeId: null };
+  // Any other one at the top level has room for all but a category that is as deep as they go.
+  const isTooDeep = [...tree.byId.keys()].some(
+    (otherId) => tree.whyNot(id, 'move', otherId) === 'too_deep',
+  );
   return (
     <FormDialog
       {...dialog}
@@ -241,8 +260,17 @@ export function MoveDialog({ tree, category, onMoved, ...dialog }: MoveDialogPro
     >
       <ParentField
         value={parentId}
-        onChange={setParentId}
+        onChange={(next) => {
+          setParentId(next);
+          // It was about the place chosen before.
+          change.reset();
+        }}
         offers={(other) => !tree.whyNot(id, 'move', other.id)}
+        emptyText={
+          isTooDeep
+            ? `Categories go ${maxDepth} levels deep, and ${name} has ${maxDepth - 1} levels under it already.`
+            : 'There is no other category of this kind.'
+        }
       />
     </FormDialog>
   );

@@ -18,6 +18,7 @@ const list = testReference.categories.map(
     ownColour: null,
     ownHidden: category.hidden,
     transactionCount: category.name === 'Food' ? 1200 : 0,
+    filedBy: { rules: 0, payees: category.name === 'Car' ? 1 : 0 },
   }),
 );
 const [food, groceries, crepes, car, winter] = [10, 11, 12, 13, 15].map(testId);
@@ -72,6 +73,21 @@ describe('the tree', () => {
       [`/api/categories/${food}/place`, { parentId: null, beforeId: null }],
       [`/api/categories/${winter}`, { hidden: false }],
     ]);
+  });
+
+  it('says before it hides one what still puts transactions there', async () => {
+    const changes = open();
+    await act('Car', 'Hide');
+    const question = within(await screen.findByRole('alertdialog', { name: 'Hide Car?' }));
+    expect(question.getByText(/^1 payee still points at it or at what is under it\./)).toBeTruthy();
+    fireEvent.click(question.getByRole('button', { name: 'Cancel' }));
+    await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull());
+    expect(changes).toEqual([]);
+    await act('Car', 'Hide');
+    fireEvent.click(await screen.findByRole('button', { name: 'Hide' }));
+    await waitFor(() =>
+      expect(changes).toMatchObject([{ path: `/api/categories/${car}`, body: { hidden: true } }]),
+    );
   });
 
   it('moves a category to either end of its list at once', async () => {
@@ -681,4 +697,47 @@ it('moves a category only to where it fits', async () => {
   fireEvent.click(screen.getByRole('option', { name: /^Car/ }));
   press('Move');
   await waitFor(() => expect(changes).toMatchObject([{ body: { parentId: car, beforeId: null } }]));
+});
+
+it('says why there is no other place for a category', async () => {
+  open();
+  await act('Food', 'Move elsewhere…');
+  fireEvent.click(await screen.findByRole('combobox', { name: /^Under/ }));
+  // Bakeries are under Groceries, which are under Food.
+  const depth = 'Categories go 3 levels deep, and Food has 2 levels under it already.';
+  expect(await screen.findByText(depth)).toBeTruthy();
+  cleanup();
+  open();
+  await act('Pay', 'Move elsewhere…');
+  fireEvent.click(await screen.findByRole('combobox', { name: /^Under/ }));
+  expect(await screen.findByText('There is no other category of this kind.')).toBeTruthy();
+});
+
+it('drops why a move was refused once another place is chosen', async () => {
+  open({}, () => clashWith('Fuel'));
+  await act('Crêperies', 'Move elsewhere…');
+  await choose(/^Under/, /^Car/);
+  press('Move');
+  expect((await screen.findByRole('alert')).textContent).toBe('“Fuel” already exists');
+  await choose(/^Under/, /^Food/);
+  await waitFor(() => expect(screen.queryByRole('alert')).toBeNull());
+});
+
+it('shows the kind of a category that is edited, which stays', async () => {
+  open();
+  await act('Pay', 'Edit…');
+  const kind = (await screen.findByRole('textbox', { name: 'Kind' })) as HTMLInputElement;
+  expect([kind.value, kind.readOnly]).toEqual(['Income', true]);
+});
+
+it('takes the icon of a category away again', async () => {
+  const [first, ...rest] = list as [CategoryItem, ...CategoryItem[]];
+  const changes = openPage('/settings/categories', ({ method }) =>
+    method === 'GET' ? [{ ...first, icon: 'car' }, ...rest] : null,
+  );
+  await act('Food', 'Edit…');
+  fireEvent.click(await screen.findByRole('button', { name: 'No icon' }));
+  expect(screen.queryByRole('button', { name: 'No icon' })).toBeNull();
+  press('Save');
+  await waitFor(() => expect(changes).toMatchObject([{ method: 'PATCH', body: { icon: null } }]));
 });

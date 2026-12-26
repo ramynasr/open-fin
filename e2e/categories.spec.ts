@@ -1,7 +1,9 @@
 import type { Page } from '@playwright/test';
 import { closeDatabase, openDatabase } from '../src/db/client';
 import { ledgerLines } from '../src/server/lib/ledger';
+import { addPayee } from '../src/server/lib/testing';
 import type { Reference } from '../src/shared/reference';
+import { changeDatabase } from './register';
 import { expect, test } from './test';
 
 const option = (page: Page, name: string | RegExp) => page.getByRole('option', { name });
@@ -110,6 +112,9 @@ test('a hidden category leaves the pickers and stays on its transactions', async
   await expectOffered(true);
 
   await act(page, 'Hobbies', 'Hide');
+  const question = page.getByRole('alertdialog', { name: 'Hide Hobbies?' });
+  await expect(question).toContainText(/^Hide Hobbies\?\d+ payees still point at it/);
+  await question.getByRole('button', { name: 'Hide' }).press('Enter');
   await expect(page.getByRole('listitem').filter({ hasText: /^Hobbies/ })).toContainText('Hidden');
   await expectOffered(false);
   expect(linesIn(freshApp.databasePath, id)).toEqual(before);
@@ -311,4 +316,73 @@ test('a long list has a search, and shows a new category where it is', async ({
   await page.getByRole('button', { name: 'Clear the search' }).click();
   await expect(field).toBeFocused();
   await expect(actions(page, 'Project 40')).toHaveCount(1);
+});
+
+test('hiding a category says what still puts transactions there', async ({ page, freshApp }) => {
+  await page.goto(freshApp.url);
+  const api = `${freshApp.url}/api`;
+  const post = async (path: string, data: object) => {
+    const response = await page.request.post(`${api}/${path}`, { data });
+    expect(response.status()).toBe(201);
+    return (await response.json()) as { id: string };
+  };
+  const top = await post('categories', { name: 'QA Top', parentId: null, kind: 'expense' });
+  const child = await post('categories', { name: 'QA Child', parentId: top.id });
+  await post('rules', {
+    name: 'QA rule',
+    conditions: { payee: { field: 'original', match: 'contains', groups: [['qa']] } },
+    actions: { categoryId: child.id },
+  });
+  changeDatabase(freshApp.databasePath, (db) => {
+    const { id } = addPayee(db, 'QA Coffee');
+    db.$client.prepare('update payees set default_category_id = ? where id = ?').run(child.id, id);
+  });
+
+  await open(page, freshApp.url);
+  await act(page, 'QA Top', 'Hide');
+  const question = page.getByRole('alertdialog', { name: 'Hide QA Top?' });
+  await expect(question).toContainText('1 rule and 1 payee still point at it');
+  await question.getByRole('button', { name: 'Hide' }).press('Enter');
+  await expect(question).toHaveCount(0);
+  await expect(page.getByRole('listitem').filter({ hasText: /^QA Top/ })).toContainText('Hidden');
+  await expect(actions(page, 'QA Top')).toBeFocused();
+
+  await page.goto(`${freshApp.url}/settings/rules`);
+  await expect(page.getByText('QA Child is a hidden category')).toBeVisible();
+  await page.goto(`${freshApp.url}/settings/payees`);
+  await page.getByRole('searchbox').fill('qa   coffee');
+  await expect(page.getByText(/^QA Child( \(hidden\))?$/)).toBeVisible();
+  await expect(page.getByText(/^Hidden$|\(hidden\)/)).toBeVisible();
+});
+
+test('a category form keeps the kind, and gives up a colour and an icon', async ({
+  page,
+  consoleErrors,
+}) => {
+  await open(page);
+  const ids = [await add(page, 'QA  Look', null), await add(page, 'QA Full', null)];
+  for (const name of ['Child', 'Grandchild']) ids.push(await add(page, name, ids.at(-1) ?? null));
+  const taken = { name: 'qa   look', parentId: null, kind: 'expense' };
+  const refused = await page.request.post('/api/categories', { data: taken });
+  expect((await refused.json()).error.message).toBe('“QA Look” already exists');
+
+  await page.reload();
+  await act(page, 'QA Look', 'Edit…');
+  const form = page.getByRole('dialog', { name: 'Edit category' });
+  await expect(form.getByRole('textbox', { name: 'Kind' })).toHaveValue('Spending');
+  await form.getByRole('radio', { name: 'Garden' }).press('Space');
+  await form.getByRole('button', { name: 'Save' }).click();
+  await expect(form).toHaveCount(0);
+  await act(page, 'QA Look', 'Edit…');
+  await expect(form.getByRole('radio', { name: 'Garden' })).toBeChecked();
+  await form.getByRole('button', { name: 'No icon' }).click();
+  await expect(form.getByRole('radio', { name: 'Garden' })).not.toBeChecked();
+  await form.getByRole('button', { name: 'Save' }).click();
+  await expect(form).toHaveCount(0);
+
+  await act(page, 'QA Full', 'Move elsewhere…');
+  await page.getByRole('combobox', { name: /^Under: / }).click();
+  await expect(page.getByText(/^Categories go 3 levels deep, and QA Full has 2/)).toBeVisible();
+  for (const id of ids.toReversed()) await remove(page, id);
+  expect(consoleErrors).toEqual([]);
 });
