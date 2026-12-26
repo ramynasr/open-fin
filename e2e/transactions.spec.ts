@@ -203,13 +203,14 @@ test('the bin is worked by key, and the focus stays with what is left', async ({
   changeDatabase(freshApp.databasePath, (db) => {
     const accountId = addAccount(db, { name: 'Marigold Account' }).id;
     // The last deleted comes first.
-    for (const [index, name] of ['Aster', 'Birch', 'Clover', 'Daisy', 'Elder', 'Fern'].entries()) {
+    const names = ['Aster', 'Birch', 'Clover', 'Daisy', 'Elder', 'Fern', 'Gorse'];
+    for (const [index, name] of names.entries()) {
       const deletedAt = `${addDays(today(), -index)}T12:00:00.000Z`;
       addTransaction(db, { accountId, amount: -100, payeeId: addPayee(db, name).id, deletedAt });
     }
   });
   await page.goto(`${freshApp.url}/transactions/deleted`);
-  await expect(rows(page)).toHaveCount(6);
+  await expect(rows(page)).toHaveCount(7);
   const grid = page.getByRole('grid', { name: 'Deleted transactions' });
   const focused = page.locator(':focus');
   const press = async (...keys: string[]) => {
@@ -253,18 +254,47 @@ test('the bin is worked by key, and the focus stays with what is left', async ({
   await press('Tab');
   await expect(focused).toHaveText('Delete for good');
   await press('Enter');
-  await expect(rows(page)).toHaveCount(5);
+  await expect(rows(page)).toHaveCount(6);
   await expect(question).toHaveCount(0);
   await expect(grid).toBeFocused();
   // The keys go on from the rows in view.
   await expectActive('Aster');
 
-  await press('m');
-  await expect(page.getByRole('menuitem', { name: 'Restore' })).toBeFocused();
-  await press('Enter');
-  await expect(rows(page)).toHaveCount(4);
+  const restore = async () => {
+    await press('m');
+    await expect(page.getByRole('menuitem', { name: 'Restore' })).toBeFocused();
+    await press('Enter');
+  };
+  // The row can be gone before its menu has faded out, and takes that along.
+  const fades = await holdFades(page);
+  await restore();
+  await expect(rows(page)).toHaveCount(5);
+  await expect(page.locator('[role=menu]')).toHaveCount(0);
   await expect(grid).toBeFocused();
   await expectActive('Birch');
+  await fades.evaluate((style) => style.parentNode?.removeChild(style));
+
+  // Or after it, when the server takes its time. Then the next key shows a row, and does nothing to it.
+  let answer = () => {};
+  const isAnswered = new Promise<void>((resolve) => {
+    answer = resolve;
+  });
+  const isChange = (url: URL) => url.pathname.startsWith('/api/transactions');
+  await page.route(isChange, async (route) => {
+    if (route.request().method() !== 'GET') await isAnswered;
+    await route.continue();
+  });
+  await restore();
+  await expect(page.locator('[role=menu]')).toHaveCount(0);
+  await expect(grid).toBeFocused();
+  await expect(rows(page)).toHaveCount(5);
+  answer();
+  await expect(rows(page)).toHaveCount(4);
+  await expect(grid).toBeFocused();
+  await expect(page.locator('tr[data-active]')).toHaveCount(0);
+  await press('Space');
+  await expectActive('Daisy');
+  await expect(row(page, 'Daisy')).toHaveAttribute('aria-selected', 'false');
 
   // The buttons for a selection go along with its rows.
   await press('Space', 'ArrowDown', 'Space');
@@ -272,7 +302,7 @@ test('the bin is worked by key, and the focus stays with what is left', async ({
   await press('Enter');
   await expect(rows(page)).toHaveCount(2);
   await expect(grid).toBeFocused();
-  await expectActive('Elder');
+  await expectActive('Fern');
   await press('Space');
   const purge = page.getByRole('button', { name: 'Delete for good…', exact: true });
   await tabTo(page, purge);
@@ -289,9 +319,7 @@ test('the bin is worked by key, and the focus stays with what is left', async ({
   await expect(grid).toBeFocused();
 
   // Without a table, what is around it has the focus.
-  await press('m');
-  await expect(page.getByRole('menuitem', { name: 'Restore' })).toBeFocused();
-  await press('Enter');
+  await restore();
   await expect(page.getByRole('heading', { name: 'The bin is empty' })).toBeVisible();
   await expect(page.getByRole('region', { name: 'The bin' })).toBeFocused();
 });
