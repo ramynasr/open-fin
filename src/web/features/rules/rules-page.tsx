@@ -21,7 +21,7 @@ import { plural } from '@/web/lib/plural';
 import { useKeptFocus } from '../accounts/use-kept-focus';
 import { useDialogs } from '../records/changes';
 import { ListSearch, NoMatches, SearchNote } from '../records/list-search';
-import { RowAction, RowMenu } from '../records/parts';
+import { isFocusFree, RowAction, RowMenu } from '../records/parts';
 import { type Lookup, useLookup } from '../transactions/lookup';
 import { transactionQuery } from '../transactions/queries';
 import { rulesQuery, useDeleteRule, useRuleOrder, useSwitchRule } from './queries';
@@ -42,6 +42,12 @@ const moveHelp =
   'V takes hold of the rule: the arrow keys, Home and End then move it, and Escape lets go.';
 
 const noRules: RuleItem[] = [];
+
+/** Pixels kept free below a new rule, for the message that says so: it would cover the last one. */
+const messageRoom = 112;
+
+/** A dialog fades out, and by then something else can have the focus: a menu would close without it. */
+const unlessTaken = (find: () => HTMLElement | null) => () => (isFocusFree() ? find() : false);
 
 export function RulesPage() {
   const { data, error, isPending, isFetching, refetch } = useQuery(rulesQuery);
@@ -120,7 +126,7 @@ export function RulesPage() {
 
   const isAddedShown = !props.open && found.some(({ id }) => id === addedId);
   const showAdded = useEffectEvent(() => {
-    if (addedId) table.current?.showRow(addedId);
+    if (addedId) table.current?.showRow(addedId, messageRoom);
   });
   useEffect(() => {
     if (isAddedShown) showAdded();
@@ -253,6 +259,7 @@ export function RulesPage() {
         tabIndex={-1}
         aria-label="Your rules"
         className="outline-none"
+        style={{ paddingBottom: addedId ? messageRoom : undefined }}
         {...keepsFocus}
       >
         <DataTable
@@ -335,14 +342,14 @@ export function RulesPage() {
           onAdded={handleAdded}
           {...props}
           // Another button by then, when this was the first rule.
-          finalFocus={shown.rule || addedId ? restingPlace : () => addButton.current}
+          finalFocus={unlessTaken(shown.rule || addedId ? restingPlace : () => addButton.current)}
         />
       )}
       {shown?.kind === 'run' && (
         <RunDialog
           key={key}
           rule={shown.rule}
-          finalFocus={shown.rule ? restingPlace : () => runButton.current}
+          finalFocus={unlessTaken(shown.rule ? restingPlace : () => runButton.current)}
           {...props}
         />
       )}
@@ -350,9 +357,9 @@ export function RulesPage() {
         <TemplatesDialog
           key={key}
           rules={rules}
+          onAdded={handleAdded}
           {...props}
-          // Another button by then, when these were the first rules.
-          finalFocus={() => templatesButton.current}
+          finalFocus={unlessTaken(addedId ? restingPlace : () => templatesButton.current)}
         />
       )}
       {shown?.kind === 'delete' && (

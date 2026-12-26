@@ -77,8 +77,11 @@ export interface TableSection {
 }
 
 export interface DataTableHandle {
-  /** Makes a row the active one and scrolls to it. The caller decides what gets the focus. */
-  showRow: (id: string) => void;
+  /**
+   * Makes a row the active one and scrolls to it, with `room` pixels free below it. The caller decides
+   * what gets the focus.
+   */
+  showRow: (id: string, room?: number) => void;
 }
 
 export interface DataTableProps<T extends object> {
@@ -269,7 +272,7 @@ export function DataTable<T extends object>({
   const scrollRef = useRef<HTMLDivElement>(null);
   const barsRef = useRef<HTMLDivElement>(null);
   const rangeStart = useRef<string | null>(null);
-  const notDrawnYet = useRef<string | null>(null);
+  const notDrawnYet = useRef<{ id: string; room: number } | null>(null);
   const [ownSort, setOwnSort] = useState<SortState | null>(defaultSort ?? null);
   const [expanded, setExpanded] = useState<ExpandedState>({});
   const [activeId, setActiveId] = useState<string | null>(null);
@@ -448,32 +451,33 @@ export function DataTable<T extends object>({
   const rowElement = (id: string) => document.getElementById(`${gridId}${id}`);
 
   /** Scrolls the page to a row, which a frame without a height of its own leaves to it. */
-  function showInWindow(id: string) {
+  function showInWindow(id: string, room = 0) {
     const element = rowElement(id);
     if (element) {
       // The bars grow with a selection and when they wrap, so no fixed margin keeps the row clear.
-      element.style.scrollMarginBottom = `${coveredBelow()}px`;
+      element.style.scrollMarginBottom = `${coveredBelow() + room}px`;
       element.scrollIntoView({ block: 'nearest' });
     }
     // A row further away is drawn once the frame has scrolled.
-    notDrawnYet.current = element ? null : id;
+    notDrawnYet.current = element ? null : { id, room };
   }
   useLayoutEffect(() => {
-    if (notDrawnYet.current && rowElement(notDrawnYet.current)) showInWindow(notDrawnYet.current);
+    const { id, room } = notDrawnYet.current ?? {};
+    if (id !== undefined && rowElement(id)) showInWindow(id, room);
   });
 
-  function moveTo(position: number) {
+  function moveTo(position: number, room?: number) {
     const target = rowItems[Math.min(Math.max(position, 0), rowItems.length - 1)];
     if (!target) return;
     setActiveId(target.key);
     virtualizer.scrollToIndex(items.indexOf(target));
-    showInWindow(target.key);
+    showInWindow(target.key, room);
   }
 
   useImperativeHandle(ref, () => ({
-    showRow(id) {
+    showRow(id, room) {
       const position = rowItems.findIndex(({ key }) => key === id);
-      if (position !== -1) moveTo(position);
+      if (position !== -1) moveTo(position, room);
     },
   }));
 

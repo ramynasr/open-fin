@@ -18,8 +18,14 @@ export function TemplatesDialog({
   rules,
   open,
   onOpenChange,
+  onAdded,
   finalFocus,
-}: DialogProps & { rules: RuleItem[]; finalFocus: () => HTMLElement | null }) {
+}: DialogProps & {
+  rules: RuleItem[];
+  /** They are stored, and in the list. Gets the topmost one. */
+  onAdded: (id: string) => void;
+  finalFocus: () => HTMLElement | null | false;
+}) {
   const lookup = useLookup();
   const { data, error, isFetching, refetch } = useQuery({ ...templatesQuery, enabled: open });
   const [picked, setPicked] = useState<TemplateKey[]>([]);
@@ -38,7 +44,14 @@ export function TemplatesDialog({
       finalFocus={finalFocus}
       title="Add from templates"
       description="Ready-made rules for texts that many Canadian banks write. They go below the rules you have, and are yours to edit or delete. Adding them changes no transaction so far."
-      onSubmit={() => add.mutate(keys, { onSuccess: () => onOpenChange(false) })}
+      onSubmit={() =>
+        add.mutate(keys, {
+          onSuccess([first]) {
+            if (first) onAdded(first.id);
+            onOpenChange(false);
+          },
+        })
+      }
       submitLabel={keys.length > 0 ? `Add ${plural(keys.length, 'rule')}` : 'Add rules'}
       submitDisabled={keys.length === 0}
       pending={add.isPending}
