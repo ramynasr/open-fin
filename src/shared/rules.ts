@@ -5,6 +5,7 @@ import { type ExclusionField, exclusionFields, type ManualField } from './lists.
 import type { Currency } from './money.ts';
 import { foldText, nameKey } from './names.ts';
 import { payeeAfter } from './payee-after.ts';
+import { payeeNameSchema } from './payees.ts';
 import { PatternError, readPattern, readPatterns, type Work } from './text-pattern.ts';
 
 /* What a rule is, what the API says about rules, and at the end the engine that runs them. */
@@ -128,7 +129,7 @@ export type RuleConditions = z.infer<typeof ruleConditions>;
 /** A missing action leaves the field alone. */
 export const ruleActions = z
   .strictObject({
-    payeeName: z.string().trim().min(1, 'Enter a payee').max(200, 'Use at most 200 characters'),
+    payeeName: payeeNameSchema('Enter a payee'),
     /**
      * Takes the payee from what follows the text that the rule looks for, where that is a name. It
      * needs a text that is `starts_with`.

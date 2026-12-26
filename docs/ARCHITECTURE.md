@@ -330,7 +330,8 @@ apart, because bank files can hold both "Été" and "Ete". Adding or renaming on
 goes through `refuseTakenName` from `src/server/lib/names.ts` first, which does not: it answers 409
 `name_taken` with the record that has the name in the details. A payee typed on a transaction is
 never refused: `payeeIdFor(db, name)` in `src/server/lib/payees.ts` finds the one with its key, or adds
-one.
+one. The name of a payee has one limit wherever it is made or changed: `payeeNameSchema` and
+`longestPayeeName` in `src/shared/payees.ts`.
 
 **Periods.** "Prior period" always comes from `comparePeriod`, or `compareRange` for the dates of a
 filter, which compare finished periods whole and the one in progress with the same days of its counterpart; see "Comparing periods".

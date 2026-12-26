@@ -2,6 +2,7 @@ import { z } from 'zod';
 import { isoDate } from './dates.ts';
 import { idSchema } from './ids.ts';
 import { type Currency, moneySchema } from './money.ts';
+import { payeeNameSchema } from './payees.ts';
 
 /** How many days from the expected date a credit can be to be suggested. */
 export const suggestedWithinDays = 90;
@@ -10,11 +11,7 @@ export const mostFound = 20;
 
 const refundFields = z.strictObject({
   /** Finds the payee with this name, or adds one. */
-  payeeName: z
-    .string()
-    .trim()
-    .min(1, 'Enter who it comes from')
-    .max(200, 'Use at most 200 characters'),
+  payeeName: payeeNameSchema('Enter who it comes from'),
   /** What should come in, in the currency of the account. */
   amount: moneySchema.positive('Enter an amount above zero'),
   /** Where it should arrive. */

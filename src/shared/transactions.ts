@@ -3,6 +3,7 @@ import { type Filter, filterSchema, noRecords, withPicked } from './filters.ts';
 import { idSchema } from './ids.ts';
 import { type ExclusionField, transactionFlags, transactionStatuses } from './lists.ts';
 import type { Currency } from './money.ts';
+import { longestPayeeName } from './payees.ts';
 import type { Reference } from './reference.ts';
 import { transferInput } from './transfers.ts';
 
@@ -56,7 +57,7 @@ const fields = {
   /** Minor units; negative is money out. */
   amount: z.int('Enter an amount'),
   /** Finds the payee with this name, or adds one. */
-  payeeName: optionalText(200),
+  payeeName: optionalText(longestPayeeName),
   categoryId: idSchema.nullable(),
   tagIds: z.array(idSchema),
   notes: optionalText(2000),

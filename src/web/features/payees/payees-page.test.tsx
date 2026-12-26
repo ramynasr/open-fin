@@ -172,6 +172,25 @@ it('renames a payee and gives it a default category', async () => {
   );
 });
 
+it('gives a payee with a long name a default category', async () => {
+  const name = 'Long '.repeat(40).trim();
+  const changes = open({}, () => [payee(43, name)]);
+  await act(name, 'Edit…');
+  await choose(/^Default category/, /^Fuel/);
+  press('Save');
+  await waitFor(() => expect(changes).toMatchObject([{ body: { name, defaultCategoryId: fuel } }]));
+});
+
+it('says how long a name can be', async () => {
+  const changes = open();
+  await act('Northside Fuel', 'Edit…');
+  const name = await screen.findByRole('textbox', { name: 'Name' });
+  fireEvent.change(name, { target: { value: 'L'.repeat(201) } });
+  press('Save');
+  expect(await screen.findByText('Use at most 200 characters')).toBeTruthy();
+  expect(changes).toEqual([]);
+});
+
 it('takes the default category away', async () => {
   const changes = open();
   await act('Harbour Bakery', 'Edit…');

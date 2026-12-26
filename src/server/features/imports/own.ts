@@ -3,6 +3,7 @@ import { readCsvText } from '../../../shared/csv.ts';
 import { idSchema } from '../../../shared/ids.ts';
 import { maxOwnFileRows } from '../../../shared/imports.ts';
 import { transactionFlags } from '../../../shared/lists.ts';
+import { longestPayeeName } from '../../../shared/payees.ts';
 import { exportColumns } from '../transactions/export.ts';
 import { hasManyColumns, refuseHuge } from './csv.ts';
 import { refuseFile } from './decode.ts';
@@ -180,7 +181,7 @@ function readLine(cells: string[], line: number, keyOf: (key: string) => string)
     date: /^\d{4}-\d\d-\d\d$/.test(date) ? parseDate(date, 'YMD') : null,
     amount: amountIn('Amount'),
     description: text('Bank text'),
-    name: text('Payee'),
+    name: text('Payee')?.slice(0, longestPayeeName).toWellFormed() ?? null,
     externalId: splitId ?? text('ID'),
     checkNumber: text('Check number'),
     pending: is('Status', 'pending'),

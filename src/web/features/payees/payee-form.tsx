@@ -1,10 +1,8 @@
 import { zodResolver } from '@hookform/resolvers/zod';
 import { Controller, useForm } from 'react-hook-form';
-import { z } from 'zod';
+import type { z } from 'zod';
 import { none } from '@/shared/filters';
-import { idSchema } from '@/shared/ids';
-import type { PayeeItem } from '@/shared/payees';
-import { recordName } from '@/shared/records';
+import { type PayeeItem, payeeUpdate } from '@/shared/payees';
 import { CategoryPicker } from '@/web/components/category-picker';
 import { Field } from '@/web/components/field';
 import { FormDialog } from '@/web/components/form-dialog';
@@ -13,7 +11,7 @@ import { type RecordFormProps, useRecordChange } from '../records/changes';
 import { formErrors, NameField } from '../records/dialogs';
 import { mergePayees } from './api';
 
-const schema = z.object({ name: recordName, defaultCategoryId: idSchema.nullable() });
+const schema = payeeUpdate.required();
 
 export const mergeNote = (kept: string) =>
   `${kept} keeps its own default category, or takes one over if it has none.`;
