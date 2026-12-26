@@ -68,5 +68,7 @@ export function Messages() {
     return () => cancelAnimationFrame(frame);
   }, [isShown]);
 
-  return <Toaster offset={{ bottom }} mobileOffset={{ bottom }} />;
+  // The bars keep clear of the lower edge of the phone themselves. Without one, the message has to.
+  const clear = { bottom: `max(${bottom}px, calc(var(--safe-bottom) + ${EDGE}px))` };
+  return <Toaster offset={clear} mobileOffset={clear} />;
 }

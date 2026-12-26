@@ -171,7 +171,10 @@ export function FormDialog({
   const [Content, look] =
     variant === 'sheet'
       ? [SheetContent, 'data-[side=right]:w-full']
-      : [DialogContent, 'flex max-h-[calc(100dvh-2rem)] flex-col overflow-hidden'];
+      : [
+          DialogContent,
+          'flex max-h-[calc(100dvh-2*var(--window-edge))] flex-col overflow-hidden p-0',
+        ];
   return (
     <Dialog
       open={open}
@@ -186,7 +189,7 @@ export function FormDialog({
       <Content
         initialFocus={initialFocus && (() => initialFocus() ?? true)}
         finalFocus={finalFocus}
-        className={cn('gap-0 p-0', look, widths[variant][size])}
+        className={cn('gap-0', look, widths[variant][size])}
       >
         {form}
       </Content>

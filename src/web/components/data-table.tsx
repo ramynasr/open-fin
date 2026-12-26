@@ -1013,7 +1013,7 @@ function SelectionBar({
   return (
     <div
       data-bottom-bar
-      className="sticky bottom-0 z-10 flex flex-wrap items-center gap-2 border-t bg-secondary px-3 py-2 text-secondary-foreground"
+      className="sticky bottom-0 z-10 flex flex-wrap items-center gap-2 border-t bg-secondary px-3 pt-2 pb-[max(0.5rem,var(--safe-bottom))] text-secondary-foreground"
     >
       <span role="status" className="font-medium">
         {describeSelection(value, loadedIds, total)}

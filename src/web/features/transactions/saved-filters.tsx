@@ -203,7 +203,7 @@ function ManageDialog({ open, onOpenChange, list, current }: ManageDialogProps) 
     });
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="flex max-h-[calc(100dvh-2rem)] flex-col sm:max-w-lg">
+      <DialogContent className="flex max-h-[calc(100dvh-2*var(--window-edge))] flex-col sm:max-w-lg">
         <DialogTitle>Saved filters</DialogTitle>
         <DialogDescription>
           Dates such as this month move along with today. The pinned ones are above the list.

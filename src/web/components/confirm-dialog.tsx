@@ -49,7 +49,7 @@ export function ConfirmDialog({ open, onOpenChange, finalFocus, ...form }: Confi
         finalFocus={finalFocus}
         role="alertdialog"
         showCloseButton={false}
-        className="max-h-[calc(100dvh-2rem)] overflow-y-auto"
+        className="max-h-[calc(100dvh-2*var(--window-edge))] overflow-y-auto"
       >
         {/* Unmounts with the dialog, so that a typed name never carries over to the next one. */}
         <ConfirmForm
