@@ -253,6 +253,30 @@ describe('with a password', () => {
     expect((await owner.call('GET', '/accounts')).status).toBe(200);
   });
 
+  it('says so in the answer that starts a wait, and how long it still is in those after', async () => {
+    const { app } = testApp();
+    await setPassword(browser(app));
+    const stranger = browser(app);
+    for (let count = 1; count < 5; count += 1) {
+      const { headers, body } = await signIn(stranger, other);
+      expect(headers.get('retry-after')).toBeNull();
+      expect(body.error).toEqual({ code: 'wrong_password', message: 'That is not the password' });
+    }
+    const fifth = await signIn(stranger, other);
+    const { waitSeconds } = fifth.body.error.details;
+    // From when the attempt began, and looking at a password takes a moment.
+    expect(waitSeconds).toBeGreaterThan(20);
+    expect(waitSeconds).toBeLessThanOrEqual(30);
+    expect([fifth.status, fifth.headers.get('retry-after')]).toEqual([422, `${waitSeconds}`]);
+    expect(fifth.body.error).toMatchObject({
+      code: 'wrong_password',
+      message: `That is not the password. Try again in ${waitSeconds} seconds.`,
+    });
+    const refused = await signIn(stranger);
+    expect(refused.status).toBe(429);
+    expect(refused.headers.get('retry-after')).toBe(String(refused.body.error.details.waitSeconds));
+  });
+
   it('forgets a browser after 30 days, unless it is used', async () => {
     const { app } = testApp();
     const [used, left] = [browser(app), browser(app)];
@@ -393,12 +417,28 @@ describe('attempts', () => {
     expect(attempts.begin('192.0.2.1')).toBe(0);
   });
 
+  it('can be asked about without counting as one', () => {
+    let now = 0;
+    const attempts = new Attempts(() => now);
+    const from = '192.0.2.1';
+    for (let count = 0; count < 5; count += 1) {
+      expect(attempts.waitFor(from)).toBe(0);
+      attempts.begin(from);
+    }
+    expect(attempts.waitFor(from)).toBe(minute / 2);
+    expect(attempts.waitFor('192.0.2.2')).toBe(0);
+    now += minute / 2;
+    expect(attempts.waitFor(from)).toBe(0);
+    expect(attempts.begin(from)).toBe(0);
+  });
+
   it('are at most 100 an hour from all addresses together', () => {
     let now = 0;
     const attempts = new Attempts(() => now);
     for (let index = 0; index < 100; index += 1) {
       expect(attempts.begin(`192.0.2.${index}`)).toBe(0);
     }
+    expect(attempts.waitFor('198.51.100.1')).toBe(60 * minute);
     expect(attempts.begin('198.51.100.1')).toBe(60 * minute);
     now += 60 * minute;
     expect(attempts.begin('198.51.100.1')).toBe(0);

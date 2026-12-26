@@ -1,6 +1,6 @@
 import { Link } from '@tanstack/react-router';
 import { cn } from 'cn';
-import { Menu, PanelLeftClose, PanelLeftOpen } from 'lucide-react';
+import { LogOut, Menu, PanelLeftClose, PanelLeftOpen } from 'lucide-react';
 import { type ReactNode, useState } from 'react';
 import { Button } from '@/web/components/ui/button';
 import {
@@ -10,10 +10,12 @@ import {
   SheetTitle,
   SheetTrigger,
 } from '@/web/components/ui/sheet';
+import { useHasPassword, useSignOut } from '@/web/features/access/api';
 import { mainNav } from '@/web/lib/nav';
+import { useFocusAfterSignIn } from '@/web/lib/sign-in';
 import { readStored, writeStored } from '@/web/lib/storage';
 import { useMediaQuery } from '@/web/lib/use-media-query';
-import { PrivacyToggle, ThemeToggle } from './display-toggles';
+import { PrivacyToggle, ThemeToggle, Toggle } from './display-toggles';
 import { FinMark } from './fin-mark';
 import { NoticeBell } from './notice-bell';
 
@@ -27,6 +29,7 @@ const COLLAPSED_KEYS = {
 
 /** The frame around every page: a sidebar on wide screens and tablets, a top bar and drawer on phones. */
 export function AppShell({ children }: { children: ReactNode }) {
+  useFocusAfterSignIn();
   return (
     <div className="flex min-h-dvh flex-col md:flex-row print:block">
       {/* biome-ignore lint/a11y/useValidAnchor: it leads to a place on the page, as a link does */}
@@ -51,6 +54,8 @@ export function AppShell({ children }: { children: ReactNode }) {
 }
 
 function Sidebar() {
+  const hasPassword = useHasPassword();
+  const signOut = useSignOut();
   const [choices, setChoices] = useState(() => ({
     wide: readStored(COLLAPSED_KEYS.wide) === 'true',
     tablet: readStored(COLLAPSED_KEYS.tablet) !== 'false',
@@ -79,6 +84,14 @@ function Sidebar() {
           <NoticeBell />
           <ThemeToggle />
           <PrivacyToggle />
+          {hasPassword && (
+            <Toggle
+              icon={LogOut}
+              label="Sign out"
+              disabled={signOut.isPending}
+              onPress={() => signOut.mutate()}
+            />
+          )}
         </div>
         <Button variant="ghost" size="icon-lg" aria-label={label} title={label} onClick={toggle}>
           <Icon />
@@ -89,6 +102,8 @@ function Sidebar() {
 }
 
 function TopBar() {
+  const hasPassword = useHasPassword();
+  const signOut = useSignOut();
   const [open, setOpen] = useState(false);
   return (
     <header className="sticky top-0 z-30 flex h-14 items-center gap-2 border-b bg-sidebar px-2 md:hidden print:hidden">
@@ -103,6 +118,17 @@ function TopBar() {
           <SheetDescription className="sr-only">Sections of Open Fin</SheetDescription>
           <Brand />
           <MainNav onNavigate={() => setOpen(false)} />
+          {hasPassword && (
+            <Button
+              variant="ghost"
+              className="mt-0.5 h-11 shrink-0 justify-start gap-3 px-2.5 font-normal text-muted-foreground"
+              disabled={signOut.isPending}
+              onClick={() => signOut.mutate()}
+            >
+              <LogOut className="size-4.5" strokeWidth={1.75} />
+              Sign out
+            </Button>
+          )}
         </SheetContent>
       </Sheet>
       <Brand />

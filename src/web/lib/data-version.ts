@@ -23,7 +23,8 @@ const longest = 5 * 60_000;
  * Whether to ask for what is on the page again on a return to it: not when the server would have told
  * of a change since. What changed is marked as out of date by `useReplacements`.
  */
-export const mayBeOld = (query: Query): boolean => state === null || query.isStaleByTime(longest);
+export const mayBeOld = (query: Pick<Query, 'isStaleByTime'>): boolean =>
+  state === null || query.isStaleByTime(longest);
 
 /** Takes in what an answer says about changes. One made here says from which state to which it went. */
 function noteChanges(said: string | null) {

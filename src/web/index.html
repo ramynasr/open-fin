@@ -3,15 +3,24 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <!-- Until a page has its own, which React puts before this one. -->
+    <title>Open Fin</title>
+    <link rel="icon" href="/favicon.ico" sizes="32x32" />
     <link rel="icon" type="image/svg+xml" href="/icon.svg" />
     <script>
       // Set the theme before the first paint. Later changes go through lib/theme.ts.
+      var root = document.documentElement;
       var saved;
       try {
         saved = localStorage.getItem('openfin.theme');
       } catch {} // Storage may be blocked.
-      var dark = saved ? saved === 'dark' : matchMedia('(prefers-color-scheme: dark)').matches;
-      document.documentElement.classList.toggle('dark', dark);
+      var systemIsDark = matchMedia('(prefers-color-scheme: dark)').matches;
+      root.classList.toggle('dark', saved === 'dark' || (saved !== 'light' && systemIsDark));
+      if (!saved) {
+        // Another browser may have chosen one: show nothing until the server says so, or takes too long.
+        root.classList.add('theme-unknown');
+        setTimeout(() => root.classList.remove('theme-unknown'), 1500);
+      }
     </script>
   </head>
   <body>

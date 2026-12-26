@@ -20,11 +20,13 @@ export function App({ router }: { router: AppRouter }) {
         {isSignedOut ? (
           <LoginPage />
         ) : (
-          <PreferencesProvider key={replacements}>
+          // After a restore the page stays, and only its records are loaded anew.
+          <PreferencesProvider key={replacements} waits={replacements === 0}>
             <RouterProvider router={router} />
           </PreferencesProvider>
         )}
-        <Messages />
+        {/* What a change says that ends after signing out is not for whoever sits there. */}
+        {!isSignedOut && <Messages />}
       </TooltipProvider>
     </QueryClientProvider>
   );

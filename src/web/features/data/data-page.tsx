@@ -6,6 +6,7 @@ import type { CheckedBackup, ReplacedDatabase } from '@/shared/data';
 import { ConfirmDialog } from '@/web/components/confirm-dialog';
 import { PageShell } from '@/web/components/page-shell';
 import { Button, buttonVariants } from '@/web/components/ui/button';
+import { ApiError } from '@/web/lib/api';
 import { formatDate } from '@/web/lib/date-text';
 import { fileSize } from '@/web/lib/file-size';
 import { plural } from '@/web/lib/plural';
@@ -13,6 +14,7 @@ import {
   attachmentUsageQuery,
   giveUpRestore,
   replacedQuery,
+  restoredQuery,
   useCheckBackup,
   useDeleteFilesOfDeleted,
   useDeleteReplaced,
@@ -20,6 +22,8 @@ import {
 } from './queries';
 
 const time = new Intl.DateTimeFormat('en-CA', { dateStyle: 'medium', timeStyle: 'short' });
+
+const whenReplaced = ({ replacedAt }: ReplacedDatabase) => time.format(new Date(replacedAt));
 
 export function DataPage() {
   const check = useCheckBackup();
@@ -29,6 +33,13 @@ export function DataPage() {
   const heading = useRef<HTMLHeadingElement>(null);
   const [isAsking, setIsAsking] = useState(false);
   const { data: replaced = [] } = useQuery(replacedQuery);
+  const { data: restoredAt } = useQuery(restoredQuery);
+  /** The replaced records that the check was about. Undefined for a file. */
+  const source = check.variables;
+  const goesBackTo =
+    source && 'replacedId' in source
+      ? replaced.find(({ id }) => id === source.replacedId)
+      : undefined;
   const [toDelete, setToDelete] = useState<ReplacedDatabase | null>(null);
   /** The one that the question was about last. */
   const asked = useRef<string | null>(null);
@@ -85,6 +96,11 @@ export function DataPage() {
               Nothing was restored. {check.error.message}
             </p>
           )}
+          {restoredAt && (
+            <p role="status" className="w-full">
+              {`The restore is done. Since ${time.format(restoredAt)} your records are those you chose.`}
+            </p>
+          )}
         </Section>
 
         {replaced.length > 0 && (
@@ -99,7 +115,7 @@ export function DataPage() {
             </div>
             <ul className="divide-y">
               {replaced.map((kept) => {
-                const when = time.format(new Date(kept.replacedAt));
+                const when = whenReplaced(kept);
                 return (
                   <li key={kept.id} className="flex flex-wrap items-center gap-2 py-2">
                     <span className="mr-auto">
@@ -147,12 +163,21 @@ export function DataPage() {
         open={isAsking}
         onOpenChange={(open) => !open && close()}
         title="Replace all your records?"
-        description={check.data && <Summary found={check.data} />}
+        description={check.data && <Summary found={check.data} goesBackTo={goesBackTo} />}
         confirmLabel="Replace my records"
         typeToConfirm="replace"
+        anyCase
         destructive
         pending={restore.isPending}
-        onConfirm={() => check.data && restore.mutate(check.data.id)}
+        onConfirm={() =>
+          check.data &&
+          restore.mutate(check.data.id, {
+            onError(error) {
+              // It was given up elsewhere, or another took its place, so trying again leads nowhere.
+              if (error instanceof ApiError && error.status === 404) setIsAsking(false);
+            },
+          })
+        }
       />
       <ConfirmDialog
         open={toDelete !== null}
@@ -165,7 +190,10 @@ export function DataPage() {
           return isLast ? chooserButton.current : heading.current;
         }}
         title="Delete these replaced records?"
-        description="You can no longer go back to them after this."
+        description={
+          toDelete &&
+          `Those replaced ${whenReplaced(toDelete)} (${fileSize(toDelete.bytes)}). You can no longer go back to them after this.`
+        }
         confirmLabel="Delete them"
         destructive
         pending={remove.isPending}
@@ -218,18 +246,25 @@ function AttachedFiles() {
   );
 }
 
-function Summary({ found }: { found: CheckedBackup }) {
+function Summary({ found, goesBackTo }: { found: CheckedBackup; goesBackTo?: ReplacedDatabase }) {
   const { createdAt, accounts, transactions, from, to, isUpgraded, files, missingFiles } = found;
   const dates = from && to && `, from ${formatDate(from)} to ${formatDate(to)}`;
   return (
     <>
-      {createdAt ? `This backup from ${time.format(new Date(createdAt))}` : 'This file'} has{' '}
+      {goesBackTo
+        ? `The records replaced ${whenReplaced(goesBackTo)} have `
+        : createdAt
+          ? `This backup from ${time.format(new Date(createdAt))} has `
+          : 'This file has '}
       {plural(accounts, 'account')} and {plural(transactions, 'transaction')}
       {dates}
       {files > 0 && `, with ${plural(files, 'attached file')}`}.
       {missingFiles > 0 &&
-        ` ${plural(missingFiles, 'attached file is', 'attached files are')} missing: neither in the backup nor on the server.`}
-      {isUpgraded && ' It is from an older version of Open Fin and was brought up to date.'}{' '}
+        ` ${plural(missingFiles, 'attached file is', 'attached files are')} missing: neither ${goesBackTo ? 'with them' : 'in the backup'} nor on the server.`}
+      {isUpgraded &&
+        (goesBackTo
+          ? ' They are from an older version of Open Fin and were brought up to date.'
+          : ' It is from an older version of Open Fin and was brought up to date.')}{' '}
       Everything you have now is replaced, on every device, and kept under “Replaced records”.
     </>
   );

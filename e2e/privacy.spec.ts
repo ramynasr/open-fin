@@ -216,3 +216,32 @@ test('the switch hides amounts at once, stays after a reload, and shows them aga
   await page.getByRole('button', { name: 'Show amounts' }).press('Enter');
   await expect(page.getByText('Amount hidden')).toHaveCount(0);
 });
+
+test('another open browser hides and shows amounts too, without being touched', async ({
+  page,
+  browser,
+  freshApp,
+}) => {
+  const context = await browser.newContext();
+  await context.clock.install();
+  const other = await context.newPage();
+  await other.goto(`${freshApp.url}/accounts`);
+  await settle(other);
+  expect((await amountsOn(other)).length).toBeGreaterThan(0);
+
+  await page.goto(`${freshApp.url}/accounts`);
+  for (const [button, count] of [
+    ['Hide amounts', 0],
+    ['Show amounts', 1],
+  ] as const) {
+    const saved = page.waitForResponse(
+      (answer) =>
+        answer.url().endsWith('/api/data/preferences') && answer.request().method() === 'PATCH',
+    );
+    await page.getByRole('button', { name: button }).click();
+    await saved;
+    await context.clock.fastForward(15_000);
+    await expect.poll(async () => Math.min((await amountsOn(other)).length, 1), button).toBe(count);
+  }
+  await context.close();
+});

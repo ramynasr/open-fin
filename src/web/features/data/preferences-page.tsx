@@ -67,7 +67,10 @@ function PreferencesForm({ preferences }: { preferences: Preferences }) {
           />
         )}
       </Field>
-      <Field label="First day of the week" hint="In every calendar where you pick a date.">
+      <Field
+        label="First day of the week"
+        hint="On the Calendar page, and in every calendar where you pick a date."
+      >
         {(control) => (
           <Choice
             control={control}

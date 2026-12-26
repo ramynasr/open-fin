@@ -1,8 +1,11 @@
-import { useMutation } from '@tanstack/react-query';
+import { useMutation, useQuery } from '@tanstack/react-query';
+import { toast } from 'sonner';
 import type { z } from 'zod';
 import type { passwordChange } from '@/shared/access';
 import { ApiError, api, send } from '@/web/lib/api';
+import { mayBeOld } from '@/web/lib/data-version';
 import { featureQuery } from '@/web/lib/invalidation';
+import { signedOut } from '@/web/lib/sign-in';
 
 export const accessQuery = featureQuery({
   queryKey: ['access'],
@@ -22,11 +25,25 @@ export async function signIn(password: string) {
     if (!access?.signedIn) throw error;
   }
 }
-export const signOut = () => send(api.access.logout.$post());
 export const changePassword = (json: z.infer<typeof passwordChange>) =>
   send(api.access.password.$put({ json }));
 export const removePassword = (current: string) =>
   send(api.access.password.remove.$post({ json: { current } }));
+
+export const useSignOut = () =>
+  useMutation({
+    mutationFn: () => send(api.access.logout.$post()),
+    onSuccess: () => signedOut(),
+    onError(error) {
+      // The session had ended before, and the page asks for the password already.
+      if (error instanceof ApiError && error.status === 401) return;
+      toast.error(`You are still signed in. ${error.message}`);
+    },
+  });
+
+/** Whether there is a password, and so something to sign out of. For every page, so it asks seldom. */
+export const useHasPassword = () =>
+  useQuery({ ...accessQuery, refetchOnWindowFocus: mayBeOld }).data?.hasPassword === true;
 
 /** A mutation that is not remembered once it is done, as it was given a password. */
 export const usePasswordMutation = <Values>(mutationFn: (values: Values) => Promise<unknown>) =>

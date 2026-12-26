@@ -1,4 +1,4 @@
-import { act, cleanup, fireEvent, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { toast } from 'sonner';
 import { afterEach, expect, it, vi } from 'vitest';
 import { pollInterval } from '@/web/lib/data-version';
@@ -107,6 +107,48 @@ it('says so when the password was changed as one is sent', async () => {
   expect(await screen.findByText(message)).toBeTruthy();
 });
 
+it('counts down after too many wrong ones, and takes one again once that is over', async () => {
+  vi.useFakeTimers({ shouldAdvanceTime: true });
+  let sent = 0;
+  let isIn = false;
+  openPage('/settings/tags', ({ path }) => {
+    if (path === '/api/access') return { hasPassword: true, signedIn: isIn };
+    if (path !== '/api/access/login') return isIn ? [] : loginNeeded();
+    sent += 1;
+    isIn = sent > 2;
+    if (isIn) return null;
+    return sent === 1
+      ? refusal(422, 'wrong_password', 'Said by the server', { waitSeconds: 90 })
+      : refusal(429, 'too_many_attempts', 'Said by the server', { waitSeconds: 2 });
+  });
+  const submit = () =>
+    fireEvent.submit(screen.getByLabelText('Password').closest('form') as HTMLFormElement);
+  await screen.findByLabelText('Password');
+  type('Password', 'right words');
+  submit();
+  const button = await screen.findByRole('button', { name: 'Try again in 2 minutes' });
+  expect(button.getAttribute('aria-disabled')).toBe('true');
+  expect(screen.getByRole('alert').textContent).toBe(
+    'That is not the password. There were too many wrong ones, so you have to wait.',
+  );
+  await act(() => vi.advanceTimersByTimeAsync(60_000));
+  expect(screen.getByRole('button', { name: /^Try again in (30|29) seconds$/ })).toBeTruthy();
+  submit();
+  await act(() => vi.advanceTimersByTimeAsync(100));
+  expect(sent).toBe(1);
+
+  await act(() => vi.advanceTimersByTimeAsync(30_000));
+  expect(screen.getByRole('status').textContent).toBe('You can try again now.');
+  expect(screen.queryByRole('alert')).toBeNull();
+  submit();
+  expect(await screen.findByRole('button', { name: /^Try again in [12] seconds?$/ })).toBeTruthy();
+  expect(screen.getByRole('alert').textContent).toMatch(/^There were too many wrong ones/);
+  await act(() => vi.advanceTimersByTimeAsync(3000));
+  submit();
+  expect(await screen.findByRole('heading', { name: 'Tags' })).toBeTruthy();
+  expect(sent).toBe(3);
+});
+
 it('sets a password, and wants it typed twice', async () => {
   const { changes } = openLocked({ hasPassword: false, signedIn: true }, '/settings/password');
   await screen.findByLabelText('New password');
@@ -126,9 +168,81 @@ it('sets a password, and wants it typed twice', async () => {
   expect((screen.getByLabelText('New password') as HTMLInputElement).value).toBe('');
 });
 
+it('keeps what a change says that ends after signing out to itself, then and later', async () => {
+  const change = Promise.withResolvers<void>();
+  const state = { hasPassword: true, signedIn: true };
+  openPage('/settings/password', async ({ method, path }) => {
+    if (path === '/api/access') return { ...state };
+    if (path === '/api/access/logout') state.signedIn = false;
+    if (path === '/api/access/login') state.signedIn = true;
+    if (path !== '/api/data/preferences' || method !== 'PATCH') return null;
+    await change.promise;
+    return refusal(422, 'broken', 'Not today');
+  });
+  const page = await screen.findByRole('main');
+  fireEvent.click(
+    screen.getAllByRole('button', { name: /^(Hide|Show) amounts$/ })[0] as HTMLElement,
+  );
+  fireEvent.click(await within(page).findByRole('button', { name: 'Sign out' }));
+  await screen.findByLabelText('Password');
+  const wait = () => act(() => new Promise((resolve) => setTimeout(resolve, 100)));
+  change.resolve();
+  await wait();
+  // It was said, as it would be on any page.
+  expect(JSON.stringify(toast.getHistory())).toContain('Not today');
+  expect(screen.queryByText(/Not today/)).toBeNull();
+
+  type('Password', 'right words');
+  press('Sign in');
+  expect(await screen.findByRole('heading', { name: 'Password' })).toBeTruthy();
+  await wait();
+  expect(screen.queryByText(/Not today/)).toBeNull();
+});
+
+it('says nothing wrong when the session had ended before signing out, and sends one press', async () => {
+  const answer = Promise.withResolvers<void>();
+  const changes = openPage('/settings/tags', async ({ path }) => {
+    if (path === '/api/access') return { hasPassword: true, signedIn: true };
+    if (path !== '/api/access/logout') return [];
+    await answer.promise;
+    return loginNeeded();
+  });
+  const button = await screen.findByRole('button', { name: 'Sign out' });
+  const said = vi.spyOn(toast, 'error');
+  fireEvent.click(button);
+  await waitFor(() => expect(button.getAttribute('aria-disabled')).toBe('true'));
+  fireEvent.click(button);
+  answer.resolve();
+  expect(await screen.findByLabelText('Password')).toBeTruthy();
+  await act(() => new Promise((resolve) => setTimeout(resolve, 50)));
+  expect(changes.map(({ path }) => path)).toEqual(['/api/access/logout']);
+  expect(said).not.toHaveBeenCalled();
+});
+
+it('stays busy until the app is there, but does not wait for an answer that never comes', async () => {
+  vi.useFakeTimers({ shouldAdvanceTime: true });
+  const { preferencesQuery } = await import('@/web/lib/preferences');
+  const load = vi.spyOn(preferencesQuery, 'queryFn' as never) as unknown as {
+    mockImplementation: (answer: () => Promise<never>) => void;
+  };
+  openLocked({ hasPassword: true, signedIn: false });
+  await screen.findByLabelText('Password');
+  load.mockImplementation(() => new Promise(() => {}));
+  type('Password', 'right words');
+  press('Sign in');
+  await act(() => vi.advanceTimersByTimeAsync(1000));
+  expect(screen.getByRole('button', { name: 'Signing in…' })).toBeTruthy();
+  await act(() => vi.advanceTimersByTimeAsync(3000));
+  expect(screen.getByText('Loading Open Fin')).toBeTruthy();
+  expect(screen.queryByRole('navigation')).toBeNull();
+  await act(() => vi.advanceTimersByTimeAsync(6000));
+  expect(screen.getByRole('button', { name: 'Try again' })).toBeTruthy();
+});
+
 it('shows nothing of the app after signing out', async () => {
   openLocked({ hasPassword: true, signedIn: true }, '/settings/password');
-  const signOut = await screen.findByRole('button', { name: 'Sign out' });
+  const page = await screen.findByRole('main');
+  const signOut = await within(page).findByRole('button', { name: 'Sign out' });
   act(() => void toast('Cottage is deleted', { duration: 20_000 }));
   expect(await screen.findByText('Cottage is deleted')).toBeTruthy();
   fireEvent.click(signOut);

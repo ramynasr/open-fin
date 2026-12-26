@@ -25,6 +25,7 @@ import {
 } from '../../../shared/dates.ts';
 import { fail } from '../../lib/errors.ts';
 import { inIds } from '../../lib/in-ids.ts';
+import { readPreferences } from '../../lib/preferences.ts';
 import { listOccurrences } from '../recurring/read.ts';
 import { listExpected } from '../refunds/read.ts';
 import { readTransfers } from '../transactions/links.ts';
@@ -45,7 +46,7 @@ export function readMonth(db: Db, query: CalendarMonthQuery, on: string): Calend
   if (!isUsualYear(month)) {
     fail(422, 'The calendar has the years 1900 to 2199', { code: 'unusual_year' });
   }
-  const grid = monthGrid(month);
+  const grid = monthGrid(month, readPreferences(db).weekStart);
   const { from, to } = periodRange(month);
   const all = db.select().from(accounts).all();
   const found = query.account ? all.filter(({ id }) => query.account?.includes(id)) : all;

@@ -7,6 +7,7 @@ import { type CalendarMonth, inAndOut } from '../../../shared/calendar.ts';
 import { addDays, addPeriods, periodOf, periodRange, today } from '../../../shared/dates.ts';
 import type { SeriesCreate } from '../../../shared/recurring.ts';
 import type { TransactionTotals } from '../../../shared/transactions.ts';
+import { changePreferences } from '../../lib/preferences.ts';
 import {
   addAccount,
   addCategory,
@@ -86,6 +87,19 @@ it('shows this month in full weeks from Sunday, unless told otherwise', async ()
   // February 2026 begins on a Sunday and has four full weeks. August 2026 touches six.
   expect((await read({ month: '2026-02' })).days).toHaveLength(28);
   expect((await read({ month: '2026-08' })).days).toHaveLength(42);
+});
+
+it('begins its weeks on the day that the preferences say', async () => {
+  for (const [weekStart, weekday, from, to] of [
+    ['monday', 1, '2026-01-26', '2026-03-01'],
+    ['saturday', 6, '2026-01-31', '2026-03-06'],
+  ] as const) {
+    changePreferences(db, { weekStart });
+    const { days } = await read({ month: '2026-02' });
+    expect(new Date(days[0]?.date ?? '').getUTCDay()).toBe(weekday);
+    expect([days[0]?.date, days.at(-1)?.date]).toEqual([from, to]);
+    expect(days.length % 7).toBe(0);
+  }
 });
 
 it('has what is due on its day, and adds it up with the transactions', async () => {

@@ -47,8 +47,9 @@ export function stubServer(answer: (request: SentRequest) => Answer | Promise<An
   const sent: SentRequest[] = [];
   vi.stubGlobal('fetch', async (input: string, init: RequestInit = {}) => {
     const { pathname, search } = new URL(input, 'http://localhost');
-    // The bell in the frame of the page asks on its own.
+    // The frame of the page asks on its own, for the bell and whether one can sign out.
     if (pathname === '/api/notifications/unread') return Response.json({ count: 0 });
+    if (pathname === '/api/access') return Response.json({ hasPassword: false, signedIn: true });
     const request = {
       method: init.method ?? 'GET',
       path: pathname + search,

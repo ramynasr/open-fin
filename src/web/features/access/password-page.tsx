@@ -1,5 +1,5 @@
 import { zodResolver } from '@hookform/resolvers/zod';
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useState } from 'react';
 import { type UseFormRegisterReturn, useForm } from 'react-hook-form';
 import { toast } from 'sonner';
@@ -12,9 +12,15 @@ import { ErrorState, LoadingState } from '@/web/components/states';
 import { Button } from '@/web/components/ui/button';
 import { ApiError } from '@/web/lib/api';
 import { invalidate } from '@/web/lib/invalidation';
-import { signedIn, signedOut } from '@/web/lib/sign-in';
+import { signedIn } from '@/web/lib/sign-in';
 import { useOnePress } from '@/web/lib/use-one-press';
-import { accessQuery, changePassword, removePassword, signOut, usePasswordMutation } from './api';
+import {
+  accessQuery,
+  changePassword,
+  removePassword,
+  usePasswordMutation,
+  useSignOut,
+} from './api';
 import { NameForPasswordManager, PasswordInput } from './password-input';
 
 export function PasswordPage() {
@@ -143,11 +149,7 @@ function PasswordForm({ hasPassword }: { hasPassword: boolean }) {
 function SignedIn() {
   const [asked, setAsked] = useState(0);
   const [isRemoving, setRemoving] = useState(false);
-  const { mutate, isPending } = useMutation({
-    mutationFn: signOut,
-    onSuccess: () => signedOut(),
-    onError: (error) => toast.error(`You are still signed in. ${error.message}`),
-  });
+  const { mutate, isPending } = useSignOut();
   return (
     <section className="space-y-4 rounded-xl border bg-card p-4 sm:p-5">
       <h2 className="text-base">This browser is signed in</h2>

@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { type WeekStart, weekStartDay } from './data.ts';
 import { addDays, addMonths, type DateRange, monthKey, periodRange } from './dates.ts';
 import { idSchema } from './ids.ts';
 import { type Currency, currencies } from './money.ts';
@@ -75,11 +76,12 @@ export interface Projection {
   currencies: CurrencyProjection<ExpectedEvent>[];
 }
 
-/** The full weeks that a month touches. A week starts on Sunday. */
-export function monthGrid(month: string): DateRange {
+/** The full weeks that a month touches. */
+export function monthGrid(month: string, weekStart: WeekStart): DateRange {
   const { from, to } = periodRange(month);
-  const weekday = (date: string) => new Date(date).getUTCDay();
-  return { from: addDays(from, -weekday(from)), to: addDays(to, 6 - weekday(to)) };
+  /** How many days of its week come before a date. */
+  const before = (date: string) => (new Date(date).getUTCDay() - weekStartDay[weekStart] + 7) % 7;
+  return { from: addDays(from, -before(from)), to: addDays(to, 6 - before(to)) };
 }
 
 /** The months of the usual years; see `isUsualYear`. */
@@ -156,7 +158,7 @@ export interface CalendarMonth {
   month: string;
   /** Up to where recurring items have been worked out; see `Projection`. */
   horizon: string;
-  /** Full weeks from Sunday to Saturday. */
+  /** Full weeks, which begin on the day that the preferences say. */
   days: CalendarDay[];
   totals: CalendarTotal[];
 }

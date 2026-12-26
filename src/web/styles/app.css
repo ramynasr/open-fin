@@ -155,6 +155,12 @@
     overflow-wrap: break-word;
   }
 
+  /* Blank, as a new tab, for as long as index.html waits to hear which theme it is. */
+  .theme-unknown body {
+    visibility: hidden;
+    background: Canvas;
+  }
+
   /* Headings use the same family set wide, so hierarchy comes from width, not size alone. */
   h1,
   h2,

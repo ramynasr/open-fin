@@ -653,6 +653,32 @@ it('locks a typed confirmation until the exact name is entered', () => {
   expect(onConfirm).toHaveBeenCalledOnce();
 });
 
+it('takes a word in capitals too, as a phone may write it, and asks for none', () => {
+  render(
+    <ConfirmDialog
+      open
+      onOpenChange={vi.fn()}
+      title="Replace all"
+      confirmLabel="Replace"
+      typeToConfirm="replace"
+      anyCase
+      onConfirm={vi.fn()}
+    />,
+  );
+  const field = screen.getByRole('textbox', { name: /replace/ });
+  expect(field.getAttribute('autocapitalize')).toBe('none');
+  expect(field.getAttribute('spellcheck')).toBe('false');
+  const confirm = screen.getByRole<HTMLButtonElement>('button', { name: 'Replace' });
+  for (const [typed, isLocked] of [
+    ['Replac', true],
+    ['Replace', false],
+    ['REPLACE ', false],
+  ] as const) {
+    fireEvent.change(field, { target: { value: typed } });
+    expect(confirm.disabled).toBe(isLocked);
+  }
+});
+
 it('has room for a choice below the question, outside its description', () => {
   render(
     <ConfirmDialog

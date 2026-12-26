@@ -1,6 +1,6 @@
 import type { Context, MiddlewareHandler } from 'hono';
 import { deleteCookie, getCookie, setCookie } from 'hono/cookie';
-import { loginNeeded } from '../../../shared/access.ts';
+import { loginNeeded, type WaitDetails, waitText } from '../../../shared/access.ts';
 import { fail } from '../../lib/errors.ts';
 import { Attempts } from './attempts.ts';
 import { hashPassword, isPassword } from './hashing.ts';
@@ -88,15 +88,11 @@ export class Access {
   async #check(c: Context, password: string) {
     const { password: hash } = this.#store.read() ?? fail(409, 'There is no password');
     const from = addressOf(c);
-    const wait = Math.ceil(this.#attempts.begin(from) / 1000);
-    if (wait > 0) {
-      c.header('Retry-After', String(wait));
-      fail(429, `Too many wrong passwords. Try again in ${inWords(wait)}.`, {
-        code: 'too_many_attempts',
-      });
-    }
+    const wait = this.#attempts.begin(from);
+    if (wait > 0) refuseUntil(c, wait, 429, 'too_many_attempts', 'Too many wrong passwords');
     if (!(await isPassword(password, hash))) {
-      fail(422, 'That is not the password', { code: 'wrong_password' });
+      const next = this.#attempts.waitFor(from);
+      refuseUntil(c, next, 422, 'wrong_password', 'That is not the password');
     }
     this.#attempts.succeed(from);
     this.#expectSame(hash.key);
@@ -154,7 +150,10 @@ const isHttps = (c: Context) =>
  */
 const addressOf = (c: Context): string => c.env?.incoming?.socket?.remoteAddress ?? 'unknown';
 
-function inWords(seconds: number): string {
-  const [count, unit] = seconds < 60 ? [seconds, 'second'] : [Math.ceil(seconds / 60), 'minute'];
-  return `${count} ${unit}${count === 1 ? '' : 's'}`;
+/** Refuses a password, and says how long no other one is looked at, in milliseconds. */
+function refuseUntil(c: Context, wait: number, status: 422 | 429, code: string, reason: string) {
+  if (wait <= 0) fail(status, reason, { code });
+  const details: WaitDetails = { waitSeconds: Math.ceil(wait / 1000) };
+  c.header('Retry-After', String(details.waitSeconds));
+  fail(status, `${reason}. Try again in ${waitText(details.waitSeconds)}.`, { code, details });
 }

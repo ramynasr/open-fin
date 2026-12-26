@@ -22,5 +22,15 @@ export interface AccessStatus {
   signedIn: boolean;
 }
 
+/** In the details of an answer after which no password is looked at for a while. */
+export const waitDetails = z.object({ waitSeconds: z.number() });
+export type WaitDetails = z.infer<typeof waitDetails>;
+
+/** In minutes when it is long, and then never less than it is. */
+export function waitText(seconds: number): string {
+  const [count, unit] = seconds < 60 ? [seconds, 'second'] : [Math.ceil(seconds / 60), 'minute'];
+  return `${count} ${unit}${count === 1 ? '' : 's'}`;
+}
+
 /** The code of the error for whoever is not signed in. No other answer has the status 401. */
 export const loginNeeded = 'login_needed';

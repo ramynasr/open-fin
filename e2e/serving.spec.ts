@@ -28,6 +28,15 @@ test('the page runs its own scripts under a policy, and in no frame', async ({ p
   await expect(page.locator('html'), 'the script within the page ran').toHaveClass(/dark/);
 });
 
+test('the page has a name and an icon before any script runs', async ({ request }) => {
+  expect(await (await request.get('/accounts')).text()).toContain('<title>Open Fin</title>');
+  // What a browser asks for by itself when it cannot show the other one.
+  const icon = await request.get('/favicon.ico');
+  expect(icon.status()).toBe(200);
+  expect(icon.headers()['content-type']).toMatch(/^image\//);
+  expect([...(await icon.body()).subarray(0, 4)]).toEqual([0, 0, 1, 0]);
+});
+
 test('the files of the app come compressed, and only once', async ({ page }) => {
   const sizes = () =>
     page.evaluate(() =>

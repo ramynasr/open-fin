@@ -18,9 +18,10 @@ async function addTag(page: Page, name: string) {
 const confirm = async (page: Page) => {
   const dialog = page.getByRole('alertdialog');
   await expect(dialog.getByRole('button', { name: 'Replace my records' })).toBeDisabled();
-  await dialog.getByRole('textbox').fill('replace');
+  await dialog.getByRole('textbox').fill('Replace');
   await page.keyboard.press('Enter');
   await expect(page.getByText(/were just restored/)).toBeVisible();
+  await expect(page.getByText(/^The restore is done/)).toBeVisible();
   await expect(dialog).toHaveCount(0);
 };
 
@@ -68,7 +69,7 @@ test('a backup brings the old records back on every open page, and one can go ba
   const kept = page.getByRole('button', { name: /^Delete the records replaced/ });
   for (const left of [1, 0]) {
     await kept.first().press('Enter');
-    await expect(page.getByRole('alertdialog')).toBeVisible();
+    await expect(page.getByRole('alertdialog')).toContainText(/Those replaced .* \([\d.]+ MB\)/);
     await page.keyboard.press('Escape');
     await expect(kept.first()).toBeFocused();
     await kept.first().press('Enter');
@@ -142,6 +143,14 @@ test('the week starts and new accounts are counted as the preferences say', asyn
     'aria-label',
     'Monday',
   );
+
+  await page.goto(`${freshApp.url}/calendar?view=month`);
+  // A phone lists the days without a grid of weeks.
+  if ((page.viewportSize()?.width ?? 0) >= 640) {
+    const headings = page.getByRole('grid').getByRole('columnheader');
+    await expect(headings.first()).toHaveText('Mon');
+    await expect(headings.last()).toHaveText('Sun');
+  } else await expect(page.getByText(/^In and out in/)).toBeVisible();
 
   // Where there are several currencies, the chosen one leads.
   await page.goto(`${freshApp.url}/reports?date=recent-12-month`);
