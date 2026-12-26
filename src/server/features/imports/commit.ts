@@ -14,7 +14,7 @@ import {
   transactionTags,
 } from '../../../db/schema/index.ts';
 import { today } from '../../../shared/dates.ts';
-import type { ImportCounts } from '../../../shared/imports.ts';
+import type { ImportCounts, OfxMapping } from '../../../shared/imports.ts';
 import { named, nameKey } from '../../../shared/names.ts';
 import { saveAnchor } from '../../lib/anchors.ts';
 import { fillFromDrafts } from '../../lib/drafts.ts';
@@ -86,6 +86,12 @@ export interface BatchChanges {
   keys: { key: string; accountId: string }[];
   /** What this import taught about files like this one. */
   profile: { id: string; lesson: Lesson } | null;
+  /**
+   * How an OFX file was read that the owner saved themselves, whose it was as its signature says, and
+   * whether a saved way had a part in it. Missing for any other file, and in an import from before
+   * this was kept.
+   */
+  byHand?: { mapping: OfxMapping; signature: string | null; hasWay: boolean };
   /** Records that were added for the rows. All have the time of the batch in both columns. */
   created: { payees: string[]; categories: string[]; tags: string[] };
   /** Rules that were left out because they took too long. */
@@ -114,6 +120,8 @@ interface CommitOptions {
   check?: (plan: string) => void;
   /** Remembers the mapping under this name. */
   profileName?: string | undefined;
+  /** The owner saves it, after they could look at it. */
+  isByHand?: boolean;
 }
 
 /**
@@ -133,7 +141,7 @@ export async function commitBatch(
   return counts;
 }
 
-function save(db: Db, batchId: string, { check, profileName }: CommitOptions) {
+function save(db: Db, batchId: string, { check, profileName, isByHand = false }: CommitOptions) {
   const { batch, state } = findPreview(db, batchId);
   const rows = review(db, state);
   const counts = countRows(rows);
@@ -173,6 +181,10 @@ function save(db: Db, batchId: string, { check, profileName }: CommitOptions) {
     keys: saveKeys(db, state),
     profile: saveProfile(db, state, { name: profileName, fileName: batch.fileName }),
   };
+  if (isByHand && state.mapping?.format === 'ofx') {
+    const hasWay = state.mappingFrom === 'profile' || changes.profile !== null;
+    changes.byHand = { mapping: state.mapping, signature: state.signature, hasWay };
+  }
   const categoryOf = ({ draft, newCategory }: DraftRow) =>
     categoryIdOf({ categoryId: draft?.categoryId ?? null, newCategory });
   const isNewId = newIds(db, state, rows);

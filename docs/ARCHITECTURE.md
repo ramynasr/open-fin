@@ -1038,14 +1038,19 @@ one to `createFromFile`. It looks rather than wait to be told, because a network
   owner whatever the switches say. A file that changed takes the place of
   its own preview, unless the owner has been there.
 - It saves by itself only when the owner has switched that on *and* there is nothing left to agree to:
-  no blocker; the way it is read comes from a saved profile or a verified one; the columns have names;
+  no blocker; the way it is read comes from a saved profile or a verified one, or it is an OFX file with
+  the signature of the last one that the owner saved for the account by hand, and read alike (`byHand` in
+  the changes of that import, which counts until it is undone, and not when a saved profile had a part in
+  it: forgetting that one means looking again); the columns have names;
   the file gives every account by a number that is known for it, as two banks can both have an account
   called "Chequing"; a CSV file ends with a whole line, as a copy can stop within an amount; and there
-  is nothing that the page would point out, such as a row that cannot be read, a match, a remark on a
-  row, or a category or tag that is not here. A match only says that two rows are probably the same, so
+  is nothing that the page would point out, such as a row that cannot be read, a match, a balance that is
+  not the owner's own for that day, a remark on a row, or a category or tag that is not here. A match only says that two rows are probably the same, so
   somebody has to look.
 - Files stay where they are. When the owner wants that, an imported one is moved to `Imported` in the
   folder, under a name that is free. Links are followed neither to files nor to that folder.
+- When the owner stops watching, the choices to save by itself and to move files are off again for the
+  next folder. Watching another one instead keeps them.
 - The folder that holds the database is refused. One inside it is fine, as a container may share no other.
 - A folder or a file that cannot be opened is an error on the import page, and is tried again. The notice
   `import_folder` tells of what lasts, and of each file that waits.

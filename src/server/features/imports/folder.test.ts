@@ -15,7 +15,13 @@ import { join, relative } from 'node:path';
 import { eq, sql } from 'drizzle-orm';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { openDatabase } from '../../../db/client.ts';
-import { accounts, importBatches, settings, transactions } from '../../../db/schema/index.ts';
+import {
+  accounts,
+  accountBalanceAnchors as anchors,
+  importBatches,
+  settings,
+  transactions,
+} from '../../../db/schema/index.ts';
 import type {
   ImportBatch,
   ImportBlocker,
@@ -459,6 +465,139 @@ describe('saving by itself', () => {
     expect(await imports()).toMatchObject([{ status: 'committed' }, { status: 'committed' }]);
   });
 
+  describe('once the owner has saved an OFX file of the account by hand, without a name', () => {
+    // At a bank that Open Fin knows, the owner is asked about it, and the answer is a saved way.
+    beforeEach(() => void db.update(accounts).set({ institution: null }).run());
+    const file = (id: string, day: string, account?: string) =>
+      month([[id, `2026-03-${day}`, '-9.00', `COPPER KITE ${id}`]], account);
+    /** Uploads a file and saves it, for the account that its number ends in. */
+    async function byHand(text = file('a', '02'), options = {}) {
+      const { id, routes } = await upload(text, null);
+      await confirm(id, {
+        routes: routes.map(({ key, currency }) => ({
+          ...{ key, currency, accountId: own[key.slice(0, 4)] },
+        })),
+      });
+      return commit(id, options);
+    }
+    const profiles = async () =>
+      (await call<{ items: { id: string }[] }>('GET', '/profiles')).items;
+    /** What became of a file that came into the folder just now. */
+    async function arrive(name: string, text: string) {
+      drop(name, text);
+      await settle();
+      const [last] = await imports();
+      expect(last?.fileName).toBe(name);
+      return last?.status;
+    }
+
+    it('happens to the next ones', async () => {
+      await byHand();
+      expect(await profiles()).toEqual([]);
+      await watch({ autoSave: true });
+      expect(await arrive('second.ofx', file('b', '09'))).toBe('committed');
+      expect(await arrive('third.qfx', file('c', '16'))).toBe('committed');
+      expect(saved()).toBe(3);
+    });
+
+    it('happens also when that one came from the folder', async () => {
+      await watch({ autoSave: true });
+      expect(await arrive('first.ofx', file('a', '02'))).toBe('preview');
+      await agree((await imports())[0]?.id ?? '');
+      expect(await arrive('second.ofx', file('b', '09'))).toBe('committed');
+    });
+
+    it('does not happen to an account of which only another kind of file was saved', async () => {
+      await byHand();
+      const importKeys = [routeKey('1234567-0002')];
+      db.update(accounts)
+        .set({ importKeys })
+        .where(eq(accounts.id, own['0002'] ?? ''))
+        .run();
+      await watch({ autoSave: true });
+      expect(await arrive('savings.ofx', file('b', '09', '1234567-0002'))).toBe('preview');
+    });
+
+    it('does not happen when that one was undone, and those saved by themselves say nothing', async () => {
+      const { id } = await byHand();
+      await watch({ autoSave: true });
+      expect(await arrive('second.ofx', file('b', '09'))).toBe('committed');
+      await undo(id);
+      expect(await arrive('third.ofx', file('c', '16'))).toBe('preview');
+    });
+
+    it('does not happen after the owner forgot the way that the last one was read in', async () => {
+      await byHand();
+      await byHand(file('b', '09'), { profileName: 'My bank' });
+      for (const { id } of await profiles())
+        await call('DELETE', `/profiles/${id}`, undefined, 204);
+      await watch({ autoSave: true });
+      expect(await arrive('third.ofx', file('c', '16'))).toBe('preview');
+      // Saving that one is agreeing again.
+      await agree((await imports())[0]?.id ?? '');
+      expect(await arrive('fourth.ofx', file('d', '23'))).toBe('committed');
+    });
+
+    it('does not happen after a plain one, when the owner forgot the way that read it', async () => {
+      await byHand(file('a', '02'), { profileName: 'My bank' });
+      await byHand(file('b', '09'));
+      for (const { id } of await profiles())
+        await call('DELETE', `/profiles/${id}`, undefined, 204);
+      await watch({ autoSave: true });
+      expect(await arrive('third.ofx', file('c', '16'))).toBe('preview');
+    });
+
+    it('does not happen to a file of another bank that has the same number', async () => {
+      const at = (bank: string, text: string) =>
+        text.replace('<ACCTID>', `<BANKID>${bank}<ACCTID>`);
+      await byHand(at('000000001', file('a', '02')));
+      await watch({ autoSave: true });
+      expect(await arrive('other.ofx', at('000000002', file('b', '09')))).toBe('preview');
+      expect(await arrive('same.ofx', at('000000001', file('c', '16')))).toBe('committed');
+    });
+
+    it('happens to a file of two accounts only when the owner saved one of each', async () => {
+      const importKeys = [routeKey('1234567-0002')];
+      const isSavings = eq(accounts.id, own['0002'] ?? '');
+      db.update(accounts).set({ importKeys }).where(isSavings).run();
+      const both = (id: string, day: string) =>
+        file(id, day).replace('</OFX>', '') +
+        file(`${id}2`, day, '1234567-0002').replace('<OFX>', '');
+      await byHand();
+      await watch({ autoSave: true });
+      expect(await arrive('both.ofx', both('b', '09'))).toBe('preview');
+      await agree((await imports())[0]?.id ?? '');
+      expect(await arrive('next.ofx', both('c', '16'))).toBe('committed');
+    });
+
+    it('does not happen when the owner has another balance for the day than the bank', async () => {
+      const withBalance = (id: string, day: string, balance: string) =>
+        file(id, day).replace(
+          '</STMTRS>',
+          `<LEDGERBAL><BALAMT>${balance}<DTASOF>202603${day}</LEDGERBAL></STMTRS>`,
+        );
+      await byHand();
+      const accountId = own['0001'] ?? '';
+      for (const date of ['2026-03-09', '2026-03-16']) {
+        db.insert(anchors).values({ accountId, date, balance: 5000, source: 'manual' }).run();
+      }
+      await watch({ autoSave: true });
+      expect(await arrive('other.ofx', withBalance('b', '09', '50.01'))).toBe('preview');
+      expect(await arrive('same.ofx', withBalance('c', '16', '50.00'))).toBe('committed');
+    });
+
+    it('happens only to a file that is read as that one was', async () => {
+      await byHand();
+      const clear = await upload(file('b', '09'), null);
+      expect(isClear(db, clear)).toBe(true);
+      const ofx = { format: 'ofx', negate: false, idsUnstable: false, memoAsPayee: false } as const;
+      expect(clear.mapping).toEqual(ofx);
+      for (const mapping of [{ ...ofx, memoAsPayee: true }, simpleMapping()]) {
+        expect(isClear(db, { ...clear, mapping })).toBe(false);
+      }
+    });
+  });
+
   // Many banks have files like these, so what the last one was says nothing about the next.
   it.each(['TD Canada Trust', 'Puffin Credit Union', null])(
     'never happens to a file without names and numbers, nor is it given an account (%s)',
@@ -768,6 +907,18 @@ describe('the folder', () => {
     dropFixture('rbc.csv');
     await settle();
     expect(await imports()).toEqual([]);
+  });
+
+  it('starts with both choices off again after the owner stopped watching', async () => {
+    const off = { autoSave: false, moveDone: false };
+    await watch({ autoSave: true, moveDone: true });
+    // Another choice can come in with it, or after it.
+    expect(await watch({ path: null, autoSave: true, moveDone: true })).toMatchObject(off);
+    expect(await status()).toMatchObject({ path: null, ...off });
+    // An earlier version kept them.
+    const value = { path: null, autoSave: true, moveDone: true };
+    db.update(settings).set({ value }).where(eq(settings.key, 'imports.folder')).run();
+    expect(await status()).toMatchObject({ path: null, ...off });
   });
 
   it('has to be there, with its whole path', async () => {

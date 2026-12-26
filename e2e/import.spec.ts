@@ -123,6 +123,20 @@ test('a CSV is mapped, flags the two rows that are already here, and can be undo
   await expect(question).toHaveCount(0);
   await expect(page.getByText('Undone', { exact: true })).toBeVisible();
   await balanceIs(page, url, name, '$5,078.73');
+
+  // The way it was read in stays until the owner says otherwise.
+  await page.goto(`${url}/settings/import`);
+  const forget = page.getByRole('button', { name: 'Forget Otter download' });
+  await forget.click();
+  const which = page.getByRole('alertdialog', { name: 'Forget “Otter download”?' });
+  await expect(which).toContainText('Otter Chequing · CSV');
+  await which.getByRole('button', { name: 'Cancel' }).click();
+  await expect(which).toHaveCount(0);
+  await forget.click();
+  await which.getByRole('button', { name: 'Forget it' }).click();
+  await expect(which).toHaveCount(0);
+  await expect(forget).toHaveCount(0);
+  await expect(page.getByRole('heading', { name: 'Saved ways to read a file' })).toBeFocused();
 });
 
 test('an OFX file imported twice adds nothing the second time', async ({
@@ -319,6 +333,49 @@ test('files dropped into the watched folder wait for the owner, and add nothing 
     ...['april.csv', 'rbc again.csv', 'rbc.csv', 'rbc.qfx'],
   ]);
   await balanceIs(page, url, 'Teal Everyday', '$1,309.83');
+});
+
+test('an OFX file in the folder needs nobody once one of its account was imported by hand', async ({
+  page,
+  freshApp: { url },
+}, testInfo) => {
+  // A file has to stay as it is for some seconds before it is read.
+  test.setTimeout(120_000);
+  const folder = testInfo.outputPath('statements');
+  await mkdir(folder, { recursive: true });
+  const name = 'Heron Chequing';
+  await addAccount(page, url, name);
+  await importInto(page, url, name, 'bank-sgml.ofx');
+  await page.getByRole('button', { name: 'Import 4 transactions' }).click();
+  await expect(page.getByText('4 added.')).toBeVisible();
+
+  await page.goto(`${url}/settings/import`);
+  const path = page.getByRole('textbox', { name: 'Folder' });
+  const byItself = page.getByRole('switch', { name: 'Import by itself what needs no check' });
+  const move = page.getByRole('switch', { name: /^Move imported files/ });
+  await path.fill(folder);
+  await page.getByRole('button', { name: 'Watch this folder' }).click();
+  await byItself.click();
+  await move.click();
+  await expect(move).toBeChecked();
+  const march = await readFile('fixtures/imports/bank-sgml.ofx', 'utf8');
+  const may = march
+    .replaceAll('202603', '202605')
+    .replaceAll('T-000', 'T-100')
+    .replace('2840.50', '4681.00');
+  await writeFile(join(folder, 'may.ofx'), may);
+  await expect.poll(() => readdir(folder), { timeout: 30_000 }).toEqual(['Imported']);
+  await expect(page.getByRole('link', { name: 'may.ofx', exact: true })).toBeVisible();
+  await expect(page.getByText('Waiting for you')).toHaveCount(0);
+
+  // The choices were for that folder, and not for the next one.
+  await page.getByRole('button', { name: 'Stop watching' }).click();
+  await expect(byItself).toHaveCount(0);
+  await path.fill(folder);
+  await page.getByRole('button', { name: 'Watch this folder' }).click();
+  await expect(byItself).not.toBeChecked();
+  await expect(move).not.toBeChecked();
+  await balanceIs(page, url, name, '$4,681.00');
 });
 
 test('a file of another bank is known by its account, which then says how far it is imported', async ({

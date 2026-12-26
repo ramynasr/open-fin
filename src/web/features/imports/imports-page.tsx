@@ -3,8 +3,9 @@ import { Link, useNavigate } from '@tanstack/react-router';
 import { cn } from 'cn';
 import { FileInput, FileUp, Trash2 } from 'lucide-react';
 import { type DragEvent, useCallback, useId, useMemo, useRef, useState } from 'react';
-import { type ImportBatch, maxOwnFileBytes } from '@/shared/imports';
+import { type ImportBatch, type ImportProfile, maxOwnFileBytes } from '@/shared/imports';
 import { AccountPicker } from '@/web/components/account-picker';
+import { ConfirmDialog } from '@/web/components/confirm-dialog';
 import { type DataColumn, DataTable } from '@/web/components/data-table';
 import { Field } from '@/web/components/field';
 import { PageShell } from '@/web/components/page-shell';
@@ -292,8 +293,12 @@ function Profiles() {
   const accounts = useReference().data?.accounts;
   const heading = useRef<HTMLHeadingElement>(null);
   const remove = useDeleteProfile();
-  // The heading keeps the focus when the last one was removed.
-  if (data?.items.length === 0 && !remove.isSuccess) return null;
+  const [asked, setAsked] = useState<ImportProfile>();
+  const [isOpen, setIsOpen] = useState(false);
+  const scopeOf = ({ accountId, mapping }: ImportProfile) =>
+    `${accounts?.find(({ id }) => id === accountId)?.name ?? 'Any account'} · ${mapping.format.toUpperCase()}`;
+  // The dialog is still open when the last one goes, and then the heading has the focus.
+  if (data?.items.length === 0 && remove.isIdle) return null;
   return (
     <section aria-labelledby="profiles-heading" className="space-y-2">
       <h2
@@ -314,28 +319,42 @@ function Profiles() {
       {!data && !error && <LoadingState label="Loading your saved ways" />}
       {data?.items.length === 0 && <p className="text-muted-foreground">None are left.</p>}
       <ul className="divide-y rounded-xl border bg-card empty:hidden">
-        {data?.items.map(({ id, name, accountId, mapping }) => (
-          <li key={id} className="flex items-center gap-3 px-4 py-2">
+        {data?.items.map((profile) => (
+          <li key={profile.id} className="flex items-center gap-3 px-4 py-2">
             <span className="min-w-0 flex-1 truncate">
-              {name}
-              <span className="text-muted-foreground">
-                {' · '}
-                {accounts?.find((account) => account.id === accountId)?.name ?? 'Any account'}
-                {` · ${mapping.format.toUpperCase()}`}
-              </span>
+              {profile.name}
+              <span className="text-muted-foreground">{` · ${scopeOf(profile)}`}</span>
             </span>
             <Button
               variant="ghost"
               size="icon"
               className="max-md:size-10"
-              aria-label={`Forget ${name}`}
-              onClick={() => remove.mutate(id, { onSuccess: () => heading.current?.focus() })}
+              aria-label={`Forget ${profile.name}`}
+              onClick={() => {
+                remove.reset();
+                setAsked(profile);
+                setIsOpen(true);
+              }}
             >
               <Trash2 />
             </Button>
           </li>
         ))}
       </ul>
+      {asked && (
+        <ConfirmDialog
+          open={isOpen}
+          onOpenChange={setIsOpen}
+          title={`Forget “${asked.name}”?`}
+          description={`${scopeOf(asked)}. You may be asked again how to read the next file like this. What you imported stays as it is.`}
+          confirmLabel="Forget it"
+          destructive
+          pending={remove.isPending}
+          // The button that opened this goes with the way.
+          finalFocus={() => (remove.isSuccess ? heading.current : null)}
+          onConfirm={() => remove.mutate(asked.id, { onSettled: () => setIsOpen(false) })}
+        />
+      )}
     </section>
   );
 }
