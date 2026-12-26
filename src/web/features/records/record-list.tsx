@@ -9,7 +9,7 @@ import {
   useState,
 } from 'react';
 import type { Filter } from '@/shared/filters';
-import { foldText } from '@/shared/names';
+import { matchText } from '@/shared/names';
 import type { Usage } from '@/shared/records';
 import { type DataColumn, DataTable, type DataTableHandle } from '@/web/components/data-table';
 import { ErrorState } from '@/web/components/states';
@@ -85,9 +85,9 @@ export function RecordList<T extends ListedRecord>(props: RecordListProps<T>) {
     openDialog(dialog);
   }
 
-  const wanted = foldText(search.trim());
+  const wanted = matchText(search);
   const rows = useMemo(
-    () => data?.filter(({ name }) => foldText(name).includes(wanted)) ?? [],
+    () => data?.filter(({ name }) => matchText(name).includes(wanted)) ?? [],
     [data, wanted],
   );
 

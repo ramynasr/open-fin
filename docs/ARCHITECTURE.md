@@ -357,7 +357,9 @@ from the bank or the owner for that day unless `replace` is set.
 **Writing names.** Payees, tags and categories have a unique `name_key` next to their `name`. Write
 both with `named(name)` from `src/shared/names.ts`, for changes as well: `set(named(name))`. Look a
 name up by `nameKey(name)`. Category names are unique within their parent. The key tells accents
-apart, because bank files can hold both "Été" and "Ete". Adding or renaming one of these records
+apart, because bank files can hold both "Été" and "Ete", but takes any space between two words for
+one, as a page shows it. Records from before that keep their name and key until the name is changed,
+so look them up in memory with `byNameKey` from `src/server/lib/names.ts`, which finds those too. Adding or renaming one of these records
 goes through `refuseTakenName` from `src/server/lib/names.ts` first, which does not: it answers 409
 `name_taken` with the record that has the name in the details. A payee typed on a transaction is
 never refused: `payeeIdFor(db, name)` in `src/server/lib/payees.ts` finds the one with its key, or adds

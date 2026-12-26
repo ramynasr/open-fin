@@ -3,12 +3,13 @@ import { beforeEach, describe, expect, it } from 'vitest';
 import type { Database } from '../../../db/client.ts';
 import { addDefaultCategories } from '../../../db/default-categories.ts';
 import { categories, transactions } from '../../../db/schema/index.ts';
+import { matchText } from '../../../shared/names.ts';
 import {
   type RuleTemplate,
   type TemplateKey,
   templateKeys,
 } from '../../../shared/rule-templates.ts';
-import { matchText, mostRules, type RuleItem, ruleCreate } from '../../../shared/rules.ts';
+import { mostRules, type RuleItem, ruleCreate } from '../../../shared/rules.ts';
 import type { DraftTransaction } from '../../lib/hooks.ts';
 import { addAccount, addTransaction, createTestDb, requester, testApp } from '../../lib/testing.ts';
 import { mergeCategory } from '../categories/service.ts';

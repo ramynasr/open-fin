@@ -35,14 +35,16 @@ export function updatePayee(db: Db, id: string, { name, defaultCategoryId }: Pay
       const category = tx.select().from(categories).where(eq(categories.id, defaultCategoryId));
       if (!category.get()) fail(422, 'No such category', { code: 'no_such_category' });
     }
-    if (name !== undefined) {
+    const isOther = name !== undefined && name !== payee.name;
+    // A form sends the name as it is too, which can be from when the space between words counted.
+    if (isOther) {
       refuseTakenName(tx, payees, name, { self: payee });
       renamePayeeInRules(tx, payee.name, named(name).name);
       if (nameKey(name) !== payee.nameKey) rememberName(tx, id, payee.nameKey);
     }
     const updatedAt = new Date().toISOString();
     tx.update(payees)
-      .set({ defaultCategoryId, ...(name !== undefined && named(name)), updatedAt })
+      .set({ defaultCategoryId, ...(isOther && named(name)), updatedAt })
       .where(eq(payees.id, id))
       .run();
   });

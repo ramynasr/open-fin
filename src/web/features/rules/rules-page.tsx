@@ -5,7 +5,7 @@ import { useEffect, useEffectEvent, useMemo, useRef, useState } from 'react';
 import { flushSync } from 'react-dom';
 import { toast } from 'sonner';
 import { toIsoDate } from '@/shared/dates';
-import { foldText } from '@/shared/names';
+import { matchText } from '@/shared/names';
 import type { RuleItem } from '@/shared/rules';
 import { ConfirmDialog } from '@/web/components/confirm-dialog';
 import { type DataColumn, DataTable, type DataTableHandle } from '@/web/components/data-table';
@@ -71,14 +71,14 @@ export function RulesPage() {
     setAddedId(id);
   }
 
-  const wanted = foldText(search.trim());
+  const wanted = matchText(search);
   const isSearching = wanted !== '';
   const found = useMemo(
     () =>
       wanted === ''
         ? rules
         : rules.filter((rule) =>
-            searchTexts(rule, lookup).some((text) => foldText(text).includes(wanted)),
+            searchTexts(rule, lookup).some((text) => matchText(text).includes(wanted)),
           ),
     [rules, lookup, wanted],
   );

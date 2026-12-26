@@ -1,11 +1,10 @@
 import { eq } from 'drizzle-orm';
 import type { Db } from '../../../db/client.ts';
 import { payeeAliases, payees } from '../../../db/schema/index.ts';
-import { nameKey } from '../../../shared/names.ts';
+import { matchText, nameKey } from '../../../shared/names.ts';
 import { conditionsLike, type RuleOffer } from '../../../shared/rule-offer.ts';
 import {
   type KnownRecords,
-  matchText,
   mostRules,
   prepareRules,
   type RuleActions,
@@ -149,12 +148,12 @@ function isRightForAny({ known, next, names, categoryId }: Case, rules: Rule[]):
  * be the one, whether it is a payee by now or only in a rule.
  */
 function possibleNames(db: Db, text: string, payeeName: string, rules: RuleItem[]) {
-  const key = nameKey(text.replaceAll(/\s+/g, ' '));
+  const key = nameKey(text);
   const found = db
     .select()
     .from(payees)
     .all()
-    .filter((payee) => key.includes(payee.nameKey));
+    .filter((payee) => key.includes(nameKey(payee.name)));
   const called = new Map(
     db
       .select({ pattern: payeeAliases.pattern, name: payees.name, payeeId: payees.id })

@@ -71,6 +71,62 @@ it('takes a name as long as a transaction can give one', async () => {
   expect((await call('PATCH', `/${id}`, { name: `${name}L` })).status).toBe(400);
 });
 
+it('takes names that differ only by the space between words for one', async () => {
+  const [one, other] = [addPayee(db, 'QA Coffee').id, addPayee(db, 'Other').id];
+  const { status, body } = await call('PATCH', `/${other}`, { name: 'QA  coffee' });
+  expect(status).toBe(409);
+  expect(body.error).toMatchObject({ code: 'name_taken', details: { id: one } });
+  const row = { accountId, date: '2026-03-10', amount: -500, payeeName: 'QA   Coffee' };
+  await requester(app, '/api/transactions')('POST', '', row);
+  expect((await list()).map(({ name, usageCount }) => [name, usageCount])).toEqual([
+    ['Other', 0],
+    ['QA Coffee', 1],
+  ]);
+  expect((await call('PATCH', `/${other}`, { name: 'Two   words' })).status).toBe(204);
+  expect((await list()).map(({ name }) => name)).toContain('Two words');
+});
+
+describe('a payee from when the space between words made another name', () => {
+  /** As it was stored then. */
+  const addOld = () =>
+    db.insert(payees).values({ name: 'QA  Coffee', nameKey: 'qa  coffee' }).returning().get().id;
+  const add = (payeeName: string) =>
+    requester(app, '/api/transactions')('POST', '', {
+      ...{ accountId, date: '2026-03-10', amount: -500, payeeName },
+    });
+
+  it('is found by its name', async () => {
+    const old = addOld();
+    await add('QA  Coffee');
+    await add('qa coffee');
+    expect(await list()).toMatchObject([{ id: old, usageCount: 2 }]);
+    expect(payeeFinder(db)('QA COFFEE', null)?.id).toBe(old);
+    const other = addPayee(db, 'Other').id;
+    expect((await call('PATCH', `/${other}`, { name: 'QA Coffee' })).status).toBe(409);
+  });
+
+  it('keeps its name beside another one that looks the same', async () => {
+    const [old, own] = [addOld(), addPayee(db, 'QA Coffee').id];
+    const defaultCategoryId = addCategory(db, 'Food').id;
+    const same = { name: 'QA  Coffee', defaultCategoryId };
+    expect((await call('PATCH', `/${old}`, same)).status).toBe(204);
+    expect(await list()).toMatchObject([{ defaultCategoryId }, { defaultCategoryId: null }]);
+    expect((await call('PATCH', `/${old}`, { name: 'qa coffee' })).status).toBe(409);
+    await add('QA  Coffee');
+    expect((await list()).find(({ id }) => id === own)?.usageCount).toBe(1);
+  });
+
+  it('leaves the rules alone that give the other one', async () => {
+    const old = addOld();
+    addPayee(db, 'QA Coffee');
+    const actions = { payeeName: 'QA Coffee' };
+    db.insert(rules).values({ name: 'R', conditions: {}, actions }).run();
+    expect((await call('GET', `/${old}/usage`)).body.rules).toBe(0);
+    expect((await call('DELETE', `/${old}`)).status).toBe(204);
+    expect(db.select().from(rules).get()?.actions).toEqual(actions);
+  });
+});
+
 it('remembers the name of before, so that an import does not bring it back', async () => {
   const { id } = addPayee(db, 'Tiny Kettle Cafe');
   const found = (name: string) => payeeFinder(db)(name, 'TINY KETTLE CAFE #118')?.id;

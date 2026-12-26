@@ -2,6 +2,7 @@ import type { Db } from '../../../db/client.ts';
 import { categories, payeeAliases, payees } from '../../../db/schema/index.ts';
 import { nameKey } from '../../../shared/names.ts';
 import { longestPayeeName } from '../../../shared/payees.ts';
+import { byNameKey } from '../../lib/names.ts';
 
 /**
  * A payee suggested by the bank's text: without the mark of a payment processor in front and the
@@ -54,8 +55,8 @@ function withoutReference(name: string): string {
  */
 export function payeeFinder(db: Db, { isExact = false } = {}) {
   const { id, name, nameKey: key, defaultCategoryId } = payees;
-  const all = db.select({ id, name, key, defaultCategoryId }).from(payees).all();
-  const byKey = new Map(all.map((payee) => [payee.key, payee]));
+  const all = db.select({ id, name, nameKey: key, defaultCategoryId }).from(payees).all();
+  const byKey = byNameKey(all);
   const byId = new Map(all.map((payee) => [payee.id, payee]));
   const aliases = db
     .select()
@@ -118,9 +119,9 @@ export function splitPath(path: string): string[] {
 export function categoryFinder(db: Db) {
   const all = db.select().from(categories).all();
   const byId = new Map(all.map((category) => [category.id, category]));
-  const pathOf = ({ nameKey, parentId }: (typeof all)[number]): string[] => {
+  const pathOf = ({ name, parentId }: (typeof all)[number]): string[] => {
     const parent = byId.get(parentId ?? '');
-    return parent ? [...pathOf(parent), nameKey] : [nameKey];
+    return parent ? [...pathOf(parent), nameKey(name)] : [nameKey(name)];
   };
   const paths = all.map((category) => ({ id: category.id, path: pathOf(category) }));
   const find = (names: string[]) => {

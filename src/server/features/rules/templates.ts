@@ -1,6 +1,6 @@
 import type { Db } from '../../../db/client.ts';
 import type { CategoryKind, systemCategories } from '../../../shared/lists.ts';
-import { nameKey } from '../../../shared/names.ts';
+import { matchText, nameKey } from '../../../shared/names.ts';
 import type { CategoryRef } from '../../../shared/reference.ts';
 import {
   type RuleTemplate,
@@ -8,7 +8,6 @@ import {
   templateKeys,
 } from '../../../shared/rule-templates.ts';
 import {
-  matchText,
   prepareRules,
   type RuleActions,
   type RuleConditions,

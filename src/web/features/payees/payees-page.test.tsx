@@ -50,6 +50,15 @@ it('lists payees with their category and last use, and sorts by them', async () 
   expect(names()).toEqual(['Harbour Bakery', 'Northside Fuel', 'Quiet Kiosk']);
 });
 
+it('finds a payee whatever the space between the words', async () => {
+  open();
+  await screen.findByText('Harbour Bakery');
+  fireEvent.change(screen.getByRole('searchbox', { name: 'Search payees' }), {
+    target: { value: 'harbour   bak' },
+  });
+  expect(names()).toEqual(['Harbour Bakery']);
+});
+
 it('draws only the rows in view of thousands', async () => {
   const many = Array.from({ length: 5000 }, (_, index) => payee(100 + index, `Shop ${index}`));
   open({}, () => many);

@@ -96,13 +96,14 @@ export function updateCategory(db: Db, id: string, { name, ...changes }: Categor
   db.transaction((tx) => {
     const category = find(readTree(tx), id);
     // A form sends every field, also the name of a system category as it is.
-    if (name !== undefined && name !== category.name) {
+    const isOther = name !== undefined && name !== category.name;
+    if (isOther) {
       refuseSystem(category, 'renamed');
       refuseTakenName(tx, categories, name, { self: category, among: isUnder(category.parentId) });
     }
     const updatedAt = new Date().toISOString();
     tx.update(categories)
-      .set({ ...changes, ...(name !== undefined && named(name)), updatedAt })
+      .set({ ...changes, ...(isOther && named(name)), updatedAt })
       .where(eq(categories.id, id))
       .run();
   });

@@ -1,19 +1,21 @@
+/** A name as it is saved. A page shows any space between two words as one, so more would be lost on it. */
+export const tidyName = (name: string): string => name.replaceAll(/\s+/g, ' ').trim();
+
 /** What makes two names the same: "Été" and " ÉTÉ" are one, "Ete" is another. */
-export const nameKey = (name: string): string => name.trim().normalize('NFC').toLowerCase();
+export const nameKey = (name: string): string => tidyName(name).normalize('NFC').toLowerCase();
 
 /**
  * The columns that hold a name, for payees, tags and categories. SQLite can only ignore the case of
  * A to Z, so the key that keeps names unique is worked out here. Always write the two together.
  */
-export const named = (name: string) => ({ name: name.trim(), nameKey: nameKey(name) });
+export const named = (name: string) => ({ name: tidyName(name), nameKey: nameKey(name) });
 
 /**
  * A name without what is easily left out: "Été" and "ETE" are alike. Marks only go from Latin
  * letters. In other scripts they make another word, as in "かき" and "かぎ".
  */
 export const foldName = (name: string): string =>
-  name
-    .trim()
+  tidyName(name)
     .normalize('NFD')
     .replaceAll(/(\p{Script=Latin})\p{M}+/gu, '$1')
     .toLowerCase();
@@ -24,3 +26,6 @@ export const foldName = (name: string): string =>
  */
 export const foldText = (text: string): string =>
   text.normalize('NFD').replaceAll(/\p{M}/gu, '').toLowerCase().replaceAll('ς', 'σ');
+
+/** Text as rules and searches compare it: without case, accents or more than one space at a time. */
+export const matchText = (text: string): string => tidyName(foldText(text));

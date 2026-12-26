@@ -5,7 +5,7 @@ import { useEffect, useEffectEvent, useId, useMemo, useRef, useState } from 'rea
 import { toast } from 'sonner';
 import { type CategoryItem, maxDepth, treeOf } from '@/shared/categories';
 import { categoryKinds } from '@/shared/lists';
-import { foldText } from '@/shared/names';
+import { matchText } from '@/shared/names';
 import { CategoryPicker } from '@/web/components/category-picker';
 import { PageShell } from '@/web/components/page-shell';
 import { EmptyState, ErrorState, LoadingState } from '@/web/components/states';
@@ -65,9 +65,9 @@ export function CategoriesPage() {
   const change = useRecordChange('categories');
   const [search, setSearch] = useState('');
   const searchField = useRef<HTMLInputElement>(null);
-  const wanted = foldText(search.trim());
+  const wanted = matchText(search);
   const found = useMemo(
-    () => (data ?? []).filter(({ name }) => foldText(name).includes(wanted)),
+    () => (data ?? []).filter(({ name }) => matchText(name).includes(wanted)),
     [data, wanted],
   );
   const inSearch = useMemo(() => {
