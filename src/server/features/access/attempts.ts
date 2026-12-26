@@ -33,21 +33,27 @@ export class Attempts {
     this.#now = now;
   }
 
+  /** How long the next attempt has to wait in milliseconds. Asking is no attempt. */
+  waitFor(from: string): number {
+    const now = this.#now();
+    this.#recent = this.#recent.filter((time) => time > now - hour);
+    const { blockedUntil = 0 } = this.#tries.get(network(from)) ?? {};
+    if (blockedUntil > now) return blockedUntil - now;
+    const [oldest] = this.#recent;
+    return oldest !== undefined && this.#recent.length >= mostPerHour ? oldest + hour - now : 0;
+  }
+
   /** Gives how long to wait in milliseconds, or 0 when the attempt may go ahead. */
   begin(from: string): number {
     const now = this.#now();
     const key = network(from);
-    this.#recent = this.#recent.filter((time) => time > now - hour);
+    const left = this.waitFor(from);
+    if (left > 0) return left;
     for (const [other, { last }] of this.#tries) {
       if (last <= now - memory) this.#tries.delete(other);
     }
 
-    const before = this.#tries.get(key);
-    if (before && before.blockedUntil > now) return before.blockedUntil - now;
-    const [oldest] = this.#recent;
-    if (oldest !== undefined && this.#recent.length >= mostPerHour) return oldest + hour - now;
-
-    const wrong = (before?.wrong ?? 0) + 1;
+    const wrong = (this.#tries.get(key)?.wrong ?? 0) + 1;
     const wait = wrong < free ? 0 : Math.min(firstWait * 2 ** (wrong - free), longestWait);
     // Taken out first, so that the map stays in the order of the last attempts.
     this.#tries.delete(key);
