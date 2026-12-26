@@ -228,13 +228,19 @@ function takeBack(
   const removed = [...untouched, ...deleted, ...(withEdited ? edited : [])].map((row) => row.id);
   const buried = withEdited ? [...deleted, ...edited.filter((row) => row.deletedAt)] : deleted;
   bury(db, buried, changes, new Set(withEdited ? [] : edited.map((row) => row.id)));
+  const isBuried = new Set(buried.map((row) => row.id));
+  const live = removed.filter((one) => !isBuried.has(one));
+  passOn(db, live, changes);
   const leftovers = readLeftovers(db, removed, changes);
   db.delete(transactions).where(inIds(transactions.id, removed)).run();
   const known = transactionExternalIds;
-  const given = changes.externalIds.map((row) => [row.accountId, row.source, row.externalId]);
+  // Its transaction can be gone for good, and another one that was added for it since has the id now.
+  const given = changes.externalIds.map((row) => [
+    ...[row.accountId, row.source, row.externalId, row.transactionId],
+  ]);
   db.delete(known)
     .where(
-      sql`(${known.accountId}, ${known.source}, ${known.externalId}) in (select value ->> 0, value ->> 1, value ->> 2 from json_each(${JSON.stringify(given)}))`,
+      sql`(${known.accountId}, ${known.source}, ${known.externalId}, ${known.transactionId}) in (select value ->> 0, value ->> 1, value ->> 2, value ->> 3 from json_each(${JSON.stringify(given)}))`,
     )
     .run();
   restoreRows(db, changes.matched);
@@ -368,6 +374,23 @@ function bury(
     [...readKnownIds(db, [...gone]), ...externalIds],
   );
   saveTombstones(db, [...earlier, ...tombstones]);
+}
+
+/**
+ * One that was restored from the bin can still have what an import that was undone meanwhile had known it
+ * by. When it goes, that is of the purchase that it was added again for, and otherwise of none.
+ */
+function passOn(db: Db, live: string[], { unburied }: BatchChanges) {
+  const isLive = new Set(live);
+  for (const { transactionId, tombstones } of unburied) {
+    const [first] = tombstones;
+    if (!first || !isLive.has(transactionId)) continue;
+    db.update(importTombstones)
+      .set({ rowId: first.rowId ?? first.id })
+      .where(eq(importTombstones.rowId, transactionId))
+      .run();
+  }
+  db.delete(importTombstones).where(inIds(importTombstones.rowId, live)).run();
 }
 
 /**

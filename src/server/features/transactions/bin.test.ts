@@ -1,9 +1,10 @@
 import { existsSync, readdirSync } from 'node:fs';
-import { eq } from 'drizzle-orm';
+import { desc, eq } from 'drizzle-orm';
 import { beforeEach, describe, expect, it } from 'vitest';
 import type { Db } from '../../../db/client.ts';
 import {
   attachments,
+  importBatches,
   importTombstones,
   transactions,
   transactionTags,
@@ -299,6 +300,75 @@ it('stays away by the id of the bank too, when files without ids added it again 
   // All of it is about one purchase.
   const facts = db.select().from(importTombstones).all();
   expect(new Set(facts.map(({ rowId }) => rowId)).size).toBe(1);
+});
+
+describe('a purchase that two files know', () => {
+  const ofBank = statement([['K1', '2026-03-03', '-5.00', 'CAFE LUNA']]);
+  const list = 'Date,Description,Amount\n2026-03-03,Cafe Luna Toronto,-5.00\n';
+  const idOf = () => all()[0]?.id ?? '';
+  const says = async (file: string) => (await upload(file)).proposed;
+  const addAgain = async (file: string) => {
+    const { commit, decide } = importCalls(() => ({ app, accountId }));
+    const { id } = await upload(file);
+    await decide(id, { action: 'add', rows: { proposal: 'deleted', except: [] } });
+    await commit(id);
+    expect(all()).toHaveLength(1);
+  };
+
+  it.each([
+    ['the bank', ofBank, list],
+    ['a list', list, ofBank],
+  ])(
+    'stays away from both once it is deleted again, after %s added it again',
+    async (_, one, other) => {
+      await importFile(one);
+      await importFile(other);
+      await remove(idOf());
+      await purge(idOf());
+      await addAgain(one);
+      for (const file of [one, other])
+        expect(await says(file)).toMatchObject({ new: 0, deleted: 0 });
+      await remove(idOf());
+      for (const file of [one, other])
+        expect(await says(file)).toMatchObject({ new: 0, deleted: 1 });
+      await purge(idOf());
+      for (const file of [one, other])
+        expect(await says(file)).toMatchObject({ new: 0, deleted: 1 });
+      const facts = db.select().from(importTombstones).all();
+      expect(new Set(facts.map(({ rowId }) => rowId)).size).toBe(1);
+    },
+  );
+
+  it('stays away also when the import that found it the first time is undone', async () => {
+    await importFile(list);
+    const { id } = await importFile(ofBank);
+    await remove(idOf());
+    await purge(idOf());
+    await addAgain(list);
+    await undo(id);
+    await remove(idOf());
+    expect(await says(ofBank)).toMatchObject({ new: 0, deleted: 1 });
+  });
+
+  it('is here once when it is restored after such an import was undone', async () => {
+    const { id: first } = await importFile(list);
+    const { id } = await importFile(ofBank);
+    const row = idOf();
+    await remove(row);
+    await undo(id);
+    // It is still in the bin, so whoever adds it gets that one back.
+    await addAgain(ofBank);
+    expect(all()).toMatchObject([{ id: row, deletedAt: null }]);
+    expect(await says(ofBank)).toMatchObject({ new: 0, deleted: 0 });
+    // Without the imports that brought it, nobody deleted it.
+    const [last] = db.select().from(importBatches).orderBy(desc(importBatches.committedAt)).all();
+    await undo(last?.id ?? '');
+    await call('POST', '/bulk/restore', { ids: [row] });
+    await undo(first);
+    expect(all()).toEqual([]);
+    for (const file of [list, ofBank])
+      expect(await says(file)).toMatchObject({ new: 1, deleted: 0 });
+  });
 });
 
 it('stays away from an own export too, when it was entered by hand', async () => {

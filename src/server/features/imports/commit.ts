@@ -300,6 +300,7 @@ function save(db: Db, batchId: string, { check, profileName, isByHand = false }:
     const [row, own] = [addedRows[place], byRow.get(rowId)];
     return row && own ? [{ transactionId: row.id, tombstones: own }] : [];
   });
+  inherit(db, changes.unburied);
   changes.given = addedRows.flatMap(({ id, status, clearedAt, checkNumber }) =>
     status !== usual.status || clearedAt || checkNumber
       ? [{ id, status, clearedAt, checkNumber }]
@@ -311,6 +312,31 @@ function save(db: Db, batchId: string, { check, profileName, isByHand = false }:
     .run();
   const touched = [...addedRows, ...changes.matched, ...changes.restored].map(({ id }) => id);
   return { counts, source, transactionIds: touched, ruleIds } as const;
+}
+
+/**
+ * A row that was added for one that was gone for good is known by all that this one was known by. Each file
+ * that had the purchase then goes on finding it, whether it is here, in the bin or gone once more.
+ */
+function inherit(db: Db, unburied: BatchChanges['unburied']) {
+  const ids = unburied.flatMap(({ transactionId, tombstones }) =>
+    tombstones.flatMap(({ id, rowId, accountId, source, externalId, fingerprint }) =>
+      [
+        { source, externalId },
+        { source: contentSource, externalId: fingerprint },
+        // The app's own export has it under the id that it had here.
+        { source: ownSource, externalId: rowId ?? id },
+      ].flatMap((one) =>
+        one.source && one.externalId
+          ? [{ transactionId, accountId, source: one.source, externalId: one.externalId }]
+          : [],
+      ),
+    ),
+  );
+  // A bank can use an id again, and another row that is here can have it.
+  inGroups(ids, (some) =>
+    db.insert(transactionExternalIds).values(some).onConflictDoNothing().run(),
+  );
 }
 
 type Match = ReviewedRow & { existing: Stored };

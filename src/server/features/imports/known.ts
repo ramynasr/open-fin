@@ -57,6 +57,19 @@ export function loadKnown(
     sql`(select json_group_array(${value}) from ${known} where ${known.transactionId} = ${transactions.id} and ${known.source} = ${source})`.mapWith(
       parseList,
     );
+  // A row that had moved to another account by the time it went still has its content.
+  const isFound = db
+    .select({ id: removedRow })
+    .from(importTombstones)
+    .where(
+      or(
+        inIds(importTombstones.accountId, accountIds),
+        hasKey(importTombstones.fingerprint),
+        isOwn ? inIds(removedRow, externalIds) : undefined,
+        isOwn ? inIds(importTombstones.externalId, externalIds) : undefined,
+      ),
+    );
+  const facts = db.select().from(importTombstones).where(sql`${removedRow} in ${isFound}`).all();
   const exists = (rest: SQL) => sql`exists (select 1 from ${rest})`.mapWith(Boolean);
   const { id, accountId, date, amount, originalDescription, status, deletedAt } = transactions;
   const { importBatchId, fingerprint } = transactions;
@@ -83,6 +96,7 @@ export function loadKnown(
           ofSource(contentSource, hasKey(known.externalId)),
           hasKey(fingerprint),
           isOwn ? inIds(id, externalIds) : undefined,
+          sql`${id} in ${isFound}`,
         ),
       ),
     )
@@ -92,7 +106,7 @@ export function loadKnown(
     db,
     found.map((row) => row.id),
   );
-  const stored = found.map(
+  const here = found.map(
     ({ status, deletedAt, importBatchId, fingerprint, hasIds, fingerprints, ...row }): Stored => ({
       ...row,
       isLinked: linked.has(row.id),
@@ -102,19 +116,6 @@ export function loadKnown(
       fingerprints: fingerprint ? [fingerprint, ...fingerprints] : fingerprints,
     }),
   );
-  // A row that had moved to another account by the time it went still has its content.
-  const isFound = db
-    .select({ id: removedRow })
-    .from(importTombstones)
-    .where(
-      or(
-        inIds(importTombstones.accountId, accountIds),
-        hasKey(importTombstones.fingerprint),
-        isOwn ? inIds(removedRow, externalIds) : undefined,
-        isOwn ? inIds(importTombstones.externalId, externalIds) : undefined,
-      ),
-    );
-  const facts = db.select().from(importTombstones).where(sql`${removedRow} in ${isFound}`).all();
   const byRow = Map.groupBy(facts, ({ id, rowId }) => rowId ?? id);
   const tombstones = [...byRow].map(
     ([id, own]): Tombstone => ({
@@ -125,5 +126,16 @@ export function loadKnown(
       fingerprints: own.flatMap(({ fingerprint }) => fingerprint ?? []),
     }),
   );
-  return { stored, tombstones };
+  // One that stayed in the bin while an import was undone goes on being known by what that had for it.
+  const remembered = new Map(tombstones.map((item) => [item.id, item]));
+  const stored = here.map((row): Stored => {
+    const { externalIds = [], fingerprints = [] } = remembered.get(row.id) ?? {};
+    remembered.delete(row.id);
+    return {
+      ...row,
+      externalIds: [...row.externalIds, ...externalIds],
+      fingerprints: [...row.fingerprints, ...fingerprints],
+    };
+  });
+  return { stored, tombstones: [...remembered.values()] };
 }
