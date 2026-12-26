@@ -82,6 +82,15 @@ it.each([
   expect(categoryFinder(db)('QA Top'), 'there are two clean ones').toBeNull();
 });
 
+it('finds an old category by its whole path before a clean one under another', () => {
+  const top = addOldCategory('QA  Top', null);
+  const food = addCategory(db, 'Food').id;
+  const nested = addCategory(db, 'QA Top', { parentId: food }).id;
+  const find = categoryFinder(db);
+  for (const path of ['QA Top', 'QA  Top']) expect(find(path), path).toBe(top);
+  expect(find('Food > QA Top')).toBe(nested);
+});
+
 it('finds an old category that nothing else looks like', () => {
   const food = addOldCategory('My  Food', null);
   const top = addOldCategory('QA  Top', food);
