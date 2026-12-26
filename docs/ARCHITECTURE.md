@@ -1327,12 +1327,14 @@ rule about writing transactions, and there because the helper keeps from happeni
   for amounts spent. A balance of zero is still drawn.
 - Accessibility: every control reachable by keyboard, labelled inputs, visible focus. What has many
   controls is one Tab stop, with the arrow keys inside: a list of records is a `DataTable`, and another
-  grid of figures takes its keys from `useGridFocus()` in `src/web/lib/use-grid-focus.ts`.
+  grid of figures takes its keys from `useGridFocus()` in `src/web/lib/use-grid-focus.ts`, or from
+  `gridMove()` in `src/web/lib/grid-keys.ts` when it keeps the place itself, as the report table does.
 - After a change of the path, `PageChange` in the app shell puts the focus on the page and announces its
   title. A page that has a better place for the focus takes it as it appears, and then keeps it. When a
   control goes away with what it did, `useKeptFocus()` says where the focus goes. A dialog gives the
   focus back only once it has faded out. `DialogContent` and `SheetContent` do not ask its `finalFocus`
-  when a menu or something else that the owner went to has the focus by then. What the page gave the focus
+  when a menu or something else that the owner went to has the focus by then. A menu that moves the focus
+  itself gets the same from `useFinalFocus()`. What the page gave the focus
   as a stand-in, with `focusInstead()`, does not count: `finalFocus` can move it on.
 
 ## Shared components
@@ -2510,7 +2512,7 @@ pnpm e2e          # playwright, against the built app and seeded scratch databas
   `stable-YYYY-MM-DD-N`. A red one is fixed forward by the owner of the area, before other work, starting from
   `git diff <last stable tag>..main`.
 - **CI** runs all six on a PR and on `main`, in jobs beside each other (`.github/workflows/ci.yml`). The job `gates`
-  passes when all of them did. At the moment a PR does not wait for it. Its machines can be five times slower
+  passes when all of them did, and a PR is merged only then. Its machines can be five times slower
   than a fast desktop: a test that needs long there sets its own limit in its file.
 - Use at most 2 workers on a machine that others share, as above. Without the options, the caps outside CI are 4
   Vitest and 3 Playwright workers; `OPENFIN_TEST_WORKERS` and `OPENFIN_E2E_WORKERS` change them. Each Playwright

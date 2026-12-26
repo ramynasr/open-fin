@@ -156,7 +156,8 @@ const isPhone = () => test.info().project.name === 'phone';
 
 test('every control of every page is large enough for a finger', async ({ page, freshApp }) => {
   test.skip(!isPhone(), 'A mouse needs no more than it can see.');
-  test.slow();
+  // It goes through every page, on a machine that may be slow.
+  test.setTimeout(240_000);
   await uploadStatement(page, freshApp.url);
   let count = 0;
   for (const appPage of appPages()) {
