@@ -151,6 +151,18 @@ describe('mapping', () => {
     expect(db.select().from(accounts).all()).toHaveLength(1);
   });
 
+  it('adds no account with a name that another one has', async () => {
+    const connection = await connect();
+    const { id } = addAccount(db, { name: 'Daily  Money' });
+    const taken = await map(connection, 'Chequing', {
+      ...{ to: 'new', name: 'daily money', type: 'chequing' },
+    });
+    expect(taken.status).toBe(409);
+    expect(taken.body.error).toMatchObject({ code: 'name_taken', details: { id } });
+    expect(db.select().from(accounts).all()).toHaveLength(1);
+    expect((await now()).links.every(({ account }) => account === null)).toBe(true);
+  });
+
   it('gives an account here one source at most, and frees it again', async () => {
     const { connection, chequing } = await connected();
     const to = { to: 'account', accountId: chequing.id };

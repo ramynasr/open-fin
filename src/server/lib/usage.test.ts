@@ -1,4 +1,5 @@
-import { expect, it } from 'vitest';
+import { describe, expect, it } from 'vitest';
+import type { Db } from '../../db/client.ts';
 import {
   expectedRefunds,
   importBatches,
@@ -6,8 +7,11 @@ import {
   recurringSeries,
   rules,
   savedFilters,
+  savedReports,
   tags,
+  trackers,
 } from '../../db/schema/index.ts';
+import type { Usage } from '../../shared/records.ts';
 import { refuseTakenName } from './names.ts';
 import {
   addAccount,
@@ -18,7 +22,7 @@ import {
   createTestDb,
 } from './testing.ts';
 import { updateTransactions } from './transactions.ts';
-import { countByTag, readUsage } from './usage.ts';
+import { countByTag, readUsage, usedPayees } from './usage.ts';
 
 it('counts the records that refer to a category, a payee or a tag', () => {
   const db = createTestDb();
@@ -118,4 +122,71 @@ it('lets two that differ by accents already be written differently, but not alik
   expect(() => refuseTakenName(db, tags, 'ETE', { self: plain })).not.toThrow();
   expect(() => refuseTakenName(db, tags, 'ete', { self: accented })).toThrow('“Ete” already');
   expect(() => refuseTakenName(db, tags, 'été', { self: plain })).toThrow('“Été” already');
+});
+
+describe('a payee is used', () => {
+  interface Records {
+    accountId: string;
+    payeeId: string;
+  }
+  /** One record of each kind that can refer to a payee. Only a category has the two left out. */
+  const refer: Record<Exclude<keyof Usage, 'payees' | 'planned'>, (db: Db, by: Records) => void> = {
+    transactions: (db, by) => void addTransaction(db, { ...by, amount: -1 }),
+    rules: (db) =>
+      void db
+        .insert(rules)
+        .values({ name: 'R', conditions: {}, actions: { payeeName: 'grocer' } })
+        .run(),
+    trackers: (db, { payeeId }) =>
+      void db
+        .insert(trackers)
+        .values({ name: 'T', kind: 'payee', itemIds: [payeeId] })
+        .run(),
+    recurring: (db, by) =>
+      void db
+        .insert(recurringSeries)
+        .values({
+          ...{ ...by, name: 'S', kind: 'bill', amount: -1 },
+          ...{ schedule: { every: 'once' }, startDate: '2026-01-01' },
+        })
+        .run(),
+    refunds: (db, by) =>
+      void db
+        .insert(expectedRefunds)
+        .values({ ...by, amount: 1, expectedDate: '2026-02-01' })
+        .run(),
+    savedFilters: (db, { payeeId }) =>
+      void db
+        .insert(savedFilters)
+        .values({ name: 'F', filter: { payeeIds: [payeeId] } })
+        .run(),
+    savedReports: (db, { payeeId }) =>
+      void db
+        .insert(savedReports)
+        .values({ name: 'P', config: { filter: { payeeIds: [payeeId] } } })
+        .run(),
+    notifications: (db, { payeeId }) =>
+      void db
+        .insert(notificationRules)
+        .values({ kind: 'large_expense', settings: { payeeIds: [payeeId] } })
+        .run(),
+  };
+
+  it.each(Object.keys(refer) as (keyof typeof refer)[])('by %s alone', (kind) => {
+    const db = createTestDb();
+    const by = { accountId: addAccount(db).id, payeeId: addPayee(db, 'Grocer').id };
+    addPayee(db, 'Other');
+    expect(usedPayees(db)).toEqual(new Set());
+    refer[kind](db, by);
+    expect(readUsage(db, 'payee', by.payeeId)[kind]).toBe(1);
+    expect(usedPayees(db)).toEqual(new Set([by.payeeId]));
+  });
+
+  it('by a transaction in the bin', () => {
+    const db = createTestDb();
+    const payeeId = addPayee(db, 'Grocer').id;
+    const { id } = addTransaction(db, { accountId: addAccount(db).id, payeeId, amount: -1 });
+    updateTransactions(db, [id], { deletedAt: '2026-03-11T00:00:00Z' }, 'manual');
+    expect(usedPayees(db)).toEqual(new Set([payeeId]));
+  });
 });
