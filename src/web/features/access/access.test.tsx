@@ -61,6 +61,22 @@ it('opens by itself when the browser was signed in from another tab', async () =
   expect(await screen.findByRole('heading', { name: 'Tags' })).toBeTruthy();
 });
 
+it('asks only whether someone is signed in while it waits for the password', async () => {
+  vi.useFakeTimers({ shouldAdvanceTime: true });
+  const asked: string[] = [];
+  openPage('/settings/tags', ({ path }) => {
+    asked.push(path);
+    return path === '/api/access' ? { hasPassword: true, signedIn: false } : loginNeeded();
+  });
+  await screen.findByLabelText('Password');
+  await act(() => vi.advanceTimersByTimeAsync(100));
+  asked.length = 0;
+  await act(() => vi.advanceTimersByTimeAsync(pollInterval));
+  fireEvent(document, new Event('visibilitychange', { bubbles: true }));
+  await act(() => vi.advanceTimersByTimeAsync(100));
+  expect(asked).toEqual(['/api/access', '/api/access']);
+});
+
 it('opens by itself when the password is taken away elsewhere', async () => {
   vi.useFakeTimers({ shouldAdvanceTime: true });
   const { state } = openLocked({ hasPassword: true, signedIn: false });

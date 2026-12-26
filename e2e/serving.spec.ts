@@ -2,6 +2,7 @@ import { once } from 'node:events';
 import { createServer } from 'node:net';
 import { resolve } from 'node:path';
 import { newId } from '../src/shared/ids';
+import { settle } from './pages';
 import { freePort, run, stop } from './server';
 import { expect, test } from './test';
 
@@ -14,6 +15,70 @@ test('the built app serves its pages and the API from one port', async ({ page, 
     await page.goto(path);
     await expect(page.getByRole('heading', { level: 1, name: title })).toBeVisible();
   }
+});
+
+// Anything the policy refuses is a console error as well, which fails every test (see e2e/test.ts).
+test('the page runs its own scripts under a policy, and in no frame', async ({ page }) => {
+  await page.emulateMedia({ colorScheme: 'dark' });
+  const answer = await page.goto('/');
+  const policy = await answer?.headerValue('content-security-policy');
+  expect(policy).toContain("frame-ancestors 'none'");
+  expect(policy).not.toContain('unsafe-eval');
+  await expect(page.getByRole('heading', { level: 1, name: 'Overview' })).toBeVisible();
+  await expect(page.locator('html'), 'the script within the page ran').toHaveClass(/dark/);
+});
+
+test('the files of the app come compressed, and only once', async ({ page }) => {
+  const sizes = () =>
+    page.evaluate(() =>
+      (performance.getEntriesByType('resource') as PerformanceResourceTiming[])
+        .filter(({ name }) => /\/assets\/.*\.(js|css)$/.test(name))
+        .map(({ transferSize, encodedBodySize, decodedBodySize }) => ({
+          ...{ transferSize, encodedBodySize, decodedBodySize },
+        })),
+    );
+  await page.goto('/');
+  await settle(page);
+  const total = (all: Awaited<ReturnType<typeof sizes>>, key: keyof (typeof all)[number]) =>
+    all.reduce((sum, one) => sum + one[key], 0);
+  const first = await sizes();
+  expect(total(first, 'encodedBodySize')).toBeLessThan(total(first, 'decodedBodySize') / 2);
+  await page.goto('/transactions');
+  await settle(page);
+  // The code of this page alone is new.
+  expect(total(await sizes(), 'transferSize')).toBeLessThan(total(first, 'transferSize') / 4);
+});
+
+test('a return to the tab loads nothing again, until something changed elsewhere', async ({
+  page,
+  request,
+  freshApp,
+}) => {
+  const asked: string[] = [];
+  page.on('request', (sent) => {
+    const { pathname } = new URL(sent.url());
+    if (pathname.startsWith('/api/')) asked.push(pathname);
+  });
+  // As the browser says it when its tab is shown again.
+  const comeBack = async () => {
+    const look = page.waitForResponse('**/api/access/session');
+    await page.evaluate(() =>
+      document.dispatchEvent(new Event('visibilitychange', { bubbles: true })),
+    );
+    await look;
+    await settle(page);
+  };
+  await page.goto(`${freshApp.url}/settings/tags`);
+  await settle(page);
+  await comeBack();
+  asked.length = 0;
+  await comeBack();
+  expect(asked).toEqual(['/api/access/session']);
+
+  // Another device. The page is not touched, and shows it at its next look.
+  const made = await request.post(`${freshApp.url}/api/tags`, { data: { name: 'From the phone' } });
+  expect(made.status()).toBe(201);
+  await expect(page.getByText('From the phone')).toBeVisible({ timeout: 20_000 });
 });
 
 test('a filter with far too many records gets an answer that says so', async ({ request }) => {

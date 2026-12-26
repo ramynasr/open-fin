@@ -3,7 +3,7 @@ import { type ClientResponse, hc } from 'hono/client';
 import type { SuccessStatusCode } from 'hono/utils/http-status';
 import { z } from 'zod';
 import type { AppType } from '@/server/app';
-import { fetchData } from './data-version';
+import { fetchData, mayBeOld } from './data-version';
 
 /** Typed client for every endpoint. Send requests with `send(api.health.$get())`. */
 export const { api } = hc<AppType>('/', { fetch: fetchData });
@@ -98,6 +98,8 @@ export const createQueryClient = () =>
     defaultOptions: {
       queries: {
         networkMode: 'always',
+        // Whatever is opened is asked for again. What is there already only when it may have changed.
+        refetchOnWindowFocus: mayBeOld,
         // Off by default for a query that does not wait for the network.
         refetchOnReconnect: true,
         retry: (count, error) =>

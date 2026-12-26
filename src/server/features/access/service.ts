@@ -28,11 +28,13 @@ export class Access {
     return this.#store.read() !== null;
   }
 
+  /** Whether anyone may ask this, signed in or not. */
+  readonly isOpen = ({ req }: Context) => open.has(`${req.method} ${req.path}`);
+
   /** Lets a request through when there is no password, or when it is signed in. */
   readonly guard: MiddlewareHandler = async (c, next) => {
     c.set('access', this);
-    const { method, path } = c.req;
-    if (open.has(`${method} ${path}`)) return next();
+    if (this.isOpen(c)) return next();
     if (!this.hasPassword) return next();
     const token = this.#tokenOf(c);
     const session = token ? this.#store.use(token) : 'no';

@@ -38,6 +38,18 @@ function versionOf(db: Db): string {
 }
 
 /**
+ * SQLite counts the rows that this connection changed, and notices when another one changed any. Both
+ * begin anew with the connection, so each has a name of its own.
+ */
+function stateReader({ $client }: Database): () => string {
+  const id = randomUUID().slice(0, 8);
+  const counts = $client
+    .prepare<[], string>("select total_changes() || '.' || data_version from pragma_data_version")
+    .pluck();
+  return () => `${id}.${counts.get()}`;
+}
+
+/**
  * The database in use. A restore puts another file in its place while the server runs, so whoever
  * needs the database for longer than one step takes it through `use`, and never keeps it.
  */
@@ -46,13 +58,16 @@ export class LiveDatabase {
   readonly path: string;
   #db: Database;
   #version: string;
+  #readState: () => string;
   #inUse = 0;
+  #lent = 0;
   #replacement: Promise<void> | null = null;
   #onIdle: (() => void) | null = null;
 
   constructor(db: Database) {
     this.#db = db;
     this.#version = versionOf(db);
+    this.#readState = stateReader(db);
     const { name, memory } = db.$client;
     // Behind a link is the file to replace, not the link.
     this.path = memory ? ':memory:' : realpathSync(name);
@@ -63,10 +78,21 @@ export class LiveDatabase {
     return this.#version;
   }
 
+  /** Changes with every change to the records, whoever makes it, also another program. */
+  get state() {
+    return this.#readState();
+  }
+
+  /** To how many it is lent now, and how often it ever was: whether other work ran meanwhile. */
+  get lent() {
+    return { now: this.#inUse, ever: this.#lent };
+  }
+
   /** Runs `work` on the database, which stays open and in place until the work is done. */
   async use<T>(work: (db: Database) => T | Promise<T>): Promise<T> {
     while (this.#replacement) await this.#replacement;
     this.#inUse += 1;
+    this.#lent += 1;
     try {
       return await work(this.#db);
     } finally {
@@ -158,6 +184,7 @@ export class LiveDatabase {
       throw error;
     } finally {
       this.#version = versionOf(this.#db);
+      this.#readState = stateReader(this.#db);
     }
   }
 }

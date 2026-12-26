@@ -1,6 +1,8 @@
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { createHash } from 'node:crypto';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { gunzipSync } from 'node:zlib';
 import { HTTPException } from 'hono/http-exception';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { z } from 'zod';
@@ -205,11 +207,17 @@ describe('requests from other sites', () => {
 
 describe('built web app', () => {
   let webRoot: string;
+  const script = 'const words = ["one", "two"];\n'.repeat(200);
 
   beforeAll(() => {
     webRoot = mkdtempSync(join(tmpdir(), 'openfin-web-'));
-    writeFileSync(join(webRoot, 'index.html'), '<title>Open Fin</title>');
+    writeFileSync(
+      join(webRoot, 'index.html'),
+      '<title>Open Fin</title><script>one()</script><script type="module" src="/main.js"></script>',
+    );
     writeFileSync(join(webRoot, 'main.js'), 'export {}');
+    mkdirSync(join(webRoot, 'assets'));
+    writeFileSync(join(webRoot, 'assets/index-abc.js'), script);
   });
   afterAll(() => rmSync(webRoot, { recursive: true }));
 
@@ -231,4 +239,125 @@ describe('built web app', () => {
     expect((await app.request('/api/nope')).status).toBe(404);
     expect((await app.request('/assets/gone.js')).status).toBe(404);
   });
+
+  it('has the browser keep a file with a hash in its name, and ask about any other', async () => {
+    const { app } = testApp({ webRoot });
+    const kept = async (path: string) => (await app.request(path)).headers.get('cache-control');
+    expect(await kept('/assets/index-abc.js')).toBe('public, max-age=31536000, immutable');
+    for (const path of ['/', '/index.html', '/settings/tags', '/main.js']) {
+      expect(await kept(path), path).toBe('no-cache');
+    }
+    expect(await kept('/assets/gone.js')).toBeNull();
+  });
+
+  it.each(['/', '/settings/tags', '/assets/index-abc.js'])(
+    'does not send what the browser has already: %s',
+    async (path) => {
+      const { app } = testApp({ webRoot });
+      const first = await app.request(path);
+      const tag = first.headers.get('etag') ?? '';
+      const time = first.headers.get('last-modified') ?? '';
+      const statusWith = async (headers: Record<string, string>) => {
+        const res = await app.request(path, { headers });
+        expect(res.headers.get('cache-control')).toBe(first.headers.get('cache-control'));
+        expect((await res.text()) === '').toBe(res.status === 304);
+        return res.status;
+      };
+      expect(await statusWith({ 'if-none-match': tag })).toBe(304);
+      expect(await statusWith({ 'if-modified-since': time })).toBe(304);
+      expect(await statusWith({ 'if-none-match': '"other"' })).toBe(200);
+      // The tag is of the content, and decides when both are sent.
+      expect(await statusWith({ 'if-none-match': '"other"', 'if-modified-since': time })).toBe(200);
+      const before = new Date(Date.parse(time) - 60_000).toUTCString();
+      expect(await statusWith({ 'if-modified-since': before })).toBe(200);
+    },
+  );
+
+  it('sends part of a file without a tag that would stand for all of it', async () => {
+    const res = await testApp({ webRoot }).app.request('/assets/index-abc.js', {
+      headers: { range: 'bytes=0-4', 'accept-encoding': 'gzip' },
+    });
+    expect(res.status).toBe(206);
+    expect(await res.text()).toBe('const');
+    expect(res.headers.get('etag')).toBeNull();
+  });
+
+  it('compresses a script, which is still known by its tag', async () => {
+    const { app } = testApp({ webRoot });
+    const headers = { 'accept-encoding': 'gzip, br' };
+    const res = await app.request('/assets/index-abc.js', { headers });
+    expect(res.headers.get('content-encoding')).toBe('gzip');
+    expect(res.headers.get('vary')).toBe('Accept-Encoding');
+    expect(res.headers.get('content-length')).toBeNull();
+    const body = Buffer.from(await res.arrayBuffer());
+    expect(body.length).toBeLessThan(script.length / 5);
+    expect(gunzipSync(body).toString()).toBe(script);
+    const again = await app.request('/assets/index-abc.js', {
+      headers: { ...headers, 'if-none-match': res.headers.get('etag') ?? '' },
+    });
+    expect(again.status).toBe(304);
+  });
+
+  it('lets the page run the script within it, and none that is put there', async () => {
+    const res = await testApp({ webRoot }).app.request('/');
+    const policy = res.headers.get('content-security-policy') ?? '';
+    const hash = createHash('sha256').update('one()').digest('base64');
+    expect(policy).toContain(`script-src 'self' 'sha256-${hash}';`);
+    expect(policy).toContain("frame-ancestors 'none'");
+  });
+});
+
+describe('compression', () => {
+  const { app } = testApp();
+  const long = { text: 'groceries '.repeat(500) };
+  app.get('/api/long', (c) => c.json(long));
+  app.get('/api/file', (c) =>
+    c.body(JSON.stringify(long), 200, {
+      'content-type': 'application/json',
+      'content-disposition': 'attachment; filename="long.json"',
+    }),
+  );
+  const ask = (path: string, headers = {}) => app.request(path, { headers });
+
+  it('is for the answers of the API, if the browser can read it', async () => {
+    const res = await ask('/api/long', { 'accept-encoding': 'gzip' });
+    expect(res.headers.get('content-encoding')).toBe('gzip');
+    const text = gunzipSync(Buffer.from(await res.arrayBuffer())).toString();
+    expect(JSON.parse(text)).toEqual(long);
+    const plain = await ask('/api/long');
+    expect(plain.headers.get('content-encoding')).toBeNull();
+    expect(await plain.json()).toEqual(long);
+  });
+
+  it('leaves a file that is saved as it is', async () => {
+    const res = await ask('/api/file', { 'accept-encoding': 'gzip' });
+    expect(res.headers.get('content-encoding')).toBeNull();
+    expect(await res.json()).toEqual(long);
+  });
+});
+
+it.each([
+  ['an answer', '/api/health', {}, 200],
+  ['an unknown endpoint', '/api/nope', {}, 404],
+  ['a refused host', '/api/health', { host: 'evil.example' }, 403],
+])(
+  'sends %s with what keeps other sites out, and nothing to keep',
+  async (_, path, sent, status) => {
+    const res = await testApp().app.request(path, { headers: new Headers(sent) });
+    expect(res.status).toBe(status);
+    expect(Object.fromEntries(res.headers)).toMatchObject({
+      'content-security-policy': expect.stringContaining("frame-ancestors 'none'"),
+      'x-frame-options': 'DENY',
+      'x-content-type-options': 'nosniff',
+      'referrer-policy': 'same-origin',
+      'cache-control': 'no-store',
+    });
+  },
+);
+
+it('leaves the policy and the caching of an answer that names its own', async () => {
+  const { app } = testApp();
+  const own = { 'content-security-policy': 'sandbox', 'cache-control': 'private' };
+  app.get('/api/own', (c) => c.body('x', 200, own));
+  expect(Object.fromEntries((await app.request('/api/own')).headers)).toMatchObject(own);
 });

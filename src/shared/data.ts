@@ -4,6 +4,13 @@ import { currencySchema, defaultCurrency } from './money.ts';
 /** On every answer, and on every change a page sends: which set of records it is about. */
 export const dataVersionHeader = 'Open-Fin-Data';
 
+/**
+ * On every answer but those that need no sign-in: up to which change of the records it is, as a word
+ * that only stands for itself. After a request that changed something by itself comes a second one, for
+ * the state it left.
+ */
+export const changesHeader = 'Open-Fin-Changes';
+
 export const weekStarts = ['sunday', 'monday', 'saturday'] as const;
 export type WeekStart = (typeof weekStarts)[number];
 export const themeChoices = ['system', 'light', 'dark'] as const;

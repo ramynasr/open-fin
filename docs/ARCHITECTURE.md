@@ -161,6 +161,17 @@ Requests for any other host name are refused, and so are changes sent by another
   `formatMoney()`. It writes no currency when that is not known; never guess one.
 - `GET` and `HEAD` handlers never change state. The check that refuses other sites' requests does
   not cover them, so a link or image on any page could trigger the change.
+- **What goes with every answer** is in `src/server/lib/serving.ts`. Text is compressed, unless it is sent as a file to
+  save (`Content-Disposition`). Answers of the API are `no-store`. The files under `/assets/` have a hash in their name
+  and are kept for good; the page and the rest are asked for each time, and answered with a 304 when they are the same.
+- **The Content-Security-Policy** lets the page run only its own files and the script within `index.html`, which is
+  known by its hash as the server starts. So nothing may use `eval` or come from another address. Zod would, and
+  `lib/zod-setup.ts` stops it before any schema is made. An e2e test fails when the policy refuses something in any
+  tab of its `context`, but not in one from `browser.newContext()`. A handler that sends a policy of its own, as for an
+  attached file, keeps it.
+- **What changed.** Every answer names the state of the records in `Open-Fin-Changes`, from what SQLite counts itself,
+  so nothing has to report a change. The answer to a change names the state before and after. Answers that need no
+  sign-in leave it out.
 - Never add permissive CORS headers to the API. The browser's refusal to let other sites read
   responses or send JSON is part of what protects the records.
 - Feature routers are written as chained Hono calls so the typed client (`hc<AppType>`) works.
@@ -1201,6 +1212,11 @@ rule about writing transactions, and there because the helper keeps from happeni
   `invalidate` is done once the queries on the page have their new answers, and forms wait for that. Give
   `isBackground: true` to one that every page has, such as the count on the bell, so that no form waits
   for it.
+  - **When it is asked for again.** Opening a page or a dialog always asks. A return to the tab asks only for what may
+    have changed: `lib/data-version.ts` looks at `Open-Fin-Changes` on each return and every 15 seconds, and loads
+    what is on the page again after a change made elsewhere or when another day begins. After a change made here,
+    `invalidate` does that. A query about something that is not in the database, such as a file, sets
+    `refetchOnWindowFocus: true`; `false` keeps it out of all this.
   - `featureQuery` refuses `skipToken`. A query that has to wait uses `enabled`.
   - Define a query once and share its options. A second one with the same key but without `meta`
     takes the dependencies away from the first.
