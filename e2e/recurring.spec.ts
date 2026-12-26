@@ -130,8 +130,9 @@ test('a new bill links the transaction that is added for it, and lets go of it a
   await expect(link).toHaveCount(0);
   await expect(row(page, '-$47.25')).toContainText('Tin Parsnip Internet');
 
-  // The register shows that link, takes it away and makes another one.
-  await page.goto(`${url}/transactions`);
+  // The register shows that link, takes it away and makes another one. How many pending rows are above
+  // this one changes from day to day, and it is only drawn near the screen, so it is searched for.
+  await page.goto(`${url}/transactions?q=mossy+kettle`);
   await act(page, /^Actions for Mossy Kettle Repairs/, 'Linked to a recurring series…');
   const linked = page.getByRole('dialog', { name: 'Linked to Tin Parsnip Internet' });
   await linked.getByRole('button', { name: 'Remove the link' }).click();
@@ -451,15 +452,16 @@ test('a transfer that is marked as paid arrives too, and undoing takes both away
   await expect(row(page, '-$468.13')).toHaveCount(1);
 
   const register = await page.context().newPage();
-  await register.goto(`${url}/transactions`);
+  // Pending rows, more on some days than on others, would push these two out of what is drawn.
+  await register.goto(`${url}/transactions?amount=46813..46813`);
   await expect(row(register, '468.13')).toHaveCount(2);
   await expect(row(register, '-$468.13')).toContainText('Bills Chequing');
   await expect(row(register, '-$468.13')).toContainText('Car Loan');
   await page.getByRole('button', { name: 'Undo' }).click();
   await expect(row(page, '-$468.13')).toHaveCount(0);
   await register.reload();
-  await expect(rows(register).first()).toBeVisible();
-  await expect(row(register, '468.13')).toHaveCount(0);
+  await expect(register.getByText('Nothing matches')).toBeVisible();
+  await expect(rows(register)).toHaveCount(0);
 });
 
 test('the link dialog of the register has the keyboard, and gives it back', async ({
