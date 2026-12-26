@@ -3,6 +3,7 @@ import { basename, join } from 'node:path';
 import type { Locator, Page } from '@playwright/test';
 import { addDays, today } from '../src/shared/dates';
 import { formatDate } from '../src/web/lib/date-text';
+import { tabsTo } from './keyboard';
 import { expect, test } from './test';
 
 const overflowOf = (page: Page) =>
@@ -678,6 +679,47 @@ test('an import can be made and undone with the keyboard alone', async ({
   await press('button', 'Undo import');
   await expect(page.getByText('What it added is gone')).toBeVisible();
   await expect(page.getByRole('main').last()).toBeFocused();
+});
+
+test('the list of earlier imports is one Tab stop, and its keys reach every action', async ({
+  page,
+  freshApp: { url },
+}) => {
+  const name = 'Curlew Chequing';
+  await addAccount(page, url, name);
+  await importInto(page, url, name, 'pending.csv');
+  await agreeToAll(page);
+  await page.getByRole('button', { name: /^Import 3/ }).click();
+  await expect(page.getByText('3 added.')).toBeVisible();
+  await importInto(page, url, name, 'signed.csv');
+
+  await page.goto(`${url}/settings/import`);
+  const table = page.getByRole('grid', { name: 'Earlier imports' });
+  const row = (file: string) => table.locator('tr[data-row]').filter({ hasText: file });
+  await expect(row('pending.csv')).toBeVisible();
+  await page.getByRole('button', { name: 'Choose a file' }).focus();
+  await tabsTo(page, table);
+  await expect(row('signed.csv')).toHaveAttribute('data-active');
+  await page.keyboard.press('ArrowDown');
+  await expect(row('pending.csv')).toHaveAttribute('data-active');
+  await page.keyboard.press('Tab');
+  expect(await table.evaluate((element) => element.contains(document.activeElement))).toBe(false);
+  await page.keyboard.press('Shift+Tab');
+  await expect(table).toBeFocused();
+  await expect(row('pending.csv'), 'remembered').toHaveAttribute('data-active');
+
+  await page.keyboard.press('u');
+  await expect(page.getByRole('alertdialog', { name: 'Undo pending.csv?' })).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(table).toBeFocused();
+  await page.keyboard.press('Home');
+  await page.keyboard.press('t');
+  await expect(page.getByRole('alertdialog', { name: 'Throw away signed.csv?' })).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(table).toBeFocused();
+  await page.keyboard.press('End');
+  await page.keyboard.press('Enter');
+  await expect(page.getByRole('heading', { name: 'pending.csv', level: 1 })).toBeVisible();
 });
 
 test('an earlier import leads to the later one that has to be undone first', async ({

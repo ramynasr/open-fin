@@ -140,6 +140,8 @@ function Upload({ startAccountId }: { startAccountId: string | null }) {
   );
 }
 
+const keyHelp = 'U undoes an import, and T throws away one that waits for you.';
+
 function Batches() {
   const { data, error, isPending, refetch, hasNextPage, isFetchingNextPage, fetchNextPage } =
     useInfiniteQuery(batchesQuery);
@@ -227,6 +229,8 @@ function Batches() {
         density="comfortable"
         className="max-h-128"
         manualSort
+        keyHelp={keyHelp}
+        cardKeyHelp={keyHelp}
         loading={isPending}
         error={
           error &&
@@ -270,10 +274,12 @@ function Batches() {
   );
 }
 
+/** What Enter does to its row. Like everything in the table it is no Tab stop. */
 const BatchLink = ({ batch }: { batch: ImportBatch }) => (
   <Link
     to="/settings/import/$importId"
     params={{ importId: batch.id }}
+    tabIndex={-1}
     className="tap-text block truncate rounded-sm font-medium outline-none hover:underline focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset"
   >
     {nameOf(batch)}
@@ -308,6 +314,9 @@ function BatchAction({
       <Button
         variant="outline"
         className="max-md:h-10"
+        tabIndex={-1}
+        aria-keyshortcuts="T"
+        title="Throw away (T)"
         aria-label={`Throw away ${nameOf(batch)}`}
         onClick={() => onThrowAway(batch)}
       >
@@ -322,6 +331,9 @@ function BatchAction({
       className="max-md:h-10"
       disabled={disabled}
       focusableWhenDisabled
+      tabIndex={-1}
+      aria-keyshortcuts="U"
+      title="Undo (U)"
       aria-label={`Undo ${nameOf(batch)}`}
       onClick={() => onUndo(batch)}
     >
