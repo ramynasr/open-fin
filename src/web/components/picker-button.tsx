@@ -8,7 +8,7 @@ export function PickerButton({ className, children, ...props }: ComponentProps<t
   return (
     <Button
       variant="outline"
-      className={cn('w-full min-w-0 justify-between font-normal', className)}
+      className={cn('w-full min-w-0 shrink justify-between font-normal', className)}
       {...props}
     >
       <span className="flex min-w-0 items-center gap-2 truncate">{children}</span>
