@@ -85,7 +85,12 @@ function Sidebar() {
           <ThemeToggle />
           <PrivacyToggle />
           {hasPassword && (
-            <Toggle icon={LogOut} label="Sign out" onPress={() => signOut.mutate()} />
+            <Toggle
+              icon={LogOut}
+              label="Sign out"
+              disabled={signOut.isPending}
+              onPress={() => signOut.mutate()}
+            />
           )}
         </div>
         <Button variant="ghost" size="icon-lg" aria-label={label} title={label} onClick={toggle}>

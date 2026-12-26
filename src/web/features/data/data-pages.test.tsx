@@ -81,7 +81,9 @@ it('says which replaced records it goes back to and deletes, and that a restore 
   fireEvent.change(screen.getByLabelText(/Type replace/), { target: { value: 'Replace' } });
   press('Replace my records');
   expect(
-    await screen.findByText(/^The restore was done .* under “Replaced records”\.$/),
+    await screen.findByText(
+      /^The restore is done\. Since .*[ap]\.m\. your records are those you chose\.$/,
+    ),
   ).toBeTruthy();
 });
 

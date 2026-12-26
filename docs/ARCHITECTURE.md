@@ -2117,7 +2117,8 @@ In the web app, `fetchData` sees a 401 and `lib/sign-in.ts` tells `App`, which f
 login page in place of the app. The login page asks `GET /api/access` every 15 s and shows the app once the browser is
 signed in or no password is asked any more. On a first load nothing of the app is there until the preferences, which
 every page needs, are answered (`waits` of `PreferencesProvider`): whoever is signed out gets a 401 for them, and so
-sees the login page and nothing before it. A mutation that takes a password goes through `usePasswordMutation`, which does not
+sees the login page and nothing before it. When no answer comes, `Opening` offers to load the page anew. No message is shown
+while signed out, as it could name a record: a change can end after signing out. A mutation that takes a password goes through `usePasswordMutation`, which does not
 keep it.
 
 ## Overview

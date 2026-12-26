@@ -109,10 +109,22 @@ test('a browser that has not been here before shows the chosen theme and no othe
   await context.clearCookies();
   await stranger.evaluate(() => localStorage.clear());
   await stranger.unroute('**/api/data/preferences');
-  await stranger.route('**/api/data/preferences', () => {});
+  let isStuck = true;
+  await stranger.route('**/api/data/preferences', async (route) => {
+    if (!isStuck) await route.continue();
+  });
   await stranger.reload();
   await expect(stranger.getByRole('status')).toBeVisible();
   expect(await seen()).toEqual(['light']);
+
+  // And in the end it says so, with a way on.
+  const again = stranger.getByRole('button', { name: 'Try again' });
+  await expect(again).toBeVisible({ timeout: 10_000 });
+  await expect(stranger.getByRole('navigation')).toHaveCount(0);
+  // For the next request. The one that is under way stays without an answer.
+  isStuck = false;
+  await again.click();
+  await expect(stranger.getByRole('heading', { level: 1 })).toBeVisible();
   await context.close();
 });
 
@@ -120,7 +132,10 @@ test('the button for the theme goes back to that of the device', async ({ page, 
   await page.emulateMedia({ colorScheme: 'light' });
   await page.goto(freshApp.url);
   for (const name of ['Use dark theme', 'Use light theme', 'Use the same theme as this device']) {
-    const saved = page.waitForResponse('**/api/data/preferences');
+    const saved = page.waitForResponse(
+      (answer) =>
+        answer.url().endsWith('/api/data/preferences') && answer.request().method() === 'PATCH',
+    );
     await page.getByRole('button', { name }).click();
     await saved;
   }

@@ -21,7 +21,7 @@ const confirm = async (page: Page) => {
   await dialog.getByRole('textbox').fill('Replace');
   await page.keyboard.press('Enter');
   await expect(page.getByText(/were just restored/)).toBeVisible();
-  await expect(page.getByText(/^The restore was done/)).toBeVisible();
+  await expect(page.getByText(/^The restore is done/)).toBeVisible();
   await expect(dialog).toHaveCount(0);
 };
 

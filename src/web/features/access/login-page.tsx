@@ -27,7 +27,9 @@ export function LoginPage() {
   const { register, handleSubmit, setFocus, formState } = useForm({
     defaultValues: { password: '' },
   });
-  const { mutateAsync, error, isPending } = usePasswordMutation(signIn);
+  const { mutateAsync, error } = usePasswordMutation(signIn);
+  // Until the app is there, and not only until the password is found to be right.
+  const isPending = formState.isSubmitting;
   const { press } = useOnePress();
   const { left, isWaiting, start } = useWait();
   const enter = useCallback(() => enterApp(client), [client]);
@@ -108,8 +110,14 @@ export function LoginPage() {
   );
 }
 
+/** How long signing in waits for the preferences. */
+const longestWait = 3000;
+
 async function enterApp(client: QueryClient) {
   // The app is there at once then, and in the theme that was chosen. It asks again when this fails.
-  await client.prefetchQuery({ ...preferencesQuery, retry: false });
+  await Promise.race([
+    client.prefetchQuery({ ...preferencesQuery, retry: false }),
+    new Promise((resolve) => setTimeout(resolve, longestWait)),
+  ]);
   signedIn();
 }

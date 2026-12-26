@@ -48,11 +48,10 @@ export function useSignedOut(client: QueryClient): boolean {
   const [locked, setLocked] = useState(isLocked);
   useEffect(() => {
     const update = () => {
-      if (isLocked) {
-        client.clear();
-        // Messages name records, and stay for a while.
-        toast.dismiss();
-      }
+      if (isLocked) client.clear();
+      // Messages name records, and stay for a while. Those from while nobody was signed in would be
+      // shown as soon as someone is.
+      toast.dismiss();
       setLocked(isLocked);
     };
     listeners.add(update);

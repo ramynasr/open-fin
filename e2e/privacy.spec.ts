@@ -234,7 +234,10 @@ test('another open browser hides and shows amounts too, without being touched', 
     ['Hide amounts', 0],
     ['Show amounts', 1],
   ] as const) {
-    const saved = page.waitForResponse('**/api/data/preferences');
+    const saved = page.waitForResponse(
+      (answer) =>
+        answer.url().endsWith('/api/data/preferences') && answer.request().method() === 'PATCH',
+    );
     await page.getByRole('button', { name: button }).click();
     await saved;
     await context.clock.fastForward(15_000);

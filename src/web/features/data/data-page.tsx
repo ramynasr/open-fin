@@ -98,8 +98,7 @@ export function DataPage() {
           )}
           {restoredAt && (
             <p role="status" className="w-full">
-              The restore was done {time.format(restoredAt)}.
-              {replaced.length > 0 && ' What it replaced is under “Replaced records”.'}
+              {`The restore is done. Since ${time.format(restoredAt)} your records are those you chose.`}
             </p>
           )}
         </Section>

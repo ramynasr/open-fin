@@ -34,7 +34,11 @@ export const useSignOut = () =>
   useMutation({
     mutationFn: () => send(api.access.logout.$post()),
     onSuccess: () => signedOut(),
-    onError: (error) => toast.error(`You are still signed in. ${error.message}`),
+    onError(error) {
+      // The session had ended before, and the page asks for the password already.
+      if (error instanceof ApiError && error.status === 401) return;
+      toast.error(`You are still signed in. ${error.message}`);
+    },
   });
 
 /** Whether there is a password, and so something to sign out of. For every page, so it asks seldom. */

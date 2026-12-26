@@ -96,12 +96,32 @@ test('whoever is signed out never sees the app around a page, and one signs out 
   await signIn(stranger, password);
   await expect(stranger.getByRole('heading', { name: 'Accounts', level: 1 })).toBeVisible();
   await expect(stranger.locator('main')).toBeFocused();
+
+  // A change that ends only after signing out.
+  const change = Promise.withResolvers<void>();
+  await stranger.route('**/api/data/preferences', async (route) => {
+    if (route.request().method() !== 'PATCH') return route.continue();
+    await change.promise;
+    const error = { code: 'broken', message: 'Not today' };
+    await route.fulfill({ status: 422, json: { error } });
+  });
+  await stranger.getByRole('button', { name: 'Hide amounts' }).click();
   const menu = stranger.getByRole('button', { name: 'Open menu' });
   if (await menu.isVisible()) await menu.click();
   await stranger.getByRole('button', { name: 'Sign out' }).click();
   await expect(stranger.getByRole('button', { name: 'Sign in' })).toBeVisible();
   await expect(stranger.getByRole('navigation')).toHaveCount(0);
   expect((await context.request.get(`${freshApp.url}/api/accounts`)).status()).toBe(401);
+
+  const ended = stranger.waitForResponse('**/api/data/preferences');
+  change.resolve();
+  await ended;
+  await stranger.waitForTimeout(500);
+  await expect(stranger.getByText('Not today')).toHaveCount(0);
+  await signIn(stranger, password);
+  await expect(stranger.getByRole('heading', { name: 'Accounts', level: 1 })).toBeVisible();
+  await stranger.waitForTimeout(500);
+  await expect(stranger.getByText('Not today')).toHaveCount(0);
   await context.close();
 });
 

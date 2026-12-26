@@ -25,7 +25,8 @@ export function App({ router }: { router: AppRouter }) {
             <RouterProvider router={router} />
           </PreferencesProvider>
         )}
-        <Messages />
+        {/* What a change says that ends after signing out is not for whoever sits there. */}
+        {!isSignedOut && <Messages />}
       </TooltipProvider>
     </QueryClientProvider>
   );

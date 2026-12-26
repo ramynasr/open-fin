@@ -30,13 +30,21 @@ export function PrivacyToggle() {
   );
 }
 
-export function Toggle(props: { icon: LucideIcon; label: string; onPress: () => void }) {
-  const { icon: Icon, label, onPress } = props;
+interface ToggleProps {
+  icon: LucideIcon;
+  label: string;
+  disabled?: boolean;
+  onPress: () => void;
+}
+
+export function Toggle({ icon: Icon, label, disabled, onPress }: ToggleProps) {
   return (
     <Button
       variant="ghost"
       size="icon-lg"
-      className="max-md:size-11"
+      className="data-disabled:opacity-50 max-md:size-11"
+      disabled={disabled}
+      focusableWhenDisabled
       aria-label={label}
       title={label}
       onClick={onPress}

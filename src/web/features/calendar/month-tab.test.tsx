@@ -18,6 +18,12 @@ import { testRow } from '@/web/features/transactions/testing';
 import { testId } from '@/web/lib/testing';
 import { createAppRouter } from '@/web/router';
 
+const preferences = vi.hoisted(() => ({ weekStart: 'sunday' }));
+vi.mock('@/web/lib/load-preferences', async () => {
+  const { initialPreferences } = await import('@/shared/data');
+  return { loadPreferences: async () => ({ ...initialPreferences, ...preferences }) };
+});
+
 const on = '2026-05-17';
 const base = { accountId: testId(1), currency: 'CAD' } as const;
 const due = (id: number, date: string, amount: number, rest: object = {}) =>
@@ -55,6 +61,7 @@ const entries = [
 let isNarrow = false;
 beforeEach(() => {
   isNarrow = false;
+  preferences.weekStart = 'sunday';
   const { matchMedia } = window;
   vi.stubGlobal('matchMedia', (query: string) => ({
     matches: query === '(width < 40rem)' ? isNarrow : matchMedia.call(window, query).matches,
@@ -156,6 +163,20 @@ it('begins each week on the day that the preferences say, also for the keys', as
   expect(document.activeElement).toBe(cell(/May 11, 2026/));
   key('End');
   expect(document.activeElement).toBe(cell(/May 17, 2026/));
+});
+
+it('goes by the same first day for whether the weeks of a month have the open day', async () => {
+  const path = '/calendar?view=month&month=2026-05&day=2026-06-03';
+  const { asked } = serve(path);
+  await panel('Jun 3, 2026');
+  expect(asked).toEqual(['?month=2026-05']);
+  cleanup();
+  // The weeks of May from Monday on end with May 31.
+  preferences.weekStart = 'monday';
+  const later = serve(path);
+  later.state.weekStart = 'monday';
+  await panel('Jun 3, 2026');
+  expect(later.asked).toEqual(['?month=2026-06']);
 });
 
 it('moves between days with the arrow keys, opens one, and gives the focus back', async () => {
