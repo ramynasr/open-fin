@@ -24,7 +24,15 @@ import { accountBalance } from '../../lib/ledger.ts';
 import { reassignPayee } from '../../lib/reassign.ts';
 import { addAccount, addCategory, addPayee, testApp } from '../../lib/testing.ts';
 import { createTransaction, setParts, updateTransactions } from '../../lib/transactions.ts';
-import { bytes, fixture, importCalls, nothing, openIn, simpleMapping } from './testing.ts';
+import {
+  bytes,
+  fixture,
+  importCalls,
+  nothing,
+  openIn,
+  simpleMapping,
+  statement,
+} from './testing.ts';
 
 let { app, db } = testApp();
 let accountId: string;
@@ -650,6 +658,58 @@ describe('what the page says before the import', () => {
     expect(await balanceOf(later)).toEqual([[10_000, 10_000]]);
     expect(await commit(later)).toMatchObject({ gaps: [] });
     expect(accountBalance(db, accountId, '2026-03-05')).toBe(10_000);
+  });
+
+  describe('when a row was left out before, and the next file goes on after its day', () => {
+    const lines = (...rows: string[]) =>
+      ['Date,Description,Amount,Balance', ...rows, ''].join('\n');
+    const first = ['2026-03-04,ALPHA MART,-5.00,140.00', '2026-03-05,BETA CAFE,-40.00,100.00'];
+    beforeEach(async () => {
+      const { id } = await upload(lines(...first));
+      await decide(id, { action: 'skip', rows: { lines: [3] } });
+      await commit(id);
+    });
+
+    it('finds the row in the balance of the bank for that day', async () => {
+      const { id, proposed } = await upload(lines(...first, '2026-03-07,GAMMA GYM,-10.00,90.00'));
+      expect(proposed).toMatchObject({ duplicate: 1, new: 2 });
+      expect(await balanceOf(id)).toEqual([[9000, 9000]]);
+      expect(await commit(id)).toMatchObject({ gaps: [] });
+      expect(accountBalance(db, accountId, '2026-03-05')).toBe(10_000);
+      expect(accountBalance(db, accountId, '2026-03-07')).toBe(9000);
+    });
+
+    it('does so in a file that only has the last balance', async () => {
+      const rows: Parameters<typeof statement>[0] = [
+        ['K1', '2026-03-05', '-40.00', 'BETA CAFE'],
+        ['K2', '2026-03-07', '-10.00', 'GAMMA GYM'],
+      ];
+      const { id } = await upload(statement(rows, { balance: '90.00' }));
+      expect(await balanceOf(id)).toEqual([[9000, 9000]]);
+    });
+
+    it('still shows what is missing after that day', async () => {
+      const further = lines(
+        ...first,
+        '2026-03-07,GAMMA GYM,-10.00,90.00',
+        '2026-03-08,DELTA DELI,-3.00,87.00',
+      );
+      const { id } = await upload(further);
+      await decide(id, { action: 'skip', rows: { lines: [4] } });
+      expect(await balanceOf(id)).toEqual([[8700, 9700]]);
+    });
+
+    it('still counts the row on top of a balance from before it posted', async () => {
+      const rows: Parameters<typeof statement>[0] = [
+        ['K1', '2026-03-05', '-40.00', 'BETA CAFE'],
+        ['K2', '2026-03-07', '-10.00', 'GAMMA GYM'],
+      ];
+      const { id } = await upload(statement(rows, { balance: '50.00' }));
+      expect(await balanceOf(id)).toEqual([[5000, 5000]]);
+      // Neither balance explains this one.
+      const { id: other } = await upload(statement(rows, { balance: '45.00' }));
+      expect(await balanceOf(other)).toEqual([[4500, 5000]]);
+    });
   });
 
   describe('when a balance of the bank is known for the last day', () => {
