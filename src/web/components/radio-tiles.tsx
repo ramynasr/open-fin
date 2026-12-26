@@ -47,7 +47,8 @@ export function RadioTiles<V extends string>({
             aria-label={option.label}
             checked={option.value === value}
             onChange={() => onChange(option.value)}
-            className="absolute inset-0 cursor-pointer opacity-0"
+            // Square, as a tap beside the round shape of the browser would miss it.
+            className="absolute inset-0 cursor-pointer appearance-none opacity-0"
           />
           {option.content ?? option.label}
         </label>
