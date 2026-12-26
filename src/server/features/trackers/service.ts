@@ -4,7 +4,7 @@ import { accounts, categories, payees, tags, trackers } from '../../../db/schema
 import { currentSpan } from '../../../shared/comparison.ts';
 import { periodOf, today } from '../../../shared/dates.ts';
 import type { LedgerLine } from '../../../shared/ledger.ts';
-import { foldName } from '../../../shared/names.ts';
+import { foldName, tidyName } from '../../../shared/names.ts';
 import type { Reference } from '../../../shared/reference.ts';
 import {
   storedTrackerSettings,
@@ -217,21 +217,27 @@ export function createTracker(db: Db, values: TrackerCreate): { id: string } {
     .get();
   return db
     .insert(trackers)
-    .values({ ...settings, currency, position: (last?.position ?? -1) + 1 })
+    .values({
+      ...settings,
+      name: tidyName(settings.name),
+      currency,
+      position: (last?.position ?? -1) + 1,
+    })
     .returning({ id: trackers.id })
     .get();
 }
 
 export function updateTracker(db: Db, id: string, changes: TrackerUpdate) {
   const { kind } = rowOf(db, id);
-  if (changes.name !== undefined) refuseTakenName(db, changes.name, id);
+  const { name } = changes;
+  if (name !== undefined) refuseTakenName(db, name, id);
   const reference = readReference(db, true);
   if (changes.itemIds) refuseUnknown(reference, changes.kind ?? kind, changes.itemIds);
   refuseUnknownAccounts(reference, changes.accountIds);
   // Setting nothing at all is an error to the database.
   const updatedAt = new Date().toISOString();
   db.update(trackers)
-    .set({ ...changes, updatedAt })
+    .set({ ...changes, ...(name !== undefined && { name: tidyName(name) }), updatedAt })
     .where(eq(trackers.id, id))
     .run();
 }

@@ -1,7 +1,7 @@
 import { eq, sql } from 'drizzle-orm';
 import type { Db } from '../../../db/client.ts';
 import { savedReports } from '../../../db/schema/index.ts';
-import { foldName } from '../../../shared/names.ts';
+import { foldName, tidyName } from '../../../shared/names.ts';
 import {
   type SavedReport,
   type SavedReportConfig,
@@ -52,16 +52,21 @@ function refuseTakenName(db: Db, name: string, self?: string) {
 
 export function createSavedReport(db: Db, report: SavedReportCreate): { id: string } {
   refuseTakenName(db, report.name);
-  return db.insert(savedReports).values(report).returning({ id: savedReports.id }).get();
+  return db
+    .insert(savedReports)
+    .values({ ...report, name: tidyName(report.name) })
+    .returning({ id: savedReports.id })
+    .get();
 }
 
 export function updateSavedReport(db: Db, id: string, changes: SavedReportUpdate) {
-  if (changes.name !== undefined) refuseTakenName(db, changes.name, id);
+  const { name } = changes;
+  if (name !== undefined) refuseTakenName(db, name, id);
   // Setting nothing at all is an error to the database.
   const updatedAt = new Date().toISOString();
   const { changes: found } = db
     .update(savedReports)
-    .set({ ...changes, updatedAt })
+    .set({ ...changes, ...(name !== undefined && { name: tidyName(name) }), updatedAt })
     .where(eq(savedReports.id, id))
     .run();
   if (found === 0) fail(404, 'No such report');
