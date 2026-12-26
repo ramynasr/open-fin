@@ -640,6 +640,18 @@ describe('what the page says before the import', () => {
     expect(accountBalance(db, accountId, '2026-03-05')).toBe(7500);
   });
 
+  it('finds a row that was left out before in the same balance of the bank', async () => {
+    const file = `Date,Description,Amount,Balance\n2026-03-04,ALPHA MART,-5.00,140.00\n2026-03-05,BETA CAFE,-40.00,100.00\n`;
+    const { id } = await upload(file);
+    await decide(id, { action: 'skip', rows: { lines: [3] } });
+    await commit(id);
+    const { id: later, proposed } = await upload(file);
+    expect(proposed).toMatchObject({ duplicate: 1, new: 1 });
+    expect(await balanceOf(later)).toEqual([[10_000, 10_000]]);
+    expect(await commit(later)).toMatchObject({ gaps: [] });
+    expect(accountBalance(db, accountId, '2026-03-05')).toBe(10_000);
+  });
+
   describe('when a balance of the bank is known for the last day', () => {
     const lines = (...rows: string[]) =>
       ['Date,Description,Amount,Balance', ...rows, ''].join('\n');

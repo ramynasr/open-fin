@@ -466,6 +466,23 @@ describe('saving by itself', () => {
     expect(await imports()).toMatchObject([{ status: 'committed' }, { status: 'committed' }]);
   });
 
+  it('waits for the owner where a saved way finds another balance than theirs', async () => {
+    await teach();
+    const accountId = own['0001'] ?? '';
+    const values = { accountId, date: '2026-03-31', balance: 5000, source: 'manual' } as const;
+    db.insert(anchors).values(values).run();
+    await watch({ autoSave: true });
+    const rows = (id: string): Parameters<typeof statement>[0] => [
+      [id, '2026-03-09', '-9.00', `COPPER KITE ${id}`],
+    ];
+    drop('other.ofx', statement(rows('b'), { account: '1234567-0001', balance: '50.01' }));
+    await settle();
+    expect((await imports())[0]).toMatchObject({ fileName: 'other.ofx', status: 'preview' });
+    drop('same.ofx', statement(rows('c'), { account: '1234567-0001', balance: '50.00' }));
+    await settle();
+    expect((await imports())[0]).toMatchObject({ fileName: 'same.ofx', status: 'committed' });
+  });
+
   describe('once the owner has saved an OFX file of the account by hand, without a name', () => {
     // At a bank that Open Fin knows, the owner is asked about it, and the answer is a saved way.
     beforeEach(() => void db.update(accounts).set({ institution: null }).run());

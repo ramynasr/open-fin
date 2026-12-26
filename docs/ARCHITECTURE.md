@@ -1143,7 +1143,8 @@ the preview until someone chooses another one.
 - `ledger` in a balance of the preview is what the records come to on its day with the rows that come in
   (`movementsOf`), without pending money. So the gap that the page shows is one that these rows do not
   explain. A balance of the bank from before is of some moment in its day, so these count on top of it:
-  new rows of that same day, and a match that was still pending then, whatever its day is. A balance that
+  new rows of that same day, and a match that was still pending then, whatever its day is. When the file
+  has the same balance for the day again, that one holds them already. A balance that
   the owner entered holds the whole day. The account hides the gap once the balance is saved, so the import
   keeps `ledger` in its changes. It is no part of `plan`: a transaction added elsewhere changes it, and
   does not change what the import does.
