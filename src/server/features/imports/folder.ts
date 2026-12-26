@@ -90,9 +90,13 @@ function writeSetting(db: Db, key: string, value: unknown) {
     .run();
 }
 
+const noFolder: ImportFolder = { path: null, autoSave: false, moveDone: false };
+/** What the owner chose is for one folder, so it ends with that, and the next one starts afresh. */
+const withoutChoices = (folder: ImportFolder) => (folder.path === null ? noFolder : folder);
+
 function readFolder(db: Db): ImportFolder {
   const { data } = importFolder.safeParse(readSetting(db, folderKey));
-  return data ?? { path: null, autoSave: false, moveDone: false };
+  return data ? withoutChoices(data) : noFolder;
 }
 
 function readKnown(db: Db, path: string): Known {
@@ -162,7 +166,7 @@ export async function saveFolder(db: Db, { path: written, ...choices }: ImportFo
     const problem = await findProblem(db, path);
     if (problem) fail(422, problem, { code: 'no_folder' });
   }
-  writeSetting(db, folderKey, { path, ...choices });
+  writeSetting(db, folderKey, withoutChoices({ path, ...choices }));
 }
 
 async function findProblem(db: Db, path: string): Promise<string | null> {

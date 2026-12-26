@@ -770,6 +770,18 @@ describe('the folder', () => {
     expect(await imports()).toEqual([]);
   });
 
+  it('starts with both choices off again after the owner stopped watching', async () => {
+    const off = { autoSave: false, moveDone: false };
+    await watch({ autoSave: true, moveDone: true });
+    // Another choice can come in with it, or after it.
+    expect(await watch({ path: null, autoSave: true, moveDone: true })).toMatchObject(off);
+    expect(await status()).toMatchObject({ path: null, ...off });
+    // An earlier version kept them.
+    const value = { path: null, autoSave: true, moveDone: true };
+    db.update(settings).set({ value }).where(eq(settings.key, 'imports.folder')).run();
+    expect(await status()).toMatchObject({ path: null, ...off });
+  });
+
   it('has to be there, with its whole path', async () => {
     const values = { autoSave: false, moveDone: false };
     const refusal = (path: string) => refused('PUT', '/folder', { ...values, path });

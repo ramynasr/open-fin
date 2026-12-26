@@ -1046,6 +1046,8 @@ one to `createFromFile`. It looks rather than wait to be told, because a network
   somebody has to look.
 - Files stay where they are. When the owner wants that, an imported one is moved to `Imported` in the
   folder, under a name that is free. Links are followed neither to files nor to that folder.
+- Both choices, to save by itself and to move files, are for one folder. When the owner stops watching it,
+  they are off again for the next one.
 - The folder that holds the database is refused. One inside it is fine, as a container may share no other.
 - A folder or a file that cannot be opened is an error on the import page, and is tried again. The notice
   `import_folder` tells of what lasts, and of each file that waits.
