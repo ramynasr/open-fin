@@ -410,6 +410,9 @@ test('a long list has a search, and shows a rule where it goes', async ({ page, 
   await expect(rows(page).first()).toContainText('Zebra crossing');
   await page.keyboard.press('Control+End');
   await expect(rows(page).first()).toContainText('Zebra crossing');
+  // These keys scroll the page, except on macOS. The places are measured once it has come to rest.
+  if (process.platform !== 'darwin') await expect(rows(page).last()).toBeInViewport();
+  await handle.hover();
 
   // Once it is dropped, the keys are for the list again and not for the rule.
   const [from, to] = [await handle.boundingBox(), await rows(page).nth(2).boundingBox()];
