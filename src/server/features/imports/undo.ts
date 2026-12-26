@@ -430,28 +430,32 @@ function findHeirs(db: Db, ids: string[]): Map<string, { id: string; isHere: boo
   const here = idsOf(db, inIds(id, ids));
   const purged = ids.filter((one) => !here.has(one));
   if (purged.length === 0) return new Map();
-  const heirOf = readHeirs(db);
+  const heirOf = readHeirs(db, readUnburied(db));
   return new Map(purged.map((one) => [one, heirOf(one) ?? { id: one, isHere: false }]));
 }
 
-/**
- * Gives the transaction that stands by now for the purchase of one that an import added, which can be that
- * one. Undefined when nothing is left of any.
- */
-export function readHeirs(db: Db) {
+/** What each import noted of rows that it added for ones that were gone. */
+function readUnburied(db: Db): BatchChanges['unburied'] {
   const unburied = sql`json_extract(${importBatches.changes}, '$.unburied')`.mapWith(
     (text: string): BatchChanges['unburied'] => JSON.parse(text),
   );
-  const links = db
+  return db
     .select({ unburied })
     .from(importBatches)
     .where(sql`json_array_length(${importBatches.changes}, '$.unburied') > 0`)
     .all()
-    .flatMap((batch) => batch.unburied)
-    .flatMap(({ transactionId, tombstones }) => {
-      const before = new Set(tombstones.map(({ id, rowId }) => rowId ?? id));
-      return [...before].map((from) => ({ from, to: transactionId }));
-    });
+    .flatMap((batch) => batch.unburied);
+}
+
+/**
+ * Gives the transaction that stands by now for the purchase of one that an import added, which can be that
+ * one. Undefined when nothing is left of any. `unburied` is what all the imports noted.
+ */
+export function readHeirs(db: Db, unburied: BatchChanges['unburied']) {
+  const links = unburied.flatMap(({ transactionId, tombstones }) => {
+    const before = new Set(tombstones.map(({ id, rowId }) => rowId ?? id));
+    return [...before].map((from) => ({ from, to: transactionId }));
+  });
   const next = Map.groupBy(links, ({ from }) => from);
   const isHere = idsOf(
     db,

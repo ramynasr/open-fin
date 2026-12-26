@@ -1186,9 +1186,10 @@ the preview until someone chooses another one.
   `loadKnown` counts them as its own. `bin-walk.test.ts` tries all of this in many orders.
   Imports from before `inherit` are repaired at the start of the server and in a backup that is restored
   (`repairInherited`), from what each of them noted in `unburied`. It changes no transaction, takes no lock
-  when there is nothing to do, and only warns when it fails. It leaves a case alone when another row has one
-  of its ids by now, or got the same content after that import, as that can be the same purchase. An equal
-  one that was there all along does not matter. When a file has two equal purchases whose ids are both of
+  when there is nothing to do, and only warns when a case fails, and goes on with the others. It leaves a
+  case alone when another row has one of its ids by now, or got the same content after that import, as that
+  can be the same purchase, and when the row has an id that was noted for another purchase. An equal one that
+  was there all along does not matter. When a file has two equal purchases whose ids are both of
   one that was added again, only one of them is here, and the other is called deleted (`isOtherOfTwo` in
   `dedupe.ts`).
 - `accounts.imported_through` is the last day that any import still in place covers: the end of the

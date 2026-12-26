@@ -1,4 +1,4 @@
-import { and, eq, type SQLWrapper, sql } from 'drizzle-orm';
+import { and, eq, isNotNull, type SQLWrapper, sql } from 'drizzle-orm';
 import type { Db } from '../../../db/client.ts';
 import {
   importBatches,
@@ -21,30 +21,33 @@ import { readHeirs } from './undo.ts';
  * to the one that stands for the purchase by now. It runs at each start and for each backup that is
  * restored, and does nothing the second time.
  *
- * It never guesses, and changes no transaction; see `isTaken`. Whatever goes wrong, the records are as good
- * as they were, so it only warns.
+ * It changes no transaction, and skips what the records do not tell for sure (`unclearBy`): when another
+ * transaction has something of the purchase by now, and when this one has an id of another purchase. One
+ * case is known that this misses: with two equal purchases and two imports that were undone, one can still
+ * get an id of the other. Whatever goes wrong with a case, the records are as good as they were, so it only
+ * warns, and goes on with the others.
  */
 export function repairInherited(db: Db) {
+  let problems: Error[];
   try {
+    let isDue = false;
+    problems = eachLost(db, () => {
+      isDue = true;
+    });
     // Most often there is nothing to do, which must not wait for another program that writes.
-    if (findLost(db).next().done) return;
-    db.transaction(
-      (tx) => {
-        for (const { heir, tombstones, former } of findLost(tx)) {
-          if (heir.isHere) inherit(tx, [{ transactionId: heir.id, tombstones }]);
-          else {
-            const facts = tombstones.map(({ id: _, ...fact }) => ({ ...fact, rowId: heir.id }));
-            saveTombstones(tx, [...facts, { ...former, rowId: heir.id }]);
-          }
-        }
-      },
-      { behavior: 'immediate' },
-    );
+    if (isDue) {
+      problems = db.transaction(
+        (tx) => eachLost(tx, (lost) => tx.transaction((step) => giveBack(step, lost))),
+        { behavior: 'immediate' },
+      );
+    }
   } catch (error) {
-    console.warn(
-      `A file may bring back a transaction that was deleted for good, because what an earlier version noted could not be read: ${(error as Error).message}. Open Fin tries again when it starts.`,
-    );
+    problems = [error as Error];
   }
+  if (!problems[0]) return;
+  console.warn(
+    `A file may bring back a transaction that was deleted for good, because what an earlier version noted could not be used: ${problems[0].message}. Open Fin tries again when it starts.`,
+  );
 }
 
 type Unburied = BatchChanges['unburied'][number];
@@ -53,33 +56,52 @@ interface Id {
   source: string;
   externalId: string;
 }
+interface Lost {
+  heir: { id: string; isHere: boolean };
+  tombstones: Unburied['tombstones'];
+  former: Id;
+}
+
+function giveBack(db: Db, { heir, tombstones, former }: Lost) {
+  if (heir.isHere) {
+    inherit(db, [{ transactionId: heir.id, tombstones }]);
+    return;
+  }
+  const facts = tombstones.map(({ id: _, ...fact }) => ({ ...fact, rowId: heir.id }));
+  saveTombstones(db, [...facts, { ...former, rowId: heir.id }]);
+}
 
 /**
- * What earlier versions left behind, with the transaction it belongs to. Each is looked up when it is
- * asked for, so that it goes by what was written for the ones before.
+ * Hands over what earlier versions left behind, with the transaction it belongs to. Each is looked up when
+ * it is its turn, so that it goes by what was written for the ones before. Gives what went wrong.
  */
-function* findLost(db: Db) {
+function eachLost(db: Db, handle: (lost: Lost) => void): Error[] {
   const { id, status, changes, committedAt } = importBatches;
   const batches = db
     .select({
       ...{ id, status, committedAt: sql<string>`coalesce(${committedAt}, '')` },
-      unburied: sql`json_extract(${changes}, '$.unburied')`.mapWith((text: string): Unburied[] =>
-        JSON.parse(text),
-      ),
+      notes:
+        sql`iif(json_valid(${changes}), json_extract(${changes}, '$.unburied'), '[null]')`.mapWith(
+          (text: string): unknown[] => JSON.parse(text),
+        ),
     })
     .from(importBatches)
-    .where(sql`json_array_length(${changes}, '$.unburied') > 0`)
+    .where(
+      sql`iif(json_valid(${changes}), json_array_length(${changes}, '$.unburied') > 0, ${changes} is not null)`,
+    )
     .orderBy(committedAt)
     .all();
-  if (batches.length === 0) return;
-  const [heirOf, accountIds] = [readHeirs(db), readAccountIds(db)];
-  const isTaken = takenSince(
-    db,
-    accountIds,
-    batches.flatMap(({ unburied }) => unburied),
-  );
-  for (const { unburied, ...batch } of batches) {
-    for (const { transactionId, tombstones } of unburied) {
+  if (batches.length === 0) return [];
+  const problems: Error[] = [];
+  const cases = batches.flatMap(({ notes, ...batch }) => {
+    const sound = notes.filter(isSound);
+    if (sound.length < notes.length) problems.push(new Error('a note is damaged'));
+    return sound.map((one) => ({ ...one, batch }));
+  });
+  const [heirOf, accountIds] = [readHeirs(db, cases), readAccountIds(db)];
+  const isUnclear = unclearBy(db, accountIds, cases);
+  for (const { transactionId, tombstones, batch } of cases) {
+    try {
       const heir = heirOf(transactionId);
       // Undoing the import gave back what it knew, unless the owner kept the transaction.
       const isKept = heir?.isHere && heir.id === transactionId;
@@ -90,19 +112,33 @@ function* findLost(db: Db) {
       const externalId = first.rowId ?? first.id;
       const former = { accountId: first.accountId, source: formerSource, externalId };
       if (holdersOf(db, former).includes(heir.id)) continue;
-      if (isTaken({ transactionId, tombstones: left }, heir.id, batch)) continue;
-      yield { heir, tombstones: left, former };
+      if (isUnclear({ transactionId, tombstones: left }, heir.id, batch)) continue;
+      handle({ heir, tombstones: left, former });
+    } catch (error) {
+      problems.push(error as Error);
     }
   }
+  return problems;
+}
+
+/** Whether a note says at least which transaction was added for which one. */
+function isSound(note: unknown): note is Unburied {
+  const { transactionId, tombstones } = (note ?? {}) as Partial<Unburied>;
+  return (
+    typeof transactionId === 'string' &&
+    Array.isArray(tombstones) &&
+    tombstones.every((one) => typeof (one?.rowId ?? one?.id) === 'string')
+  );
 }
 
 /**
- * Whether another transaction has something by now that was known of the one that went. Then nothing says
- * which of the two the rest belongs to. An id is of one transaction only. Content can be of equal
- * purchases, so there it counts who got it after the import that added this one again: that can be this
- * very purchase, added once more from another file because it was not known.
+ * Whether nothing says for sure that what was known of the one that went belongs to its heir. That is so
+ * when another transaction has something of it by now. An id is of one transaction only. Content can be of
+ * equal purchases, so there it counts who got it after the import that added this one again: that can be
+ * this very purchase, added once more from another file because it was not known. It is also so when a file
+ * was matched the other way round, and the heir has an id that was noted for an equal purchase.
  */
-function takenSince(db: Db, accountIds: Set<string>, unburied: Unburied[]) {
+function unclearBy(db: Db, accountIds: Set<string>, unburied: Unburied[]) {
   const before = new Map(
     unburied.map(({ transactionId, tombstones: [first] }) => [
       transactionId,
@@ -114,6 +150,33 @@ function takenSince(db: Db, accountIds: Set<string>, unburied: Unburied[]) {
     const earlier = before.get(id);
     return earlier && earlier < id ? originOf(earlier) : id;
   };
+  const nameOf = (
+    one: Pick<Unburied['tombstones'][number], 'accountId' | 'source' | 'externalId'>,
+  ) => JSON.stringify([one.accountId, one.source, one.externalId]);
+  /** The purchases that each id was noted for. */
+  const noted = new Map<string, Set<string>>();
+  for (const { transactionId, tombstones } of unburied) {
+    for (const { externalId, ...fact } of tombstones) {
+      if (!externalId) continue;
+      const name = nameOf({ ...fact, externalId });
+      noted.set(name, (noted.get(name) ?? new Set()).add(originOf(transactionId)));
+    }
+  }
+  const [known, gone] = [transactionExternalIds, importTombstones];
+  const { rowId, accountId, source, externalId } = gone;
+  // Read at once, as no index is by this row.
+  const buried = Map.groupBy(
+    db
+      .select({ rowId, accountId, source, externalId })
+      .from(gone)
+      .where(isNotNull(externalId))
+      .all(),
+    ({ rowId }) => rowId,
+  );
+  const idsOf = (id: string) => [
+    ...db.select().from(known).where(eq(known.transactionId, id)).all(),
+    ...(buried.get(id) ?? []),
+  ];
   let given: Given[] | undefined;
   return (
     { transactionId, tombstones }: Unburied,
@@ -127,6 +190,11 @@ function takenSince(db: Db, accountIds: Set<string>, unburied: Unburied[]) {
         holdersOf(db, { accountId, source, externalId }).some((id) => id !== heirId),
     );
     if (hasId) return true;
+    const purchase = originOf(transactionId);
+    const isMixed = idsOf(heirId).some((one) =>
+      [...(noted.get(nameOf(one)) ?? [])].some((other) => other !== purchase),
+    );
+    if (isMixed) return true;
     const keys = new Set(tombstones.flatMap(({ fingerprint }) => fingerprint ?? []).map(keyOf));
     return [...keys].some((key) =>
       holdersOfContent(db, accountIds, key).some(({ id, batchId, since }) => {
@@ -195,13 +263,15 @@ interface Given {
 }
 
 /** The content keys that imports gave to transactions which were here before. */
-const readGiven = (db: Db): Given[] =>
-  db.all(sql`
+const readGiven = (db: Db): Given[] => {
+  const changes = sql`iif(json_valid(batch.changes), batch.changes, '{}')`;
+  return db.all(sql`
     select batch.id as batchId, batch.committed_at as committedAt,
       one.value ->> 'transactionId' as id, one.value ->> 'externalId' as print
-    from ${importBatches} as batch, json_each(batch.changes, '$.externalIds') as one
+    from ${importBatches} as batch, json_each(${changes}, '$.externalIds') as one
     where one.value ->> 'source' = ${contentSource}
     union all
     select batch.id, batch.committed_at, one.value ->> 'id', one.value ->> '$.after.fingerprint'
-    from ${importBatches} as batch, json_each(batch.changes, '$.matched') as one
+    from ${importBatches} as batch, json_each(${changes}, '$.matched') as one
     where one.value ->> '$.after.fingerprint' is not null`);
+};

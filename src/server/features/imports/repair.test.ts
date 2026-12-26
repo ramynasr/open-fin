@@ -1,7 +1,7 @@
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { and, eq, not } from 'drizzle-orm';
+import { and, eq, inArray, not, sql } from 'drizzle-orm';
 import { beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import { closeDatabase, openDatabase } from '../../../db/client.ts';
 import {
@@ -13,6 +13,7 @@ import {
 import { addAccount, addTransaction, requester, testApp } from '../../lib/testing.ts';
 import { startServer } from '../../lib/testing-server.ts';
 import { deleteAccount } from '../accounts/service.ts';
+import type { BatchChanges } from './commit.ts';
 import { formerSource } from './own.ts';
 import { repairInherited } from './repair.ts';
 import { importCalls, statement } from './testing.ts';
@@ -72,21 +73,18 @@ const changesNothing = () => {
   expect(dump()).toEqual(before);
 };
 
-/** Adds the deleted one again, and leaves it as it was before it took over what that was known by. */
-async function addAsBefore(file: string, ownId = file === bank ? 'K1' : '') {
+/** Adds the deleted ones again, and leaves them as they were before they took over what those were known by. */
+async function addAsBefore(file: string) {
   const { id } = await upload(file);
   await decide(id, { action: 'add', rows: { proposal: 'deleted', except: [] } });
   const had = new Set(all().map((row) => row.id));
   await commit(id);
-  // The first one, as new ones of the file come after it.
-  const added = all()
-    .map((row) => row.id)
-    .filter((one) => !had.has(one))
-    .sort()[0];
+  const added = all().flatMap((row) => (had.has(row.id) ? [] : row.id));
   const { source, externalId, transactionId } = transactionExternalIds;
-  const isOwn = and(eq(source, 'file'), eq(externalId, ownId));
+  const own = [...file.matchAll(/<FITID>([^<]*)/g)].flatMap(([, one]) => one ?? []);
+  const isOwn = and(eq(source, 'file'), inArray(externalId, own)) ?? expect.fail();
   db.delete(transactionExternalIds)
-    .where(and(eq(transactionId, added ?? expect.fail()), not(isOwn ?? expect.fail())))
+    .where(and(inArray(transactionId, added), not(isOwn)))
     .run();
   return id;
 }
@@ -168,7 +166,7 @@ describe('one of two equal purchases that was added again before', () => {
     await importFile(listed(2));
     await purge();
     twin = idOf();
-    await addAsBefore(twins, 'K2');
+    await addAsBefore(twins);
     again = idOf();
   });
 
@@ -273,6 +271,34 @@ it('stays as it is when the bank used its id again', async () => {
   changesNothing();
 });
 
+it.each([false, true])(
+  'stays as it is when it has the id of an equal one by now, gone: %s',
+  async (isGone) => {
+    await importFile(twins);
+    await importFile(listed(2));
+    for (const { id } of all()) await purge(id);
+    await addAsBefore(listed(2));
+    const purchase = (id: string): Parameters<typeof statement>[0][number] => {
+      return [id, '2026-03-03', '-5.00', 'CAFE LUNA'];
+    };
+    await importFile(statement([purchase('K2')]));
+    const { transactionId, externalId } = transactionExternalIds;
+    const isLast = eq(externalId, 'K2');
+    const holder = db
+      .select({ id: transactionId })
+      .from(transactionExternalIds)
+      .where(isLast)
+      .get();
+    if (isGone) await purge(holder?.id ?? expect.fail());
+    changesNothing();
+    const three = statement(['K1', 'K2', 'K3'].map(purchase));
+    // Nobody can tell which one K1 is, but there are three.
+    expect((await upload(three)).proposed).toMatchObject({ new: 1 });
+    await importFile(three);
+    expect(all()).toHaveLength(isGone ? 2 : 3);
+  },
+);
+
 it('stays as it is when a connection gave the content to one that was here before', async () => {
   await importFile(twins);
   await importFile(list);
@@ -346,6 +372,65 @@ describe('at the start', () => {
       changesNothing();
       expect(warn).toHaveBeenCalledTimes(2);
     }
+  });
+
+  it('goes on with the others after a note that is damaged', async () => {
+    const warn = warnings();
+    await oldFile();
+    const [good] = db
+      .select()
+      .from(importBatches)
+      .orderBy(importBatches.committedAt)
+      .all()
+      .slice(-1);
+    const { id: _, ...batch } = good ?? expect.fail();
+    const { unburied } = batch.changes as BatchChanges;
+    const [note] = unburied;
+    const damaged = [{}, null, 'x', { ...note, tombstones: [{ rowId: 'x' }, null] }];
+    // In the same import, before the good one, and in an earlier one that is no JSON at all.
+    db.update(importBatches)
+      .set({ changes: { unburied: [...damaged, ...unburied] } })
+      .where(eq(importBatches.id, good?.id ?? ''))
+      .run();
+    const { id } = db
+      .insert(importBatches)
+      .values({ ...batch, committedAt: '2020' })
+      .returning()
+      .get();
+    db.run(sql`update ${importBatches} set changes = '{"unburied":[' where id = ${id}`);
+    await remove();
+    expect(await says(list)).toMatchObject({ new: 1, deleted: 0 });
+    repair();
+    expect(await says(list)).toMatchObject({ new: 0, deleted: 1 });
+    expect(warn).toHaveBeenCalledTimes(2);
+  });
+
+  it('gives a case that fails nothing at all, and goes on with the others', async () => {
+    const warn = warnings();
+    await oldFile();
+    await importFile(statement([['K7', '2026-03-09', '-7.00', 'ALPHA MART']]));
+    await importFile('Date,Description,Amount\n2026-03-09,Alpha Mart 12,-7.00\n');
+    await purge();
+    await addAsBefore(statement([['K7', '2026-03-09', '-7.00', 'ALPHA MART']]));
+    for (const { id } of all()) await purge(id);
+    // The tombstones of the first one cannot all be written.
+    const [first] = db.select().from(importTombstones).all();
+    db.run(
+      sql.raw(`create trigger fails before insert on import_tombstones
+        when new.row_id = '${first?.rowId}' and new.source = '${formerSource}'
+        begin select raise(abort, 'no room'); end`),
+    );
+    const countOf = (isFirst: boolean) =>
+      db
+        .select()
+        .from(importTombstones)
+        .all()
+        .filter(({ rowId }) => (rowId === first?.rowId) === isFirst).length;
+    const [had, others] = [countOf(true), countOf(false)];
+    repair();
+    expect(countOf(true)).toBe(had);
+    expect(countOf(false)).toBeGreaterThan(others);
+    expect(warn.mock.lastCall?.[0]).toContain('no room');
   });
 
   it('is done by the server, which also starts with a damaged note', async () => {
