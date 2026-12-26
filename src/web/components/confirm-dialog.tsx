@@ -1,4 +1,5 @@
 import { type ReactNode, useId, useState } from 'react';
+import { tidyName } from '@/shared/names';
 import { Button } from '@/web/components/ui/button';
 import {
   Dialog,
@@ -44,7 +45,12 @@ export function ConfirmDialog({ open, onOpenChange, finalFocus, ...form }: Confi
   };
   return (
     <Dialog open={open} onOpenChange={change}>
-      <DialogContent finalFocus={finalFocus} role="alertdialog" showCloseButton={false}>
+      <DialogContent
+        finalFocus={finalFocus}
+        role="alertdialog"
+        showCloseButton={false}
+        className="max-h-[calc(100dvh-2rem)] overflow-y-auto"
+      >
         {/* Unmounts with the dialog, so that a typed name never carries over to the next one. */}
         <ConfirmForm
           {...form}
@@ -73,7 +79,8 @@ function ConfirmForm({
 }: ConfirmFormProps & { open: boolean; onCancel: () => void }) {
   const fieldId = useId();
   const [typed, setTyped] = useState('');
-  const plain = (text: string) => (anyCase ? text.trim().toLowerCase() : text.trim());
+  // The page shows any space as one, so that is what people type.
+  const plain = (text: string) => (anyCase ? tidyName(text).toLowerCase() : tidyName(text));
   const locked = pending || (typeToConfirm !== undefined && plain(typed) !== plain(typeToConfirm));
   return (
     <form
