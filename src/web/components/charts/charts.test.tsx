@@ -12,8 +12,8 @@ afterEach(() => {
 });
 
 /** Nothing has a size in the test DOM, and a chart without one draws nothing. */
-function giveSize() {
-  vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(600);
+function giveSize(width = 600) {
+  vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(width);
   vi.spyOn(HTMLElement.prototype, 'clientHeight', 'get').mockReturnValue(300);
 }
 
@@ -119,6 +119,58 @@ it('shortens a long name on the axis only, and no date', async () => {
   await waitFor(() =>
     expect(container.querySelector('.recharts-tooltip-wrapper')?.textContent).toContain(long),
   );
+});
+
+describe('bars that stand for names', () => {
+  const names = ['Everyday Chequing', 'Bills Chequing', 'Rainy Day Savings', 'Visa', 'Car Loan'];
+  const ticks = (container: HTMLElement) =>
+    [...container.querySelectorAll('.recharts-xAxis-tick-labels text')].map((tick) => ({
+      text: tick.textContent,
+      isSlanted: /rotate/.test(tick.getAttribute('transform') ?? ''),
+    }));
+  const data = names.map((label, index) => ({ key: `${index}`, label, value: index + 1 }));
+
+  it('all have their name on a narrow chart, at a slant', () => {
+    giveSize(320);
+    const { container } = render(
+      <BarSeries label="By account" formatValue={formatValue} data={data} named />,
+    );
+    const drawn = ticks(container);
+    expect(drawn.map(({ isSlanted }) => isSlanted)).toEqual(names.map(() => true));
+    drawn.forEach(({ text }, index) => {
+      expect(names[index]?.startsWith((text ?? '').replace('…', ''))).toBe(true);
+    });
+    expect(drawn[3]?.text).toBe('Visa');
+  });
+
+  it('have it level where there is room, also beside what they are compared with', () => {
+    giveSize(900);
+    const { container } = render(
+      <StackedBars
+        label="By account"
+        formatValue={formatValue}
+        layout="grouped"
+        named
+        periods={data}
+        groups={[{ key: 'now', label: 'Now', values: [1, 2, 3, 4, 5] }]}
+      />,
+    );
+    expect(ticks(container)).toEqual(
+      ['Everyday Chequi…', 'Bills Chequing', 'Rainy Day Savin…', 'Visa', 'Car Loan'].map(
+        (text) => ({ text, isSlanted: false }),
+      ),
+    );
+  });
+
+  it('need no name on the axis when a legend has them', () => {
+    giveSize(320);
+    const coloured = data.map((bar) => ({ ...bar, color: 'teal' as const }));
+    const { container } = render(
+      <BarSeries label="By category" formatValue={formatValue} data={coloured} named />,
+    );
+    expect(ticks(container).some(({ isSlanted }) => isSlanted)).toBe(false);
+    expect(screen.getAllByRole('listitem', { hidden: true })).toHaveLength(names.length);
+  });
 });
 
 it('has nothing to press for a bar that opens nothing', () => {
