@@ -68,6 +68,9 @@ test('two categories with a target: this month, the average, the year and the li
   }
   await page.keyboard.press('Escape');
   await expect(page.getByRole('option')).toHaveCount(0);
+  await form.getByLabel('Monthly target').fill('10000000000.01');
+  await form.getByRole('button', { name: 'Add tracker' }).click();
+  await expect(form.getByRole('alert')).toHaveText('Enter at most 10,000,000,000');
   await form.getByLabel('Monthly target').fill('2500');
   expect(await overflow(page)).toBe(0);
   await form.getByRole('button', { name: 'Add tracker' }).click();

@@ -39,7 +39,11 @@ export const trackerSettings = z.strictObject({
   /** The one currency it counts in. Nothing is converted. */
   currency: currencySchema,
   /** For a month, in minor units. */
-  monthlyTarget: z.int().min(1, 'A target is more than zero').max(1_000_000_000_000).nullable(),
+  monthlyTarget: z
+    .int()
+    .min(1, 'A target is more than zero')
+    .max(1_000_000_000_000, 'Enter at most 10,000,000,000')
+    .nullable(),
   averageMonths: z.literal(averageMonths),
 });
 export type TrackerSettings = z.infer<typeof trackerSettings>;
