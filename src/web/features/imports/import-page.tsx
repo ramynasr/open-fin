@@ -107,7 +107,6 @@ function Preview({
       // The next file is most likely for the same account.
       const search = startAccountId ? { account: startAccountId } : {};
       await navigate({ to: '/settings/import', search });
-      focusPage();
     },
   });
   const rows = routes.reduce((sum, route) => sum + route.rows, 0);

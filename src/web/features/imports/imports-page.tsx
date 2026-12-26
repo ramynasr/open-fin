@@ -12,7 +12,6 @@ import { PageShell } from '@/web/components/page-shell';
 import { EmptyState, ErrorState, LoadingState } from '@/web/components/states';
 import { Badge } from '@/web/components/ui/badge';
 import { Button } from '@/web/components/ui/button';
-import { focusPage } from '@/web/features/accounts/use-kept-focus';
 import { useReference } from '@/web/lib/reference';
 import { WatchedFolder } from './folder';
 import {
@@ -67,9 +66,7 @@ function Upload({ startAccountId }: { startAccountId: string | null }) {
         {
           // Only for someone who is still on this page.
           onSuccess: ({ id }) =>
-            void navigate({ to: '/settings/import/$importId', params: { importId: id } }).then(
-              focusPage,
-            ),
+            void navigate({ to: '/settings/import/$importId', params: { importId: id } }),
         },
       );
     }

@@ -1390,7 +1390,7 @@ describe('the list of imports', () => {
     const input = await screen.findByLabelText('Statement file');
     fireEvent.change(input, { target: { files: [new File(['x'], 'march.csv')] } });
     expect(await screen.findByRole('heading', { name: 'march.csv', level: 1 })).toBeTruthy();
-    await waitFor(() => expect(document.activeElement?.tagName).toBe('MAIN'));
+    await waitFor(() => expect(document.activeElement?.id).toBe('settings-content'));
   });
 
   it('tells two saved ways for the files of one bank apart', async () => {
