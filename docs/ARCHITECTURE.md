@@ -1183,6 +1183,10 @@ the preview until someone chooses another one.
   that had the purchase goes on finding it, also when it is deleted again. A transaction that is
   still in the bin can have tombstones too, for what an import that was undone had known it by, and
   `loadKnown` counts them as its own. `bin-walk.test.ts` tries all of this in many orders.
+  Imports from before `inherit` are repaired at the start of the server (`repairInherited`), from what each
+  of them noted in `unburied`. It changes no transaction, and leaves a case alone when another row has
+  something of it by now. When a file has two equal purchases whose ids are both of one that was added
+  again, only one of them is here, and the other is called deleted (`isOtherOfTwo` in `dedupe.ts`).
 - `accounts.imported_through` is the last day that any import still in place covers: the end of the
   period in the file, or its last row. Rows more than a year ahead do not count. `readProgress`
   (`progress.ts`) turns it into the last day on which a new download still joins up, by how far back the

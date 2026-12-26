@@ -8,6 +8,7 @@ import { Access } from './features/access/service.ts';
 import { cleanUp } from './features/attachments/storage.ts';
 import { removeLeftovers } from './features/data/files.ts';
 import { startFolderWatch } from './features/imports/folder.ts';
+import { repairInherited } from './features/imports/repair.ts';
 import { createHttpClient } from './features/sync/http.ts';
 import { configureSync } from './features/sync/setup.ts';
 import { clearLeftovers } from './features/sync/store.ts';
@@ -56,6 +57,7 @@ function open(path: string) {
   try {
     const db = openDatabase(path);
     addDefaultCategories(db);
+    repairInherited(db);
     clearLeftovers(db);
     const live = new LiveDatabase(db);
     removeLeftovers(live.path);

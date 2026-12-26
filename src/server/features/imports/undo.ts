@@ -430,6 +430,15 @@ function findHeirs(db: Db, ids: string[]): Map<string, { id: string; isHere: boo
   const here = idsOf(db, inIds(id, ids));
   const purged = ids.filter((one) => !here.has(one));
   if (purged.length === 0) return new Map();
+  const heirOf = readHeirs(db);
+  return new Map(purged.map((one) => [one, heirOf(one) ?? { id: one, isHere: false }]));
+}
+
+/**
+ * Gives the transaction that stands by now for the purchase of one that an import added, which can be that
+ * one. Undefined when nothing is left of any.
+ */
+export function readHeirs(db: Db) {
   const unburied = sql`json_extract(${importBatches.changes}, '$.unburied')`.mapWith(
     (text: string): BatchChanges['unburied'] => JSON.parse(text),
   );
@@ -467,7 +476,7 @@ function findHeirs(db: Db, ids: string[]): Map<string, { id: string; isHere: boo
     }
     return isRemembered.has(one) ? { id: one, isHere: false } : undefined;
   };
-  return new Map(purged.map((one) => [one, heirOf(one) ?? { id: one, isHere: false }]));
+  return heirOf;
 }
 
 /** Fields that come back through the write helper, which sees to all that follows from them. */

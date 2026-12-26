@@ -320,7 +320,7 @@ function save(db: Db, batchId: string, { check, profileName, isByHand = false }:
  * A row that was added for one that was gone for good is known by all that this one was known by. Each file
  * that had the purchase then goes on finding it, whether it is here, in the bin or gone once more.
  */
-function inherit(db: Db, unburied: BatchChanges['unburied']) {
+export function inherit(db: Db, unburied: BatchChanges['unburied']) {
   const ids = unburied.flatMap(({ transactionId, tombstones }) =>
     tombstones.flatMap(({ id, rowId, accountId, source, externalId, fingerprint }) =>
       [
