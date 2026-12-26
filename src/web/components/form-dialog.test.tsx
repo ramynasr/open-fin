@@ -1,4 +1,10 @@
 import { QueryClient, QueryClientProvider, useMutation } from '@tanstack/react-query';
+import {
+  createRootRoute,
+  createRouter,
+  RouterContextProvider,
+  type RouterHistory,
+} from '@tanstack/react-router';
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { type ReactNode, useState } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -13,6 +19,9 @@ const withQueries = ({ children }: { children: ReactNode }) => (
 const press = (name: string) => fireEvent.click(screen.getByRole('button', { name }));
 const submit = () =>
   fireEvent.submit(screen.getByRole('textbox').closest('form') as HTMLFormElement);
+
+type NavigationBlocker = Parameters<RouterHistory['block']>[0];
+type BlockerFnArgs = Parameters<NavigationBlocker['blockerFn']>[0];
 
 type SavedFormProps = Pick<FormDialogProps, 'variant'> & { save: () => Promise<void> };
 function SavedForm({ variant, save }: SavedFormProps) {
@@ -132,6 +141,84 @@ describe.each(['dialog', 'sheet'] as const)('FormDialog as a %s', (variant) => {
     await screen.findByRole('alertdialog');
     press('Discard changes');
     expect(onOpenChange).toHaveBeenCalledWith(false);
+  });
+
+  it('asks before Back in the browser drops unsaved changes, and only then', async () => {
+    const blockers = new Set<NavigationBlocker>();
+    const history = {
+      block: (blocker: NavigationBlocker) => {
+        blockers.add(blocker);
+        return () => blockers.delete(blocker);
+      },
+    };
+    const router = createRouter({ routeTree: createRootRoute() });
+    Object.assign(router, { history });
+    const onOpenChange = vi.fn();
+    const dialog = (props: Partial<FormDialogProps>) => (
+      <RouterContextProvider router={router}>
+        <FormDialog open title="Edit" {...{ variant, onOpenChange }} onSubmit={vi.fn()} {...props}>
+          <input aria-label="Name" />
+        </FormDialog>
+      </RouterContextProvider>
+    );
+    const isStopped = (action: BlockerFnArgs['action']) => {
+      const [blocker] = blockers;
+      return blocker?.blockerFn({ action } as BlockerFnArgs);
+    };
+    const { rerender } = render(dialog({}));
+    expect(blockers.size).toBe(0);
+    rerender(dialog({ dirty: true }));
+    // The app itself goes on, for example to the page of what was saved.
+    expect(isStopped('PUSH')).toBe(false);
+    let answer: unknown;
+    await act(async () => {
+      answer = isStopped('BACK');
+    });
+    await screen.findByRole('alertdialog', { name: 'Discard your changes?' });
+    press('Keep editing');
+    expect(await answer).toBe(true);
+    expect(onOpenChange).not.toHaveBeenCalled();
+    await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull());
+
+    await act(async () => {
+      answer = isStopped('BACK');
+    });
+    press('Discard changes');
+    expect(await answer).toBe(false);
+    expect(onOpenChange).toHaveBeenCalledWith(false);
+    // What is on its way to the server is not lost.
+    rerender(dialog({ dirty: true, pending: true }));
+    expect(blockers.size).toBe(0);
+  });
+
+  it('forgets what the server refused once something is changed, until it refuses that too', () => {
+    const errors = ['Not on that day'];
+    const dialog = (props: Partial<FormDialogProps>) => (
+      <FormDialog
+        open
+        title="Edit"
+        {...{ variant }}
+        onOpenChange={vi.fn()}
+        onSubmit={vi.fn()}
+        {...props}
+      >
+        <input aria-label="Name" />
+      </FormDialog>
+    );
+    const type = (value: string) =>
+      fireEvent.change(screen.getByLabelText('Name'), { target: { value } });
+    // The form may say this by itself about how it is now, and nothing was sent.
+    const { rerender } = render(dialog({ errors }));
+    type('a');
+    expect(screen.getByRole('alert')).toBeTruthy();
+    rerender(dialog({ pending: true }));
+    rerender(dialog({ errors }));
+    expect(screen.getByRole('alert').textContent).toBe('Not on that day');
+    type('b');
+    expect(screen.queryByRole('alert')).toBeNull();
+    rerender(dialog({ pending: true }));
+    rerender(dialog({ errors }));
+    expect(screen.getByRole('alert')).toBeTruthy();
   });
 
   it('takes one press at a time, from the press until what it does is done', async () => {

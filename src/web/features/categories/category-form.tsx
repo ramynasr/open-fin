@@ -14,6 +14,7 @@ import { SegmentedControl } from '@/web/components/segmented-control';
 import { Button } from '@/web/components/ui/button';
 import { Input } from '@/web/components/ui/input';
 import { api, send } from '@/web/lib/api';
+import { useFormEdited } from '@/web/lib/form-edited';
 import { kindLabels } from '@/web/lib/kind-labels';
 import { clashIn, type DialogProps, useRecordChange } from '../records/changes';
 import { formErrors, NameField } from '../records/dialogs';
@@ -198,6 +199,7 @@ interface ParentFieldProps {
 
 /** The category it goes under, or none for the top level. */
 function ParentField({ value, onChange, offers, emptyText }: ParentFieldProps) {
+  const onEdit = useFormEdited();
   return (
     <Field label="Under">
       <div className="flex flex-wrap items-center gap-2 sm:flex-nowrap">
@@ -212,7 +214,13 @@ function ParentField({ value, onChange, offers, emptyText }: ParentFieldProps) {
           emptyText={emptyText}
         />
         {value !== null && (
-          <Button variant="ghost" onClick={() => onChange(null)}>
+          <Button
+            variant="ghost"
+            onClick={() => {
+              onEdit();
+              onChange(null);
+            }}
+          >
             Top level
           </Button>
         )}

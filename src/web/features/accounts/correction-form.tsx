@@ -76,7 +76,7 @@ export function CorrectionDialog({ account, ...dialog }: CorrectionDialogProps) 
             <FormField
               label="At the end of"
               hint="Later transactions count from this balance. Those of this day or before no longer change it."
-              error={fieldState.error && 'Choose a day'}
+              error={fieldState.error?.message}
             >
               {(props) => <DatePicker max={lastDay} {...field} {...props} />}
             </FormField>

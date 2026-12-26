@@ -1,15 +1,18 @@
+import { useRouter } from '@tanstack/react-router';
 import { cn } from 'cn';
 import {
   type ComponentProps,
   type FormEvent,
   type MouseEvent,
   type ReactNode,
+  useEffect,
   useRef,
   useState,
 } from 'react';
 import { Button } from '@/web/components/ui/button';
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from '@/web/components/ui/dialog';
 import { SheetContent } from '@/web/components/ui/sheet';
+import { FormEdited } from '@/web/lib/form-edited';
 import { useOnePress } from '@/web/lib/use-one-press';
 import { ConfirmDialog } from './confirm-dialog';
 
@@ -34,9 +37,12 @@ export interface FormDialogProps {
   pending?: boolean;
   /** Until there is something to submit, for example while the dialog still loads. */
   submitDisabled?: boolean;
-  /** Asks before closing would lose changes. Takes `form.formState.isDirty`. */
+  /** Asks before closing, or Back in the browser, would lose changes. Takes `form.formState.isDirty`. */
   dirty?: boolean;
-  /** Problems that belong to no single field, for example what the server refused. */
+  /**
+   * Problems that belong to no single field, for example what the server refused. An answer of the
+   * server goes once something is changed, because it was about what was sent before.
+   */
   errors?: readonly string[];
   /** `sheet` opens a panel at the side, for long forms and for editing beside a list. */
   variant?: 'dialog' | 'sheet';
@@ -94,6 +100,16 @@ export function FormDialog({
   const { press, isAtWork } = useOnePress();
   // What is on its way to the server can no longer be dropped.
   if (pending && confirming) setConfirming(false);
+  const leaving = useLeaveGuard(open && dirty && !pending);
+
+  const problem = errors.join('\n');
+  /** The answer that a change has made old. Null until something was sent. */
+  const [oldAnswer, setOldAnswer] = useState<string | null>(null);
+  if (pending && oldAnswer !== '') setOldAnswer('');
+  const onEdit = () => {
+    if (oldAnswer !== null) setOldAnswer(problem);
+  };
+  const isAnswered = problem !== '' && problem !== oldAnswer;
 
   function requestClose() {
     if (pending || isAtWork()) return;
@@ -110,13 +126,13 @@ export function FormDialog({
   }
 
   const form = (
-    <PressedForm onSubmit={submit} className="flex min-h-0 flex-1 flex-col">
+    <PressedForm onSubmit={submit} onChange={onEdit} className="flex min-h-0 flex-1 flex-col">
       <div className="space-y-1.5 border-b px-5 py-4 pr-12">
         <DialogTitle>{title}</DialogTitle>
         {description && <DialogDescription>{description}</DialogDescription>}
       </div>
       <div className="min-h-0 flex-1 space-y-4 overflow-y-auto px-5 py-4">
-        {errors.length > 0 && (
+        {isAnswered && (
           <ul
             role="alert"
             className="space-y-1 rounded-lg border border-destructive/50 px-3 py-2 text-destructive"
@@ -126,7 +142,7 @@ export function FormDialog({
             ))}
           </ul>
         )}
-        {children}
+        <FormEdited value={onEdit}>{children}</FormEdited>
       </div>
       <div
         data-bottom-bar
@@ -174,8 +190,11 @@ export function FormDialog({
         {form}
       </Content>
       <ConfirmDialog
-        open={open && confirming}
-        onOpenChange={setConfirming}
+        open={open && (confirming || leaving.isAsking)}
+        onOpenChange={() => {
+          setConfirming(false);
+          leaving.stay();
+        }}
         title="Discard your changes?"
         description="What you entered here has not been saved."
         confirmLabel="Discard changes"
@@ -183,11 +202,47 @@ export function FormDialog({
         destructive
         onConfirm={() => {
           setConfirming(false);
+          leaving.go();
           onOpenChange(false);
         }}
       />
     </Dialog>
   );
+}
+
+/**
+ * Holds Back and Forward of the browser while `isOn`, until the owner says whether to go. The app's
+ * own navigation goes through: a form that was saved may lead to another page.
+ */
+function useLeaveGuard(isOn: boolean) {
+  // There is none around a dialog that is shown alone, as in a test.
+  const history = useRouter({ warn: false })?.history;
+  const [answer, setAnswer] = useState<((isHeld: boolean) => void) | null>(null);
+  useEffect(() => {
+    if (!isOn || !history) return;
+    let stay = () => {};
+    const release = history.block({
+      enableBeforeUnload: false,
+      blockerFn({ action }) {
+        if (action === 'PUSH' || action === 'REPLACE') return false;
+        return new Promise<boolean>((resolve) => {
+          stay = () => resolve(true);
+          setAnswer(() => resolve);
+        });
+      },
+    });
+    return () => {
+      release();
+      // Without an answer by now, the page stays as it is. After one, this does nothing.
+      stay();
+      setAnswer(null);
+    };
+  }, [isOn, history]);
+  const settle = (isHeld: boolean) => () => {
+    answer?.(isHeld);
+    setAnswer(null);
+  };
+  return { isAsking: answer !== null, stay: settle(true), go: settle(false) };
 }
 
 /**

@@ -1,13 +1,23 @@
 import {
   type ChangeEvent,
   type ComponentProps,
+  createContext,
   type FocusEvent,
+  type FormEvent,
+  useContext,
   useEffect,
   useEffectEvent,
   useImperativeHandle,
   useRef,
   useState,
 } from 'react';
+import { useFormEdited } from './form-edited';
+
+/**
+ * Takes what is wrong with the text in a field, or null, to show it there. Set by `Field` and
+ * `FormField`. The browser says it as well, but only for a moment and not to every screen reader.
+ */
+export const FieldRefusal = createContext<(hint: string | null) => void>(() => {});
 
 /** The props of the text field that a component passes on. */
 export type TypedFieldProps = Omit<ComponentProps<'input'>, 'value' | 'onChange' | 'type'>;
@@ -54,7 +64,8 @@ export function useTypedValue<T>(
     /** Values the owner was told about and has not given back yet, oldest first. */
     sent: [] as (T | null)[],
     isTyping: false,
-    wasLeft: false,
+    /** Left, or sent with the form, so that it is no longer half typed. */
+    isDone: false,
   });
   const [state, setState] = useState(fresh);
 
@@ -84,11 +95,21 @@ export function useTypedValue<T>(
   const isUnreadable = state.current === null && state.text !== '';
   useEffect(() => input.current?.setCustomValidity(isUnreadable ? hint : ''), [isUnreadable, hint]);
 
+  const onEdit = useFormEdited();
   function send(next: T | null, text: string, isTyping: boolean) {
+    onEdit();
     const sent = next === state.current ? state.sent : [...state.sent, next];
     setState({ ...state, text, isTyping, current: next, sent });
     if (next !== state.current) onChange(next);
   }
+
+  const tellField = useContext(FieldRefusal);
+  const isRefused = isUnreadable && state.isDone;
+  useEffect(() => {
+    if (!isRefused) return;
+    tellField(hint);
+    return () => tellField(null);
+  }, [tellField, isRefused, hint]);
 
   const readAgain = useEffectEvent(() => {
     const next = isUnreadable ? parse(state.text) : null;
@@ -106,7 +127,7 @@ export function useTypedValue<T>(
       ...props,
       ref: input,
       value: state.text,
-      'aria-invalid': (isUnreadable && state.wasLeft) || (props['aria-invalid'] ?? false),
+      'aria-invalid': isRefused || (props['aria-invalid'] ?? false),
       onChange(event: ChangeEvent<HTMLInputElement>) {
         // Only spaces is nothing, also for `required`.
         const text = event.target.value.trim() && event.target.value;
@@ -119,9 +140,14 @@ export function useTypedValue<T>(
           text: current === null ? text : format(current),
           sent: current === value ? [] : sent,
           isTyping: false,
-          wasLeft: true,
+          isDone: true,
         });
         onBlur?.(event);
+      },
+      /** The browser refuses to send the form, for example on Enter. */
+      onInvalid(event: FormEvent<HTMLInputElement>) {
+        setState({ ...state, isDone: true });
+        props.onInvalid?.(event);
       },
     },
   };
