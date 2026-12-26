@@ -107,10 +107,12 @@ const edges = {
 
 /**
  * On a page of its own, the list leaves room for what is above and below it: only the list scrolls.
- * Below it are the totals, the bar of what is selected and the margin of the page.
+ * Below it are the totals, the bar of what is selected and the margin of the page. A list that this
+ * leaves less than 20rem also takes the room of the bar, until there is one. In a window too low for
+ * that the page scrolls, and the lowest windows then have a higher list again.
  */
 const ownPage =
-  'max-h-[70dvh] sm:max-h-[max(20rem,min(70dvh,calc(100dvh-9.0625rem-var(--list-top,9.4375rem))))]';
+  'max-h-[70dvh] [--least:20rem] [@media(height>=35rem)]:[--least:12rem] sm:[--room:calc(100dvh-var(--list-top,9.4375rem))] sm:max-h-[max(var(--least),min(20rem,var(--room)-6rem),min(70dvh,var(--room)-9.0625rem))]';
 
 /** Tells the styles where on the page the list begins: the filters above it take one row or several. */
 function useListTop(box: RefObject<HTMLElement | null>) {
@@ -120,13 +122,15 @@ function useListTop(box: RefObject<HTMLElement | null>) {
     const top = Math.round(frame.getBoundingClientRect().top + window.scrollY);
     box.current?.style.setProperty('--list-top', `${top}px`);
   }, [box]);
-  // Another filter draws this again. A narrower window or a hint below the search does not.
+  // Another filter draws this again. A narrower window or a hint below the search does not, nor does a
+  // heading of the page that takes another row: with that, what is around the list gets another size.
   useLayoutEffect(measure);
   useLayoutEffect(() => {
-    if (!box.current) return;
+    const around = box.current?.parentElement;
+    if (!around) return;
     // In the next frame, as it makes the list, and so what is observed, another size.
     const observer = new ResizeObserver(() => requestAnimationFrame(measure));
-    observer.observe(box.current);
+    observer.observe(around);
     return () => observer.disconnect();
   }, [box, measure]);
 }

@@ -740,23 +740,29 @@ test('at 1280 by 800 only the list scrolls, and it shows that there are more col
   expect(await strip('right')).toBeCloseTo(plain, 0);
 });
 
+const listHeight = async (page: Page) =>
+  (await page.getByRole('treegrid', { name: 'Transactions' }).locator('..').boundingBox())
+    ?.height ?? 0;
+/** How far the page scrolls. */
+const hiddenOf = (page: Page) =>
+  page.evaluate(
+    () => document.documentElement.scrollHeight - document.documentElement.clientHeight,
+  );
+/** Three rows of chips at every width of these tests. */
+const manyFilters =
+  '/transactions?date=2020-01-01..2030-12-31&amount=1..99999999&direction=out&flagged=no&files=no&kind=expense&counts=expense&reports=yes';
+
 test('with several filters the list is as high as the rows of chips leave it room', async ({
   page,
 }) => {
   test.skip(isPhone(), 'Its list scrolls with the page.');
-  const frame = page.getByRole('treegrid', { name: 'Transactions' }).locator('..');
-  const height = async () => (await frame.boundingBox())?.height ?? 0;
-  const hidden = () =>
-    page.evaluate(
-      () => document.documentElement.scrollHeight - document.documentElement.clientHeight,
-    );
+  const height = () => listHeight(page);
+  const hidden = () => hiddenOf(page);
   await page.goto('/transactions');
   await expect(rows(page).first()).toBeVisible();
   const usual = await height();
 
-  const filters =
-    'date=2020-01-01..2030-12-31&amount=1..99999999&direction=out&flagged=no&files=no&kind=expense&counts=expense&reports=yes';
-  await page.goto(`/transactions?${filters}`);
+  await page.goto(manyFilters);
   await expect(rows(page).first()).toBeVisible();
   await expect(totals(page)).toBeInViewport({ ratio: 1 });
   expect(await hidden()).toBe(0);
@@ -767,6 +773,46 @@ test('with several filters the list is as high as the rows of chips leave it roo
 
   await page.getByRole('button', { name: 'Clear all' }).click();
   await expect.poll(height).toBe(usual);
+});
+
+test('in a low window only the list scrolls, also under three rows of chips', async ({ page }) => {
+  test.skip(isPhone(), 'Its list scrolls with the page.');
+  // With this many chips, the page itself scrolls below a height of 587 px at 1280, and 665 at 800.
+  for (const size of [
+    { width: 1280, height: 600 },
+    { width: 800, height: 700 },
+  ]) {
+    await page.setViewportSize(size);
+    await page.goto(manyFilters);
+    await expect(rows(page).nth(2).getByRole('checkbox')).toBeInViewport({ ratio: 1 });
+    await expect(totals(page)).toBeInViewport({ ratio: 1 });
+    await expect.poll(() => hiddenOf(page), `${size.width} by ${size.height}`).toBe(0);
+  }
+  // Where it would scroll anyway, the list is not made lower for it.
+  await page.setViewportSize({ width: 1280, height: 500 });
+  await expect.poll(() => listHeight(page)).toBe(320);
+});
+
+test('the list follows what is above it, in a window that gets narrower and under a longer heading', async ({
+  page,
+}) => {
+  test.skip(isPhone(), 'Its list scrolls with the page.');
+  await page.setViewportSize({ width: 1280, height: 900 });
+  await page.goto(manyFilters);
+  await expect(rows(page).first()).toBeVisible();
+  await page.setViewportSize({ width: 800, height: 900 });
+  await expect.poll(() => listHeight(page)).toBeLessThan(400);
+  await expect.poll(() => hiddenOf(page)).toBe(0);
+  const narrow = await listHeight(page);
+  await page.reload();
+  await expect(rows(page).first()).toBeVisible();
+  await expect.poll(() => listHeight(page)).toBe(narrow);
+
+  // Nothing of the list is drawn again for this, as when a count in a button above it arrives late.
+  await page.locator('main header p').evaluate((text) => {
+    text.style.paddingBottom = '40px';
+  });
+  await expect.poll(() => listHeight(page)).toBe(narrow - 40);
 });
 
 test('a flag is set in the form, and taken off in the table with the keyboard', async ({
