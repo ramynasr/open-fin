@@ -282,6 +282,7 @@ test('templates become rules, and show as added from then on', async ({ page, fr
   await expect(fees.getByRole('checkbox')).toHaveCount(0);
   await dialog.getByRole('button', { name: 'Cancel' }).click();
   await expect(dialog).toHaveCount(0);
+  await expect(opener).toBeFocused();
 
   // It is a rule like any other, and what it finds only changes once it is run.
   await rows(page)

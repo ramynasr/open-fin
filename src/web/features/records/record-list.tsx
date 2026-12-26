@@ -71,7 +71,7 @@ interface RecordListProps<T extends ListedRecord> {
 }
 
 type Shown<T> =
-  | { name: 'edit'; record: T; fromMenu: boolean }
+  | { name: 'edit'; record: T }
   | { name: 'delete'; record: T }
   | { name: 'merge'; records: T[] }
   | { name: 'deleteMany'; records: T[]; isUnused: boolean };
@@ -81,8 +81,6 @@ const keyHelp = 'T opens the transactions of a row, and M a menu of actions.';
 /** A record that was saved, whose row can be elsewhere or gone once the list is loaded again. */
 interface Landing {
   id: string;
-  /** Whether the form was opened from the menu of the row, which gets the focus back. */
-  fromMenu: boolean;
   /** The rows that were drawn after it, and then those before it from the nearest one up. */
   near: string[];
 }
@@ -119,7 +117,7 @@ export function RecordList<T extends ListedRecord>(props: RecordListProps<T>) {
         onClick={() => {
           // Not every browser focuses a button that is clicked, and the table goes by the focus.
           table.current?.showRow(record.id);
-          open({ name: 'edit', record, fromMenu: true });
+          open({ name: 'edit', record });
         }}
       >
         Edit…
@@ -163,7 +161,7 @@ export function RecordList<T extends ListedRecord>(props: RecordListProps<T>) {
   }
 
   /** Follows a record to its new place, unless the owner has gone on to something else. */
-  function land({ id, fromMenu, near }: Landing) {
+  function land({ id, near }: Landing) {
     const grid = list.current?.querySelector<HTMLElement>('[role=grid]');
     const row = grid?.querySelector<HTMLElement>(`[data-row="${id}"]`);
     const { activeElement } = document;
@@ -173,8 +171,8 @@ export function RecordList<T extends ListedRecord>(props: RecordListProps<T>) {
     if (!grid) return takeFocus(id);
     const target = [id, ...near].find((other) => rows.some((record) => record.id === other));
     if (target) table.current?.showRow(target);
-    const button = fromMenu && row?.querySelector<HTMLElement>('[aria-haspopup=menu]');
-    (button || grid).focus({ preventScroll: true });
+    // Not the button of the menu: the keys of the table do nothing while the focus is in a row.
+    grid.focus({ preventScroll: true });
   }
   const handleRefreshed = useEffectEvent(() => {
     if (landing.current) land(landing.current);
@@ -183,12 +181,12 @@ export function RecordList<T extends ListedRecord>(props: RecordListProps<T>) {
   // biome-ignore lint/correctness/useExhaustiveDependencies: also when a save changed nothing
   useEffect(() => handleRefreshed(), [dataUpdatedAt]);
 
-  function handleSaved(id: string, fromMenu: boolean) {
+  function handleSaved(id: string) {
     const drawn = [...(list.current?.querySelectorAll<HTMLElement>('[data-row]') ?? [])];
     const ids = drawn.map(({ dataset }) => dataset.row ?? '');
     const index = ids.indexOf(id);
     const near = [...ids.slice(index + 1), ...ids.slice(0, index + 1).reverse()];
-    landing.current = { id, fromMenu, near };
+    landing.current = { id, near };
   }
 
   /** Several that were merged or deleted. */
@@ -228,7 +226,7 @@ export function RecordList<T extends ListedRecord>(props: RecordListProps<T>) {
         defaultSort={{ id: 'name', desc: false }}
         keyHelp={keyHelp}
         cardKeyHelp={keyHelp}
-        onRowActivate={(record) => open({ name: 'edit', record, fromMenu: false })}
+        onRowActivate={(record) => open({ name: 'edit', record })}
         selection={{
           value: existing,
           onChange: setSelection,
@@ -310,7 +308,7 @@ export function RecordList<T extends ListedRecord>(props: RecordListProps<T>) {
         <Fragment key={key}>
           {props.form(shown.record, {
             ...dialogProps,
-            onSaved: () => handleSaved(shown.record.id, shown.fromMenu),
+            onSaved: () => handleSaved(shown.record.id),
             onMerged: () => handleGone([shown.record.id]),
           })}
         </Fragment>

@@ -372,6 +372,8 @@ export function RulesPage() {
           confirmLabel="Delete rule"
           destructive
           pending={remove.isPending}
+          // Without `unlessTaken`: when the last match is gone, the table puts the focus on “Clear the
+          // search”, and this moves it on to the search itself.
           finalFocus={restingPlace}
           onConfirm={() =>
             remove.mutate({ id: shown.rule.id, title: `“${ruleTitle(shown.rule, lookup)}”` })

@@ -1319,8 +1319,9 @@ rule about writing transactions, and there because the helper keeps from happeni
 - After a change of the path, `PageChange` in the app shell puts the focus on the page and announces its
   title. A page that has a better place for the focus takes it as it appears, and then keeps it. When a
   control goes away with what it did, `useKeptFocus()` says where the focus goes. A dialog gives the
-  focus back only once it has faded out: its `finalFocus` returns `false` when `isFocusFree()` is false,
-  or it would take the focus from a menu that was opened meanwhile.
+  focus back only once it has faded out. Where people go straight on to a menu, as on the page of rules,
+  its `finalFocus` should return `false` when `isFocusFree()` is false, or it takes the focus from that
+  menu.
 
 ## Shared components
 

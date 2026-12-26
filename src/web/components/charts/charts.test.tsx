@@ -623,6 +623,16 @@ describe('Heatgrid extras', () => {
     press('End', true);
     press('Home');
     expect(at()).toBe('All');
+    press('ArrowUp');
+    press('End');
+    const fewer = {
+      periods: periods.slice(0, 1),
+      groups: groups.slice(0, 1).map((group) => ({ ...group, values: group.values.slice(0, 1) })),
+      totals: { ...totals, values: totals.values.slice(0, 1) },
+      extraColumns: [],
+    };
+    view.rerender(<Heatgrid label="Grid" {...{ ...props, ...fewer, onSelect, onSelectGroup }} />);
+    expect(stops(), 'the row and the column of the last one are gone').toHaveLength(1);
     view.rerender(<Heatgrid label="Grid" {...props} />);
     expect(stops(), 'nothing to open').toHaveLength(0);
     expect(screen.getByRole('table', { name: 'Grid' })).toBeTruthy();
