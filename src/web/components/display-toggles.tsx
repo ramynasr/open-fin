@@ -1,19 +1,20 @@
-import { Eye, EyeOff, type LucideIcon, Moon, Sun } from 'lucide-react';
+import { Eye, EyeOff, type LucideIcon, Moon, Sun, SunMoon } from 'lucide-react';
+import type { ThemeChoice } from '@/shared/data';
 import { useAmountsHidden } from '@/web/components/money';
 import { Button } from '@/web/components/ui/button';
 import { useSavePreferences } from '@/web/lib/preferences';
-import { useTheme } from '@/web/lib/theme';
+import { useNextTheme } from '@/web/lib/theme';
+
+const themes: Record<ThemeChoice, { icon: LucideIcon; label: string }> = {
+  light: { icon: Sun, label: 'Use light theme' },
+  dark: { icon: Moon, label: 'Use dark theme' },
+  system: { icon: SunMoon, label: 'Use the same theme as this device' },
+};
 
 export function ThemeToggle() {
-  const next = useTheme() === 'dark' ? 'light' : 'dark';
+  const next = useNextTheme();
   const { mutate } = useSavePreferences();
-  return (
-    <Toggle
-      icon={next === 'dark' ? Moon : Sun}
-      label={`Use ${next} theme`}
-      onPress={() => mutate({ theme: next })}
-    />
-  );
+  return <Toggle {...themes[next]} onPress={() => mutate({ theme: next })} />;
 }
 
 /** For when someone else can see the screen. */
@@ -29,7 +30,7 @@ export function PrivacyToggle() {
   );
 }
 
-function Toggle(props: { icon: LucideIcon; label: string; onPress: () => void }) {
+export function Toggle(props: { icon: LucideIcon; label: string; onPress: () => void }) {
   const { icon: Icon, label, onPress } = props;
   return (
     <Button

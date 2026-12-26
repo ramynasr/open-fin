@@ -1,4 +1,4 @@
-import { act, cleanup, fireEvent, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { toast } from 'sonner';
 import { afterEach, expect, it, vi } from 'vitest';
 import { pollInterval } from '@/web/lib/data-version';
@@ -107,6 +107,48 @@ it('says so when the password was changed as one is sent', async () => {
   expect(await screen.findByText(message)).toBeTruthy();
 });
 
+it('counts down after too many wrong ones, and takes one again once that is over', async () => {
+  vi.useFakeTimers({ shouldAdvanceTime: true });
+  let sent = 0;
+  let isIn = false;
+  openPage('/settings/tags', ({ path }) => {
+    if (path === '/api/access') return { hasPassword: true, signedIn: isIn };
+    if (path !== '/api/access/login') return isIn ? [] : loginNeeded();
+    sent += 1;
+    isIn = sent > 2;
+    if (isIn) return null;
+    return sent === 1
+      ? refusal(422, 'wrong_password', 'Said by the server', { waitSeconds: 90 })
+      : refusal(429, 'too_many_attempts', 'Said by the server', { waitSeconds: 2 });
+  });
+  const submit = () =>
+    fireEvent.submit(screen.getByLabelText('Password').closest('form') as HTMLFormElement);
+  await screen.findByLabelText('Password');
+  type('Password', 'right words');
+  submit();
+  const button = await screen.findByRole('button', { name: 'Try again in 2 minutes' });
+  expect(button.getAttribute('aria-disabled')).toBe('true');
+  expect(screen.getByRole('alert').textContent).toBe(
+    'That is not the password. There were too many wrong ones, so you have to wait.',
+  );
+  await act(() => vi.advanceTimersByTimeAsync(60_000));
+  expect(screen.getByRole('button', { name: /^Try again in (30|29) seconds$/ })).toBeTruthy();
+  submit();
+  await act(() => vi.advanceTimersByTimeAsync(100));
+  expect(sent).toBe(1);
+
+  await act(() => vi.advanceTimersByTimeAsync(30_000));
+  expect(screen.getByRole('status').textContent).toBe('You can try again now.');
+  expect(screen.queryByRole('alert')).toBeNull();
+  submit();
+  expect(await screen.findByRole('button', { name: /^Try again in [12] seconds?$/ })).toBeTruthy();
+  expect(screen.getByRole('alert').textContent).toMatch(/^There were too many wrong ones/);
+  await act(() => vi.advanceTimersByTimeAsync(3000));
+  submit();
+  expect(await screen.findByRole('heading', { name: 'Tags' })).toBeTruthy();
+  expect(sent).toBe(3);
+});
+
 it('sets a password, and wants it typed twice', async () => {
   const { changes } = openLocked({ hasPassword: false, signedIn: true }, '/settings/password');
   await screen.findByLabelText('New password');
@@ -128,7 +170,8 @@ it('sets a password, and wants it typed twice', async () => {
 
 it('shows nothing of the app after signing out', async () => {
   openLocked({ hasPassword: true, signedIn: true }, '/settings/password');
-  const signOut = await screen.findByRole('button', { name: 'Sign out' });
+  const page = await screen.findByRole('main');
+  const signOut = await within(page).findByRole('button', { name: 'Sign out' });
   act(() => void toast('Cottage is deleted', { duration: 20_000 }));
   expect(await screen.findByText('Cottage is deleted')).toBeTruthy();
   fireEvent.click(signOut);

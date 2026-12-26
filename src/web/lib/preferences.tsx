@@ -1,14 +1,15 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { createContext, type ReactNode, useContext, useEffect } from 'react';
+import { createContext, type ReactNode, useContext, useLayoutEffect, useState } from 'react';
 import { toast } from 'sonner';
 import type { PreferencesUpdate } from '@/shared/data';
 import { type Currency, defaultCurrency } from '@/shared/money';
 import { PrivacyProvider, useAmountsHidden } from '@/web/components/money';
+import { Opening } from '@/web/components/opening';
 import { WeekStartProvider } from '@/web/components/ui/calendar';
 import { api, send } from './api';
 import { featureQuery } from './invalidation';
 import { loadPreferences } from './load-preferences';
-import { setTheme } from './theme';
+import { setTheme, showTheme } from './theme';
 
 export const preferencesQuery = featureQuery({
   queryKey: ['data', 'preferences'],
@@ -23,14 +24,25 @@ export const useDefaultCurrency = () => useContext(CurrencyContext);
 /**
  * Puts the preferences to work for everything under it. Until they are known, and also when they
  * cannot be read, amounts are hidden: someone may be looking.
+ *
+ * With `waits`, nothing of the app is there before the first answer. Whoever is not signed in gets a 401
+ * for it, and the login page.
  */
-export function PreferencesProvider({ children }: { children: ReactNode }) {
-  const { data } = useQuery(preferencesQuery);
+export function PreferencesProvider({ waits, children }: { waits: boolean; children: ReactNode }) {
+  const { data, failureCount } = useQuery(preferencesQuery);
+  // Once the app is there it stays, whatever comes of a later request.
+  const [isOpen, setOpen] = useState(!waits);
+  if (!isOpen && (data || failureCount > 0)) setOpen(true);
   const isHiddenAnyway = useAmountsHidden();
   const theme = data?.theme;
-  useEffect(() => {
+  // Before the paint, which would otherwise be in the theme of before.
+  useLayoutEffect(() => {
     if (theme) setTheme(theme);
   }, [theme]);
+  useLayoutEffect(() => {
+    if (isOpen) showTheme();
+  }, [isOpen]);
+  if (!isOpen) return <Opening />;
   return (
     <WeekStartProvider value={data?.weekStart ?? 'sunday'}>
       <CurrencyContext value={data?.currency ?? defaultCurrency}>

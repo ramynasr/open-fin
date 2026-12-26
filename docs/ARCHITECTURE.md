@@ -1282,7 +1282,9 @@ rule about writing transactions, and there because the helper keeps from happeni
   an old transaction can name them: leave those out wherever something new is chosen.
 - What the owner chose under Settings → Preferences is on the server, for every browser. The web app
   reads it with `useDefaultCurrency()` for the currency of something new and `useAmountsHidden()`; the
-  calendars know the first day of the week themselves. On the server it is `readPreferences(db)`. In an
+  calendars know the first day of the week themselves (`useWeekStart()` for anything else). Each browser keeps
+  the theme for its next first paint, by the script in `index.html`. One that has none yet stays blank until the
+  preferences are there, for 1.5 s at most (the class `theme-unknown`). On the server it is `readPreferences(db)`. In an
   answer with several currencies the default one comes first: sort with `byCurrency`.
 - Forms: `react-hook-form` + zod resolver using the shared schema. The form of a rule is an exception and
   keeps its values itself: they are texts and choices that `readValues` turns into the nested conditions
@@ -1861,7 +1863,7 @@ and the web app never works one out.
   what is to come.
 
 `GET /api/calendar/month` takes a `month`, this one when it is left out, and `account`, all of them when it is
-left out. It gives full weeks from Sunday (there is no setting for the first day), with what is due and
+left out. It gives full weeks, from the first day of the week in the preferences on, with what is due and
 what happened on each day. It has the years of `isUsualYear` (`dates.ts`), 1900 to 2199, and answers
 another one with 422 (`unusual_year`): a mistyped year would ask for thousands of years of days.
 
@@ -2105,14 +2107,17 @@ Optional, and off until the owner sets one. `features/access` has it all, apart 
 - **The cookie** is `HttpOnly`, `SameSite=Strict` and for `/api` only, and `Secure` when the browser came by HTTPS. Its name
   has an id from the file, as browsers share cookies between the ports of a machine.
 - **How long.** A browser stays signed in for 30 days after it was last used, and 90 days after signing in at most.
-- **Guessing.** `attempts.ts` counts wrong passwords for each address, and for all together at most 100 an hour. An
+- **Guessing.** An answer that starts a wait, or comes during one, has `waitSeconds` in its details (`waitDetails`). The
+  login page counts them down, but only to tell: the server alone refuses. `attempts.ts` counts wrong passwords for each address, and for all together at most 100 an hour. An
   attempt counts from when it begins. `X-Forwarded-For` is not used, since anyone can send it. Hashes are made one
   at a time, for the memory they take.
 - **Never** put what someone typed as a password in a message, an error or the log.
 
 In the web app, `fetchData` sees a 401 and `lib/sign-in.ts` tells `App`, which forgets everything loaded and shows the
-login page in place of the app. That page asks `GET /api/access` every 15 s and shows the app once the browser is signed
-in or no password is asked any more. A mutation that takes a password goes through `usePasswordMutation`, which does not
+login page in place of the app. The login page asks `GET /api/access` every 15 s and shows the app once the browser is
+signed in or no password is asked any more. On a first load nothing of the app is there until the preferences, which
+every page needs, are answered (`waits` of `PreferencesProvider`): whoever is signed out gets a 401 for them, and so
+sees the login page and nothing before it. A mutation that takes a password goes through `usePasswordMutation`, which does not
 keep it.
 
 ## Overview

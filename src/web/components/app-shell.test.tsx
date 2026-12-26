@@ -102,6 +102,39 @@ describe('app shell', () => {
     expect(localStorage.getItem('openfin.theme')).toBe('light');
   });
 
+  it('goes back to the theme of the device from the same button', async () => {
+    open('/');
+    const click = async (name: string) =>
+      fireEvent.click((await screen.findAllByRole('button', { name }))[0] as HTMLElement);
+    await click('Use dark theme');
+    await click('Use light theme');
+    await click('Use the same theme as this device');
+    expect(localStorage.getItem('openfin.theme')).toBe('system');
+    expect(document.documentElement.classList.contains('dark')).toBe(false);
+    expect((await screen.findAllByRole('button', { name: 'Use dark theme' })).length).toBe(2);
+  });
+
+  it('offers to sign out only while there is a password', async () => {
+    const openWith = (hasPassword: boolean) => {
+      vi.stubGlobal('fetch', async (input: string) =>
+        new URL(input, 'http://localhost').pathname === '/api/access'
+          ? Response.json({ hasPassword, signedIn: true })
+          : new Promise(() => {}),
+      );
+      open('/plan');
+    };
+    openWith(true);
+    expect(await screen.findByRole('button', { name: 'Sign out' })).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Open menu' }));
+    const menu = await screen.findByRole('dialog', { name: 'Menu' });
+    expect(within(menu).getByRole('button', { name: 'Sign out' })).toBeTruthy();
+    cleanup();
+    openWith(false);
+    expect(await screen.findByRole('navigation', { name: 'Main' })).toBeTruthy();
+    await act(() => new Promise((resolve) => setTimeout(resolve, 20)));
+    expect(screen.queryByRole('button', { name: 'Sign out' })).toBeNull();
+  });
+
   describe('the bell', () => {
     /** Opens a page while the server answers the count with this. Gives the paths it was asked for. */
     function openWith(answer: () => Response) {

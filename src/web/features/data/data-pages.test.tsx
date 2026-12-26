@@ -56,6 +56,55 @@ it('restores only after the backup is checked and the word is typed', async () =
   expect(changes).toHaveLength(4);
 });
 
+it('says which replaced records it goes back to and deletes, and that a restore is done', async () => {
+  const kept = { id: checked.id, replacedAt: '2026-03-02T16:30:00.000Z', bytes: 2 * 1024 ** 2 };
+  openPage('/settings/data', ({ path }) => {
+    if (path === '/api/data/preferences') return preferences;
+    if (path === '/api/data/replaced') return [kept];
+    return path.endsWith('/check') ? { ...checked, createdAt: null, missingFiles: 0 } : null;
+  });
+  fireEvent.click(await screen.findByRole('button', { name: /^Delete the records replaced/ }));
+  let dialog = await screen.findByRole('alertdialog');
+  expect(dialog.textContent).toMatch(
+    /Those replaced Mar 2, 2026, 11:30.a\.m\. \(2\.0 MB\)\. You can/,
+  );
+  fireEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }));
+  await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull());
+
+  fireEvent.click(screen.getByRole('button', { name: /^Go back to the records replaced/ }));
+  dialog = await screen.findByRole('alertdialog');
+  expect(dialog.textContent).toMatch(
+    /The records replaced Mar 2, 2026, 11:30.a\.m\. have 1 account/,
+  );
+  expect(dialog.textContent).toContain('They are from an older version');
+  expect(dialog.textContent).not.toContain('This file');
+  fireEvent.change(screen.getByLabelText(/Type replace/), { target: { value: 'Replace' } });
+  press('Replace my records');
+  expect(
+    await screen.findByText(/^The restore was done .* under “Replaced records”\.$/),
+  ).toBeTruthy();
+});
+
+it('closes the question about a backup that can no longer be restored', async () => {
+  let status = 507;
+  openPage('/settings/data', ({ method, path }) => {
+    if (path === '/api/data/preferences') return preferences;
+    if (path === '/api/data/restore' && method === 'POST') return checked;
+    return method === 'POST' ? refusal(status, 'x', `Refused with ${status}`) : [];
+  });
+  fireEvent.change(await screen.findByLabelText('Backup file'), {
+    target: { files: [new File(['x'], 'backup.tar.gz')] },
+  });
+  fireEvent.change(await screen.findByLabelText(/Type replace/), { target: { value: 'replace' } });
+  press('Replace my records');
+  expect(await screen.findByText('Refused with 507')).toBeTruthy();
+  expect(screen.getByRole('alertdialog')).toBeTruthy();
+  status = 404;
+  await waitFor(() => press('Replace my records'));
+  expect(await screen.findByText('Refused with 404')).toBeTruthy();
+  await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull());
+});
+
 it('says what attached files take, and deletes those of deleted transactions after a question', async () => {
   let ofDeleted = { files: 2, bytes: 3 * 1024 ** 2 };
   const changes = openPage('/settings/data', ({ method, path }) => {
@@ -144,6 +193,28 @@ it('saves each preference at once, and takes it back when the server refuses', a
       'false',
     ),
   );
+});
+
+it('shows nothing of the app until the first answer, and stays once it is there', async () => {
+  const answer = Promise.withResolvers<void>();
+  let isDown = false;
+  openPage('/settings/preferences', async ({ path }) => {
+    if (path !== '/api/data/preferences') return [];
+    await answer.promise;
+    return isDown ? refusal(503, 'down', 'Not now') : { ...preferences, theme: 'dark' };
+  });
+  document.documentElement.classList.add('theme-unknown');
+  expect(await screen.findByText('Loading Open Fin')).toBeTruthy();
+  expect(screen.queryByRole('navigation')).toBeNull();
+  answer.resolve();
+  expect(await screen.findByRole('navigation', { name: 'Main' })).toBeTruthy();
+  // No longer blank, and dark by then.
+  expect(document.documentElement.className).toBe('dark');
+
+  isDown = true;
+  fireEvent.click(screen.getByRole('switch', { name: 'Hide amounts' }));
+  expect(await screen.findByText('Your choice was not saved. Not now')).toBeTruthy();
+  expect(screen.getByRole('navigation', { name: 'Main' })).toBeTruthy();
 });
 
 it('hides amounts for as long as it does not know whether to', async () => {

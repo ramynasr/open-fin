@@ -1,6 +1,6 @@
 import { useSyncExternalStore } from 'react';
 import type { ThemeChoice } from '@/shared/data';
-import { readStored, removeStored, writeStored } from './storage';
+import { readStored, writeStored } from './storage';
 
 type Theme = 'light' | 'dark';
 
@@ -31,10 +31,23 @@ function subscribe(listener: () => void) {
  */
 export function setTheme(next: ThemeChoice) {
   choice = next;
-  if (next === 'system') removeStored(STORAGE_KEY);
-  else writeStored(STORAGE_KEY, next);
+  writeStored(STORAGE_KEY, next);
   applyChoice();
 }
+
+/** Ends the wait of index.html for the theme: by now it is known, or will not be soon. */
+export const showTheme = () => root.classList.remove('theme-unknown');
+
+/**
+ * What the button for the theme goes to: first to the other one than is shown, then to that of this
+ * device by its name, and then back to following the device.
+ */
+function nextChoice(): ThemeChoice {
+  const isDark = root.classList.contains('dark');
+  if (choice !== 'system' && isDark === systemIsDark.matches) return 'system';
+  return isDark ? 'light' : 'dark';
+}
+export const useNextTheme = () => useSyncExternalStore(subscribe, nextChoice);
 
 export function useTheme(): Theme {
   return useSyncExternalStore(subscribe, () =>

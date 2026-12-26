@@ -5,6 +5,8 @@ import { toast } from 'sonner';
 /** Counts the times someone signed in here. */
 let visit = 0;
 let isLocked = false;
+/** Someone signed in, and the app is not there yet. */
+let isEntering = false;
 const listeners = new Set<() => void>();
 
 function change(locked: boolean) {
@@ -22,7 +24,20 @@ export function signedOut(during = visit) {
 
 export function signedIn() {
   visit += 1;
-  if (isLocked) change(false);
+  if (!isLocked) return;
+  isEntering = true;
+  change(false);
+}
+
+/**
+ * For the app as it takes the place of the login page. The field that had the focus is gone, and the
+ * keyboard would start at the top of the window.
+ */
+export function useFocusAfterSignIn() {
+  useEffect(() => {
+    if (isEntering) document.getElementById('content')?.focus();
+    isEntering = false;
+  }, []);
 }
 
 /**

@@ -74,6 +74,62 @@ test('the theme follows a system change while the page is open', async ({ page, 
   await expect(page.locator('html')).not.toHaveClass('dark');
 });
 
+test('a browser that has not been here before shows the chosen theme and no other', async ({
+  page,
+  browser,
+  freshApp,
+}) => {
+  const data = { theme: 'dark' };
+  await page.request.patch(`${freshApp.url}/api/data/preferences`, { data });
+  const context = await browser.newContext({ colorScheme: 'light' });
+  await context.addInitScript(() => {
+    const seen = new Set<string>();
+    Object.assign(window, { seen });
+    const look = () => {
+      const { body, documentElement } = document;
+      if (body && getComputedStyle(body).visibility === 'visible')
+        seen.add(documentElement.classList.contains('dark') ? 'dark' : 'light');
+      requestAnimationFrame(look);
+    };
+    look();
+  });
+  const stranger = await context.newPage();
+  const seen = () =>
+    stranger.evaluate(() => [...(window as unknown as { seen: Set<string> }).seen]);
+  // As over a slow network.
+  await stranger.route('**/api/data/preferences', async (route) => {
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    await route.continue();
+  });
+  await stranger.goto(freshApp.url);
+  await expect(stranger.getByRole('heading', { level: 1 })).toBeVisible();
+  expect(await seen()).toEqual(['dark']);
+
+  // Without an answer it does not stay blank.
+  await context.clearCookies();
+  await stranger.evaluate(() => localStorage.clear());
+  await stranger.unroute('**/api/data/preferences');
+  await stranger.route('**/api/data/preferences', () => {});
+  await stranger.reload();
+  await expect(stranger.getByRole('status')).toBeVisible();
+  expect(await seen()).toEqual(['light']);
+  await context.close();
+});
+
+test('the button for the theme goes back to that of the device', async ({ page, freshApp }) => {
+  await page.emulateMedia({ colorScheme: 'light' });
+  await page.goto(freshApp.url);
+  for (const name of ['Use dark theme', 'Use light theme', 'Use the same theme as this device']) {
+    const saved = page.waitForResponse('**/api/data/preferences');
+    await page.getByRole('button', { name }).click();
+    await saved;
+  }
+  await page.reload();
+  await expect(page.getByRole('button', { name: 'Use dark theme' })).toBeVisible();
+  await page.emulateMedia({ colorScheme: 'dark' });
+  await expect(page.locator('html')).toHaveClass('dark');
+});
+
 test('the shell works when the browser blocks storage', async ({ page, freshApp }) => {
   await page.addInitScript(() => {
     Object.defineProperty(window, 'localStorage', {
