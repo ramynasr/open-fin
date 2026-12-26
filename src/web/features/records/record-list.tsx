@@ -76,6 +76,8 @@ type Shown<T> =
   | { name: 'merge'; records: T[] }
   | { name: 'deleteMany'; records: T[]; isUnused: boolean };
 
+const keyHelp = 'T opens the transactions of a row, and M a menu of actions.';
+
 /** A record that was saved, whose row can be elsewhere or gone once the list is loaded again. */
 interface Landing {
   id: string;
@@ -112,7 +114,7 @@ export function RecordList<T extends ListedRecord>(props: RecordListProps<T>) {
   );
 
   const menu = (record: T) => (
-    <RowMenu name={record.name}>
+    <RowMenu name={record.name} shortcut="M">
       <DropdownMenuItem
         onClick={() => {
           // Not every browser focuses a button that is clicked, and the table goes by the focus.
@@ -132,7 +134,7 @@ export function RecordList<T extends ListedRecord>(props: RecordListProps<T>) {
     </RowMenu>
   );
   const usageOf = ({ id, name, usageCount }: T) => (
-    <UsageLink name={name} count={usageCount} filter={filterFor(id)} />
+    <UsageLink name={name} count={usageCount} filter={filterFor(id)} shortcut="T" />
   );
   // biome-ignore lint/correctness/useExhaustiveDependencies: the cells only use what never changes
   const allColumns = useMemo<DataColumn<T>[]>(
@@ -224,6 +226,8 @@ export function RecordList<T extends ListedRecord>(props: RecordListProps<T>) {
         getRowId={({ id }) => id}
         getRowLabel={({ name }) => name}
         defaultSort={{ id: 'name', desc: false }}
+        keyHelp={keyHelp}
+        cardKeyHelp={keyHelp}
         onRowActivate={(record) => open({ name: 'edit', record, fromMenu: false })}
         selection={{
           value: existing,

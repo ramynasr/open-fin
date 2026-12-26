@@ -55,6 +55,25 @@ test.describe('tags', () => {
     await expect(actions(page, 'Cottage')).toBeVisible();
   });
 
+  test('the list is one Tab stop, and its keys reach what is in a row', async ({ page }) => {
+    const grid = page.getByRole('grid', { name: 'Tags' });
+    const active = grid.locator('tr[data-active]');
+    await expect(grid.locator('tbody').locator('a, button')).not.toHaveCount(0);
+    await expect(grid.locator('tbody').locator(':is(a, button):not([tabindex="-1"])')).toHaveCount(
+      0,
+    );
+    await grid.focus();
+    await page.keyboard.press('Home');
+    const name = (await active.getByRole('button').first().getAttribute('aria-label')) ?? '';
+    await page.keyboard.press('m');
+    await expect(page.getByRole('menu', { name })).toBeVisible();
+    await page.keyboard.press('Escape');
+    await expect(page.getByRole('menu')).toHaveCount(0);
+    await expect(grid).toBeFocused();
+    await page.keyboard.press('t');
+    await expect(page).toHaveURL(/\/transactions\?tag=/);
+  });
+
   test('two merged tags become one with the use of both', async ({ page, freshApp }) => {
     const seattle = await idOf(page, freshApp.url, 'tags', 'Trip: Seattle');
     const halifax = await idOf(page, freshApp.url, 'tags', 'Trip: Halifax');
