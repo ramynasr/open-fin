@@ -162,6 +162,22 @@ test('a refused save keeps the focus in the form', async ({ page, freshApp }) =>
   await expect(name).toHaveValue('Household');
 });
 
+test('a name that another account has is refused', async ({ page, freshApp, consoleErrors }) => {
+  await addAccount(page, freshApp.url, 'Cottage Fund', '10');
+  await page.getByRole('button', { name: 'Add account' }).click();
+  const form = page.getByRole('dialog', { name: 'Add an account' });
+  const name = form.getByRole('textbox', { name: 'Name' });
+  await name.fill('cottage  fund');
+  await name.press('Enter');
+  const alert = form.getByRole('alert');
+  await expect(alert).toHaveText('“Cottage Fund” is already the name of another account');
+  expect(consoleErrors.splice(0)).toEqual([expect.stringContaining('a status of 409')]);
+  await name.fill('Cottage Roof');
+  await name.press('Enter');
+  await expect(form).toHaveCount(0);
+  await expect(row(page, 'Cottage Roof')).toBeVisible();
+});
+
 test('another currency for an account with transactions is confirmed first', async ({
   page,
   freshApp,
