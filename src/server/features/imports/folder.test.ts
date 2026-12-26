@@ -15,7 +15,13 @@ import { join, relative } from 'node:path';
 import { eq, sql } from 'drizzle-orm';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { openDatabase } from '../../../db/client.ts';
-import { accounts, importBatches, settings, transactions } from '../../../db/schema/index.ts';
+import {
+  accounts,
+  accountBalanceAnchors as anchors,
+  importBatches,
+  settings,
+  transactions,
+} from '../../../db/schema/index.ts';
 import type {
   ImportBatch,
   ImportBlocker,
@@ -530,6 +536,54 @@ describe('saving by itself', () => {
       // Saving that one is agreeing again.
       await agree((await imports())[0]?.id ?? '');
       expect(await arrive('fourth.ofx', file('d', '23'))).toBe('committed');
+    });
+
+    it('does not happen after a plain one, when the owner forgot the way that read it', async () => {
+      await byHand(file('a', '02'), { profileName: 'My bank' });
+      await byHand(file('b', '09'));
+      for (const { id } of await profiles())
+        await call('DELETE', `/profiles/${id}`, undefined, 204);
+      await watch({ autoSave: true });
+      expect(await arrive('third.ofx', file('c', '16'))).toBe('preview');
+    });
+
+    it('does not happen to a file of another bank that has the same number', async () => {
+      const at = (bank: string, text: string) =>
+        text.replace('<ACCTID>', `<BANKID>${bank}<ACCTID>`);
+      await byHand(at('000000001', file('a', '02')));
+      await watch({ autoSave: true });
+      expect(await arrive('other.ofx', at('000000002', file('b', '09')))).toBe('preview');
+      expect(await arrive('same.ofx', at('000000001', file('c', '16')))).toBe('committed');
+    });
+
+    it('happens to a file of two accounts only when the owner saved one of each', async () => {
+      const importKeys = [routeKey('1234567-0002')];
+      const isSavings = eq(accounts.id, own['0002'] ?? '');
+      db.update(accounts).set({ importKeys }).where(isSavings).run();
+      const both = (id: string, day: string) =>
+        file(id, day).replace('</OFX>', '') +
+        file(`${id}2`, day, '1234567-0002').replace('<OFX>', '');
+      await byHand();
+      await watch({ autoSave: true });
+      expect(await arrive('both.ofx', both('b', '09'))).toBe('preview');
+      await agree((await imports())[0]?.id ?? '');
+      expect(await arrive('next.ofx', both('c', '16'))).toBe('committed');
+    });
+
+    it('does not happen when the owner has another balance for the day than the bank', async () => {
+      const withBalance = (id: string, day: string, balance: string) =>
+        file(id, day).replace(
+          '</STMTRS>',
+          `<LEDGERBAL><BALAMT>${balance}<DTASOF>202603${day}</LEDGERBAL></STMTRS>`,
+        );
+      await byHand();
+      const accountId = own['0001'] ?? '';
+      for (const date of ['2026-03-09', '2026-03-16']) {
+        db.insert(anchors).values({ accountId, date, balance: 5000, source: 'manual' }).run();
+      }
+      await watch({ autoSave: true });
+      expect(await arrive('other.ofx', withBalance('b', '09', '50.01'))).toBe('preview');
+      expect(await arrive('same.ofx', withBalance('c', '16', '50.00'))).toBe('committed');
     });
 
     it('happens only to a file that is read as that one was', async () => {

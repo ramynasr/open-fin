@@ -87,10 +87,11 @@ export interface BatchChanges {
   /** What this import taught about files like this one. */
   profile: { id: string; lesson: Lesson } | null;
   /**
-   * How an OFX file was read that the owner saved themselves, and whether a saved way had a part in
-   * it. Missing for any other file, and in an import from before this was kept.
+   * How an OFX file was read that the owner saved themselves, whose it was as its signature says, and
+   * whether a saved way had a part in it. Missing for any other file, and in an import from before
+   * this was kept.
    */
-  byHand?: { mapping: OfxMapping; hasWay: boolean };
+  byHand?: { mapping: OfxMapping; signature: string | null; hasWay: boolean };
   /** Records that were added for the rows. All have the time of the batch in both columns. */
   created: { payees: string[]; categories: string[]; tags: string[] };
   /** Rules that were left out because they took too long. */
@@ -182,7 +183,7 @@ function save(db: Db, batchId: string, { check, profileName, isByHand = false }:
   };
   if (isByHand && state.mapping?.format === 'ofx') {
     const hasWay = state.mappingFrom === 'profile' || changes.profile !== null;
-    changes.byHand = { mapping: state.mapping, hasWay };
+    changes.byHand = { mapping: state.mapping, signature: state.signature, hasWay };
   }
   const categoryOf = ({ draft, newCategory }: DraftRow) =>
     categoryIdOf({ categoryId: draft?.categoryId ?? null, newCategory });

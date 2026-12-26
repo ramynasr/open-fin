@@ -359,10 +359,13 @@ test('an OFX file in the folder needs nobody once one of its account was importe
   await move.click();
   await expect(move).toBeChecked();
   const march = await readFile('fixtures/imports/bank-sgml.ofx', 'utf8');
-  const april = march.replaceAll('202603', '202604').replaceAll('T-000', 'T-100');
-  await writeFile(join(folder, 'april.ofx'), april);
+  const may = march
+    .replaceAll('202603', '202605')
+    .replaceAll('T-000', 'T-100')
+    .replace('2840.50', '4681.00');
+  await writeFile(join(folder, 'may.ofx'), may);
   await expect.poll(() => readdir(folder), { timeout: 30_000 }).toEqual(['Imported']);
-  await expect(page.getByRole('link', { name: 'april.ofx', exact: true })).toBeVisible();
+  await expect(page.getByRole('link', { name: 'may.ofx', exact: true })).toBeVisible();
   await expect(page.getByText('Waiting for you')).toHaveCount(0);
 
   // The choices were for that folder, and not for the next one.
@@ -372,6 +375,7 @@ test('an OFX file in the folder needs nobody once one of its account was importe
   await page.getByRole('button', { name: 'Watch this folder' }).click();
   await expect(byItself).not.toBeChecked();
   await expect(move).not.toBeChecked();
+  await balanceIs(page, url, name, '$4,681.00');
 });
 
 test('a file of another bank is known by its account, which then says how far it is imported', async ({

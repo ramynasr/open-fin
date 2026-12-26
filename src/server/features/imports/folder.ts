@@ -8,10 +8,16 @@ import { isDeepStrictEqual } from 'node:util';
 import { and, desc, eq, inArray, isNotNull, sql } from 'drizzle-orm';
 import { HTTPException } from 'hono/http-exception';
 import type { Db } from '../../../db/client.ts';
-import { accounts, importBatches, settings } from '../../../db/schema/index.ts';
+import {
+  accounts,
+  accountBalanceAnchors as anchors,
+  importBatches,
+  settings,
+} from '../../../db/schema/index.ts';
 import {
   doneFolder,
   type FolderFileState,
+  type ImportBalance,
   type ImportFolder,
   type ImportFolderStatus,
   type ImportPreview,
@@ -23,7 +29,14 @@ import { fail } from '../../lib/errors.ts';
 import { checkNotices } from '../../lib/notices.ts';
 import { type BatchChanges, commitBatch } from './commit.ts';
 import { maskNumbers, routeKey } from './keys.ts';
-import { createFromFile, discard, findBatch, tooLargeText, viewPreview } from './service.ts';
+import {
+  createFromFile,
+  discard,
+  findBatch,
+  findPreview,
+  tooLargeText,
+  viewPreview,
+} from './service.ts';
 
 /*
  * Reads new files from a folder that the owner chose, as if they had uploaded them. It looks every
@@ -92,7 +105,7 @@ function writeSetting(db: Db, key: string, value: unknown) {
 }
 
 const noFolder: ImportFolder = { path: null, autoSave: false, moveDone: false };
-/** What the owner chose is for one folder, so it ends with that, and the next one starts afresh. */
+/** Stopping ends what the owner chose too, so that the next folder starts afresh. */
 const withoutChoices = (folder: ImportFolder) => (folder.path === null ? noFolder : folder);
 
 function readFolder(db: Db): ImportFolder {
@@ -486,18 +499,21 @@ function readByHand(db: Db) {
 
 /**
  * Whether nothing is left to ask or to look at: the owner agreed to the way it is read before, or it
- * was checked with real files, or it is an OFX file that is read as the last one that the owner saved
- * for the account; every account is known by its number; and there is nothing that the page of the
- * import would point out.
+ * was checked with real files, or it is an OFX file of the same bank and read as the last one that the
+ * owner saved for the account; every account is known by its number; and there is nothing that the
+ * page of the import would point out.
  */
 export function isClear(db: Db, preview: ImportPreview): boolean {
   const { mapping, mappingFrom, bank, routes, categories, proposed } = preview;
   const isAsByHand = () => {
     const byHand = readByHand(db);
+    const { signature } = findPreview(db, preview.id).state;
     return routes.every(({ accountId }) => {
       const last = byHand.get(accountId ?? '');
       // A saved way speaks for itself, and once it is forgotten the owner has to look again.
-      return last && !last.hasWay && isDeepStrictEqual(last.mapping, mapping);
+      if (!last || last.hasWay) return false;
+      // Two banks can have the same number for an account, above all when it is short or masked.
+      return last.signature === signature && isDeepStrictEqual(last.mapping, mapping);
     });
   };
   const isConfirmed =
@@ -518,11 +534,15 @@ export function isClear(db: Db, preview: ImportPreview): boolean {
   const isNumber = (key: string) => key.replaceAll(/\D/g, '').length >= 4;
   const isKnown = ({ key, accountId }: ImportRoute) =>
     isNumber(key) && keys.get(accountId ?? '')?.includes(routeKey(key));
+  const isDisputed = ({ accountId, date, balance, kept }: ImportBalance) => {
+    const isDay = and(eq(anchors.accountId, accountId), eq(anchors.date, date));
+    return kept && db.select().from(anchors).where(isDay).get()?.balance !== balance;
+  };
   const remarks = [
     ...[preview.blockers.length, proposed.invalid, proposed.match, preview.linesLeftOut],
     ...[preview.reusedIds, preview.balancesLeftOut.length, preview.slowRuleIds.length],
     categories.filter(({ categoryId }) => !categoryId).length,
-    ...[preview.newTags.length, preview.notedRows],
+    ...[preview.newTags.length, preview.notedRows, preview.balances.filter(isDisputed).length],
   ];
   return (
     !!isConfirmed &&

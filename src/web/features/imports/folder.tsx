@@ -23,7 +23,7 @@ export function WatchedFolder() {
         </h2>
         <p className="text-muted-foreground">
           Statements that you save to this folder come in by themselves, and wait above for you to
-          check.
+          check, unless you choose otherwise below.
         </p>
       </div>
       {data ? (
