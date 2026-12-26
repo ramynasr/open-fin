@@ -5,8 +5,9 @@ import { useEffect, useEffectEvent, useId, useMemo, useRef, useState } from 'rea
 import { toast } from 'sonner';
 import { type CategoryItem, maxDepth, treeOf } from '@/shared/categories';
 import { categoryKinds } from '@/shared/lists';
-import { foldText } from '@/shared/names';
+import { matchText } from '@/shared/names';
 import { CategoryPicker } from '@/web/components/category-picker';
+import { ConfirmDialog } from '@/web/components/confirm-dialog';
 import { PageShell } from '@/web/components/page-shell';
 import { EmptyState, ErrorState, LoadingState } from '@/web/components/states';
 import { Badge } from '@/web/components/ui/badge';
@@ -30,7 +31,7 @@ import { type AddedCategory, CategoryForm, type CategoryTree, MoveDialog } from 
 
 type Shown =
   | { name: 'add'; parentId: string | null }
-  | { name: 'edit' | 'move' | 'merge' | 'delete'; category: CategoryItem };
+  | { name: 'edit' | 'move' | 'hide' | 'merge' | 'delete'; category: CategoryItem };
 
 /** What every row of the tree needs. */
 interface TreeProps {
@@ -65,9 +66,9 @@ export function CategoriesPage() {
   const change = useRecordChange('categories');
   const [search, setSearch] = useState('');
   const searchField = useRef<HTMLInputElement>(null);
-  const wanted = foldText(search.trim());
+  const wanted = matchText(search);
   const found = useMemo(
-    () => (data ?? []).filter(({ name }) => foldText(name).includes(wanted)),
+    () => (data ?? []).filter(({ name }) => matchText(name).includes(wanted)),
     [data, wanted],
   );
   const inSearch = useMemo(() => {
@@ -260,6 +261,19 @@ export function CategoriesPage() {
           onMoved={(parentId) => handleMoved(shown.category, parentId)}
         />
       )}
+      {shown?.name === 'hide' && (
+        <ConfirmDialog
+          key={key}
+          {...props}
+          title={`Hide ${shown.category.name}?`}
+          description={`${describeFiling(shown.category.filedBy)} at it or at what is under it. Pickers leave out what is hidden, but new transactions still go there that way.`}
+          confirmLabel="Hide"
+          onConfirm={() => {
+            props.onOpenChange(false);
+            handleChange(() => setHidden(shown.category.id, true));
+          }}
+        />
+      )}
       {shown?.name === 'merge' && (
         <MergeCategory
           key={key}
@@ -280,6 +294,18 @@ export function CategoriesPage() {
       )}
     </PageShell>
   );
+}
+
+const names = new Intl.ListFormat('en-CA', { type: 'conjunction' });
+
+const setHidden = (id: string, hidden: boolean) =>
+  send(api.categories[':id'].$patch({ param: { id }, json: { hidden } }));
+
+/** For example "2 rules and 1 payee still point". */
+function describeFiling({ rules, payees }: CategoryItem['filedBy']) {
+  const parts = [rules > 0 && plural(rules, 'rule'), payees > 0 && plural(payees, 'payee')];
+  const verb = rules + payees === 1 ? 'points' : 'point';
+  return `${names.format(parts.filter((part) => part !== false))} still ${verb}`;
 }
 
 const isInSearch = ({ id }: CategoryItem, inSearch: TreeProps['inSearch']) =>
@@ -362,10 +388,7 @@ function CategoryRow({ category, first, before, after, ...rest }: CategoryRowPro
   // Among the few that a search leaves, the next place is not the one it seems to be.
   const isFirst = !before || inSearch !== null;
   const isLast = after.length === 0 || inSearch !== null;
-  const hide = () =>
-    onChange(() =>
-      send(api.categories[':id'].$patch({ param: { id }, json: { hidden: !ownHidden } })),
-    );
+  const isFiledIn = Object.values(category.filedBy).some((count) => count > 0);
 
   return (
     <li>
@@ -426,7 +449,15 @@ function CategoryRow({ category, first, before, after, ...rest }: CategoryRowPro
               Add one under it…
             </RowAction>
           )}
-          <RowAction onClick={hide}>{ownHidden ? 'Stop hiding' : 'Hide'}</RowAction>
+          <RowAction
+            onClick={() =>
+              !ownHidden && isFiledIn
+                ? open({ name: 'hide', category })
+                : onChange(() => setHidden(id, !ownHidden))
+            }
+          >
+            {ownHidden ? 'Stop hiding' : 'Hide'}
+          </RowAction>
           <DropdownMenuSeparator />
           {isSystem ? (
             <DropdownMenuGroup>
@@ -472,7 +503,6 @@ interface ReplaceProps extends DialogProps {
   category: CategoryItem;
 }
 
-const names = new Intl.ListFormat('en-CA', { type: 'conjunction' });
 const listNames = (categories: CategoryItem[]) => names.format(categories.map(({ name }) => name));
 const describeChildren = (children: CategoryItem[]) =>
   children.length > 3

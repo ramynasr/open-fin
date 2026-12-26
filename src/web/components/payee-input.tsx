@@ -1,7 +1,7 @@
 import { Autocomplete } from '@base-ui/react/autocomplete';
 import type { ComponentProps } from 'react';
 import { none } from '@/shared/filters';
-import { foldText, nameKey } from '@/shared/names';
+import { matchText, nameKey } from '@/shared/names';
 import type { PayeeRef } from '@/shared/reference';
 import { Input } from '@/web/components/ui/input';
 import { useReference } from '@/web/lib/reference';
@@ -40,7 +40,7 @@ export function PayeeInput({ value, onChange, ...props }: PayeeInputProps) {
     <Autocomplete.Root<Option>
       items={payees.map(toOption)}
       itemToStringValue={({ label }) => label}
-      filter={({ label }, query) => foldText(label).includes(foldText(query.trim()))}
+      filter={({ label }, query) => matchText(label).includes(matchText(query))}
       limit={shownAtOnce}
       value={value}
       onValueChange={(name, { reason }) => {

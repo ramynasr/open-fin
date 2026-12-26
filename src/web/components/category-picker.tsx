@@ -20,6 +20,8 @@ type CategoryPickerProps = PickerProps & {
    * chosen.
    */
   withDescendants?: boolean;
+  /** In place of the list when there is nothing in it. */
+  emptyText?: string;
   /** Leaves out the categories it is false for, unless they are chosen already. */
   offers?: (category: CategoryRef) => boolean;
 };

@@ -6,7 +6,7 @@ import { plural } from '@/web/lib/plural';
 
 export const categoriesQuery = featureQuery({
   queryKey: ['categories', 'list'],
-  dependsOn: ['transactions'],
+  dependsOn: ['transactions', 'rules', 'payees'],
   queryFn: () => send(api.categories.$get()),
 });
 

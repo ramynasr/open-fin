@@ -2,12 +2,12 @@ import { eq } from 'drizzle-orm';
 import type { Db } from '../../../db/client.ts';
 import { categories, payees } from '../../../db/schema/index.ts';
 import { named, nameKey } from '../../../shared/names.ts';
-import type { PayeeItem, PayeeUpdate } from '../../../shared/payees.ts';
+import type { PayeeItem, PayeesDelete, PayeeUpdate } from '../../../shared/payees.ts';
 import type { AdjustedFilter, MergeRequest, Usage } from '../../../shared/records.ts';
 import { fail } from '../../lib/errors.ts';
 import { refuseTakenName } from '../../lib/names.ts';
 import { reassignPayee, rememberName, renamePayeeInRules } from '../../lib/reassign.ts';
-import { countByPayee, readUsage } from '../../lib/usage.ts';
+import { countByPayee, readUsage, usedPayees } from '../../lib/usage.ts';
 
 const { compare } = new Intl.Collator('en-CA', { numeric: true });
 
@@ -17,13 +17,14 @@ const find = (db: Db, id: string) =>
 export function listPayees(db: Db): PayeeItem[] {
   const { id, name, defaultCategoryId } = payees;
   const uses = countByPayee(db);
+  const used = usedPayees(db);
   return db
     .select({ id, name, defaultCategoryId })
     .from(payees)
     .all()
     .map((payee) => {
       const { count = 0, lastUsed = null } = uses.get(payee.id) ?? {};
-      return { ...payee, usageCount: count, lastUsed };
+      return { ...payee, usageCount: count, isUsed: used.has(payee.id), lastUsed };
     })
     .sort((a, b) => compare(a.name, b.name));
 }
@@ -35,14 +36,16 @@ export function updatePayee(db: Db, id: string, { name, defaultCategoryId }: Pay
       const category = tx.select().from(categories).where(eq(categories.id, defaultCategoryId));
       if (!category.get()) fail(422, 'No such category', { code: 'no_such_category' });
     }
-    if (name !== undefined) {
+    const isOther = name !== undefined && name !== payee.name;
+    // A form sends the name as it is too, which can be from when the space between words counted.
+    if (isOther) {
       refuseTakenName(tx, payees, name, { self: payee });
       renamePayeeInRules(tx, payee.name, named(name).name);
       if (nameKey(name) !== payee.nameKey) rememberName(tx, id, payee.nameKey);
     }
     const updatedAt = new Date().toISOString();
     tx.update(payees)
-      .set({ defaultCategoryId, ...(name !== undefined && named(name)), updatedAt })
+      .set({ defaultCategoryId, ...(isOther && named(name)), updatedAt })
       .where(eq(payees.id, id))
       .run();
   });
@@ -87,5 +90,19 @@ export function replacePayees(
       return ids;
     });
     return [...new Set(changed)];
+  });
+}
+
+/** Deletes payees that no transaction has, except in the bin. Returns the ids as `replacePayees`. */
+export function deletePayees(db: Db, { ids, onlyUnused }: PayeesDelete): string[] {
+  return db.transaction((tx) => {
+    const uses = onlyUnused ? usedPayees(tx) : countByPayee(tx);
+    const used = ids.find((id) => uses.has(id));
+    if (used) {
+      const why = onlyUnused ? 'is in use' : 'has transactions';
+      const message = `“${find(tx, used).name}” ${why} by now, so none is deleted`;
+      fail(409, message, { code: 'in_use' });
+    }
+    return replacePayees(tx, [...new Set(ids)]);
   });
 }

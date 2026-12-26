@@ -1,6 +1,6 @@
-import { and, eq, isNull, ne } from 'drizzle-orm';
+import { and, eq, isNull, ne, sql } from 'drizzle-orm';
 import type { Db } from '../../../db/client.ts';
-import { categories } from '../../../db/schema/index.ts';
+import { categories, payees, rules } from '../../../db/schema/index.ts';
 import {
   type CategoryCreate,
   type CategoryItem,
@@ -41,12 +41,35 @@ export function listCategories(db: Db): CategoryItem[] {
       found.set(id, (found.get(id) ?? new Set()).add(transactionId));
     }
   }
+  const filedBy = countFiling(db, (id) => rows.get(id)?.parentId ?? null);
   return readCategories(db).map((category) => ({
     ...category,
+    filedBy: filedBy(category.id),
     ownColour: rows.get(category.id)?.colour ?? null,
     ownHidden: rows.get(category.id)?.hidden ?? false,
     transactionCount: found.get(category.id)?.size ?? 0,
   }));
+}
+
+/** Gives what the rules and payees that name a category, or one under it, come to. */
+function countFiling(db: Db, parentOf: (id: string) => string | null) {
+  const found = new Map<string, CategoryItem['filedBy']>();
+  const count = (use: keyof CategoryItem['filedBy'], categoryId: string | null) => {
+    for (let id = categoryId; id; id = parentOf(id)) {
+      const known = found.get(id) ?? { rules: 0, payees: 0 };
+      found.set(id, { ...known, [use]: known[use] + 1 });
+    }
+  };
+  const ruled = db
+    .select({ id: sql<string | null>`${rules.actions} ->> '$.categoryId'` })
+    .from(rules)
+    .where(sql`json_valid(${rules.actions})`)
+    .all();
+  for (const { id } of ruled) count('rules', id);
+  for (const { id } of db.select({ id: payees.defaultCategoryId }).from(payees).all()) {
+    count('payees', id);
+  }
+  return (id: string) => found.get(id) ?? { rules: 0, payees: 0 };
 }
 
 const readTree = (db: Db) => treeOf(readCategories(db));
@@ -96,13 +119,14 @@ export function updateCategory(db: Db, id: string, { name, ...changes }: Categor
   db.transaction((tx) => {
     const category = find(readTree(tx), id);
     // A form sends every field, also the name of a system category as it is.
-    if (name !== undefined && name !== category.name) {
+    const isOther = name !== undefined && name !== category.name;
+    if (isOther) {
       refuseSystem(category, 'renamed');
       refuseTakenName(tx, categories, name, { self: category, among: isUnder(category.parentId) });
     }
     const updatedAt = new Date().toISOString();
     tx.update(categories)
-      .set({ ...changes, ...(name !== undefined && named(name)), updatedAt })
+      .set({ ...changes, ...(isOther && named(name)), updatedAt })
       .where(eq(categories.id, id))
       .run();
   });

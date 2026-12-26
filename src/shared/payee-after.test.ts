@@ -1,6 +1,6 @@
 import { expect, it } from 'vitest';
+import { matchText } from './names.ts';
 import { payeeAfter } from './payee-after.ts';
-import { matchText } from './rules.ts';
 
 const starts = ['Sent', 'Sent to', 'Dépôt de paie', 'Paie /'].map(matchText);
 

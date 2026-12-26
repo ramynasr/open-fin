@@ -30,6 +30,7 @@ import { currencies } from '../../../shared/money.ts';
 import { nameKey } from '../../../shared/names.ts';
 import { type DraftTransaction, emit } from '../../lib/hooks.ts';
 import { inIds } from '../../lib/in-ids.ts';
+import { byNameKey } from '../../lib/names.ts';
 import type { AccountKinds, Answer } from './answers.ts';
 import type { BankReading } from './banks.ts';
 import { compareOwn, compareRows, contentKey, type Incoming, type Verdict } from './dedupe.ts';
@@ -562,13 +563,7 @@ export function newTags(db: Db, rows: ReviewedRow[]): string[] {
     if (action !== 'match') return action === 'add';
     return !!verdict?.existing && !verdict.existing.hasParts && !closed.has(verdict.existing.id);
   };
-  const known = new Set(
-    db
-      .select()
-      .from(tags)
-      .all()
-      .map((tag) => tag.nameKey),
-  );
+  const known = new Set(byNameKey(db.select().from(tags).all()).keys());
   return rows
     .filter(takesTags)
     .flatMap(({ row, action }) => [

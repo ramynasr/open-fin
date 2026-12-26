@@ -9,7 +9,7 @@ import {
   useState,
 } from 'react';
 import type { Filter } from '@/shared/filters';
-import { foldText } from '@/shared/names';
+import { matchText } from '@/shared/names';
 import type { Usage } from '@/shared/records';
 import { type DataColumn, DataTable, type DataTableHandle } from '@/web/components/data-table';
 import { ErrorState } from '@/web/components/states';
@@ -17,7 +17,13 @@ import { Button } from '@/web/components/ui/button';
 import { DropdownMenuItem, DropdownMenuSeparator } from '@/web/components/ui/dropdown-menu';
 import { noRows, pruneSelection, type RowSelection } from '@/web/lib/row-selection';
 import { type RecordFeature, type RecordFormProps, useDialogs } from './changes';
-import { DeleteDialog, MergeDialog, nouns, type TargetPickerProps } from './dialogs';
+import {
+  DeleteDialog,
+  DeleteManyDialog,
+  MergeDialog,
+  nouns,
+  type TargetPickerProps,
+} from './dialogs';
 import { ListSearch, NoMatches } from './list-search';
 import { isFocusFree, RowMenu, UsageLink } from './parts';
 
@@ -25,6 +31,9 @@ interface ListedRecord {
   id: string;
   name: string;
   usageCount: number;
+  /** Whether anything has it, also without a transaction. Goes with `removeMany`. */
+  isUsed?: boolean;
+  defaultCategoryId?: string | null;
 }
 
 interface RecordListProps<T extends ListedRecord> {
@@ -40,6 +49,11 @@ interface RecordListProps<T extends ListedRecord> {
   filterFor: (id: string) => Filter;
   usage: (id: string) => Promise<Usage>;
   remove: (id: string) => Promise<unknown>;
+  /**
+   * Deletes records without transactions together, for lists that fill up by themselves. With
+   * `onlyUnused` it has to refuse when anything uses one of them by now.
+   */
+  removeMany?: (ids: string[], onlyUnused: boolean) => Promise<unknown>;
   merge: (fromIds: string[], toId: string) => Promise<unknown>;
   /** Offers the records it is given true for. */
   picker: (props: TargetPickerProps, offers: (record: { id: string }) => boolean) => ReactNode;
@@ -54,7 +68,8 @@ interface RecordListProps<T extends ListedRecord> {
 type Shown<T> =
   | { name: 'edit'; record: T; fromMenu: boolean }
   | { name: 'delete'; record: T }
-  | { name: 'merge'; records: T[] };
+  | { name: 'merge'; records: T[] }
+  | { name: 'deleteMany'; records: T[]; isUnused: boolean };
 
 /** A record that was saved, whose row can be elsewhere or gone once the list is loaded again. */
 interface Landing {
@@ -67,7 +82,7 @@ interface Landing {
 
 /** The settings page of tags and of payees: a list to search, sort, merge and edit. */
 export function RecordList<T extends ListedRecord>(props: RecordListProps<T>) {
-  const { feature, columns, nameCell, cardDetail, filterFor, picker } = props;
+  const { feature, columns, nameCell, cardDetail, filterFor, picker, removeMany } = props;
   const { data, dataUpdatedAt, isPending, isError, refetch } = useQuery(props.query);
   const [search, setSearch] = useState('');
   const [selection, setSelection] = useState<RowSelection>(noRows);
@@ -85,9 +100,9 @@ export function RecordList<T extends ListedRecord>(props: RecordListProps<T>) {
     openDialog(dialog);
   }
 
-  const wanted = foldText(search.trim());
+  const wanted = matchText(search);
   const rows = useMemo(
-    () => data?.filter(({ name }) => foldText(name).includes(wanted)) ?? [],
+    () => data?.filter(({ name }) => matchText(name).includes(wanted)) ?? [],
     [data, wanted],
   );
 
@@ -169,7 +184,8 @@ export function RecordList<T extends ListedRecord>(props: RecordListProps<T>) {
     landing.current = { id, fromMenu, near };
   }
 
-  function handleMerged(ids: string[]) {
+  /** Several that were merged or deleted. */
+  function handleGone(ids: string[]) {
     setSelection(noRows);
     takeFocus(...ids);
   }
@@ -180,6 +196,15 @@ export function RecordList<T extends ListedRecord>(props: RecordListProps<T>) {
     rows.map(({ id }) => id),
   );
   const chosen = rows.filter(({ id }) => existing.kind === 'rows' && existing.ids.has(id));
+  // Of the whole list, whatever is searched for.
+  const unused = removeMany ? (data?.filter(({ isUsed }) => !isUsed) ?? []) : [];
+  /** As the list is now, and as it was once the dialog fades out. */
+  function toDelete({ records, isUnused }: { records: T[]; isUnused: boolean }) {
+    if (!dialogProps.open) return records;
+    if (isUnused) return unused;
+    const ids = new Set(records.map(({ id }) => id));
+    return data?.filter(({ id, usageCount }) => ids.has(id) && usageCount === 0) ?? [];
+  }
   const merging = shown?.name === 'merge' ? shown.records : [];
   const mergingIds = merging.map(({ id }) => id);
   const isOne = merging.length === 1;
@@ -199,13 +224,25 @@ export function RecordList<T extends ListedRecord>(props: RecordListProps<T>) {
           value: existing,
           onChange: setSelection,
           actions: (
-            <Button
-              size="sm"
-              disabled={chosen.length < 2}
-              onClick={() => open({ name: 'merge', records: chosen })}
-            >
-              Merge into one…
-            </Button>
+            <>
+              {removeMany && (
+                <Button
+                  size="sm"
+                  variant="destructive"
+                  disabled={chosen.length === 0 || chosen.some(({ usageCount }) => usageCount > 0)}
+                  onClick={() => open({ name: 'deleteMany', records: chosen, isUnused: false })}
+                >
+                  Delete…
+                </Button>
+              )}
+              <Button
+                size="sm"
+                disabled={chosen.length < 2}
+                onClick={() => open({ name: 'merge', records: chosen })}
+              >
+                Merge into one…
+              </Button>
+            </>
           ),
         }}
         loading={isPending}
@@ -226,16 +263,26 @@ export function RecordList<T extends ListedRecord>(props: RecordListProps<T>) {
           )
         }
         toolbar={
-          <ListSearch
-            ref={searchField}
-            what={feature}
-            value={search}
-            onChange={(text) => {
-              setSearch(text);
-              // Rows that are out of sight must not be merged along.
-              setSelection(noRows);
-            }}
-          />
+          <>
+            <ListSearch
+              ref={searchField}
+              what={feature}
+              value={search}
+              onChange={(text) => {
+                setSearch(text);
+                // Rows that are out of sight must not be merged along.
+                setSelection(noRows);
+              }}
+            />
+            {unused.length > 0 && (
+              <Button
+                variant="outline"
+                onClick={() => open({ name: 'deleteMany', records: unused, isUnused: true })}
+              >
+                Delete unused {feature}…
+              </Button>
+            )}
+          </>
         }
         renderCard={(record) => (
           <div className="flex items-center gap-2">
@@ -255,7 +302,7 @@ export function RecordList<T extends ListedRecord>(props: RecordListProps<T>) {
           {props.form(shown.record, {
             ...dialogProps,
             onSaved: () => handleSaved(shown.record.id, shown.fromMenu),
-            onMerged: () => handleMerged([shown.record.id]),
+            onMerged: () => handleGone([shown.record.id]),
           })}
         </Fragment>
       )}
@@ -273,7 +320,19 @@ export function RecordList<T extends ListedRecord>(props: RecordListProps<T>) {
               toId,
             )
           }
-          onMerged={(toId) => handleMerged(mergingIds.filter((id) => id !== toId))}
+          onMerged={(toId) => handleGone(mergingIds.filter((id) => id !== toId))}
+        />
+      )}
+      {shown?.name === 'deleteMany' && removeMany && (
+        <DeleteManyDialog
+          key={key}
+          {...dialogProps}
+          feature={feature}
+          records={toDelete(shown)}
+          isUnused={shown.isUnused}
+          remove={removeMany}
+          onRefused={refetch}
+          onDeleted={handleGone}
         />
       )}
       {shown?.name === 'delete' && (

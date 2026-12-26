@@ -6,6 +6,7 @@ import {
   categories,
   importBatches,
   payees,
+  tags,
   transactionExternalIds,
   transactions,
 } from '../../../db/schema/index.ts';
@@ -376,6 +377,26 @@ describe('categories, tags and payees', () => {
     expect(tags.map(({ name }) => name)).toEqual(['Trip', 'Work']);
     await undo(id);
     expect(await db.query.tags.findMany()).toEqual([]);
+  });
+
+  it('finds names whatever the space between their words, also as they were stored before', async () => {
+    const old = { name: 'Night  Out', nameKey: 'night  out' };
+    db.insert(tags).values(old).run();
+    db.insert(categories)
+      .values({ ...old, kind: 'expense' })
+      .run();
+    const file =
+      'Date,Name,Category,Tags,Amount\n2026-01-02,Big  Shop,Night Out,Night  out,-1.00\n2026-01-03,Big Shop,Night  Out,Night Out,-2.00\n';
+    const { id, newTags, categories: paths } = await upload(file);
+    expect(newTags).toEqual([]);
+    expect(paths.map(({ categoryId }) => categoryId)).not.toContain(null);
+    await confirm(id);
+    await commit(id);
+    const names = db.select({ name: payees.name }).from(payees).all();
+    expect(names).toEqual([{ name: 'Big Shop' }]);
+    expect(db.select().from(tags).all()).toHaveLength(1);
+    expect(db.select().from(categories).all()).toHaveLength(1);
+    expect(all().every(({ categoryId }) => categoryId)).toBe(true);
   });
 
   it('lets other features fill rows in, and tells them what was saved', async () => {

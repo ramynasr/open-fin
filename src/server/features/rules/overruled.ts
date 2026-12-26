@@ -1,9 +1,9 @@
 import { setImmediate as breathe } from 'node:timers/promises';
+import { matchText } from '../../../shared/names.ts';
 import type { RuleOffer } from '../../../shared/rule-offer.ts';
 import {
   fitsAmount,
   type KnownRecords,
-  matchText,
   prepareRules,
   type ReadyRule,
   type RuleConditions,

@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest';
-import { foldName, foldText, named, nameKey } from './names.ts';
+import { foldName, foldText, matchText, named, nameKey } from './names.ts';
 
 it('gives names that differ only in case or in how accents are stored one key', () => {
   expect(nameKey('ÉTÉ')).toBe(nameKey('été'));
@@ -13,6 +13,16 @@ it('ignores the space around a name', () => {
 
 it('keeps the name as it was typed, without the space around it', () => {
   expect(named('  Café du Coin ')).toEqual({ name: 'Café du Coin', nameKey: 'café du coin' });
+});
+
+it('takes any space between two words for one, as a page shows it', () => {
+  const ways = ['Corner Shop', 'Corner  Shop', 'Corner\tShop', ' Corner \u00a0 Shop '];
+  for (const name of ways) {
+    expect(named(name)).toEqual({ name: 'Corner Shop', nameKey: 'corner shop' });
+    expect(foldName(name)).toBe('corner shop');
+    expect(matchText(name)).toBe('corner shop');
+  }
+  expect(nameKey('CornerShop'), 'a space makes another name').not.toBe(nameKey('Corner Shop'));
 });
 
 it('drops case and accents from text to search in', () => {

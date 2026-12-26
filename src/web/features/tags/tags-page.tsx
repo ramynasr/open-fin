@@ -43,7 +43,12 @@ export function TagsPage() {
         form={(tag, dialog) => <TagForm tag={tag} {...dialog} />}
         consequence={({ transactions, rules }) => (
           <>
-            {transactions > 0 && <p>Those transactions stay, without this tag.</p>}
+            {transactions > 0 && (
+              <p>
+                {transactions === 1 ? 'That transaction stays' : 'Those transactions stay'}, without
+                this tag.
+              </p>
+            )}
             {rules > 0 && <p>Rules that add this tag stop doing so. What else they do stays.</p>}
           </>
         )}

@@ -36,10 +36,12 @@ export function createTag(db: Db, { name, colour = null }: TagCreate): TagRef {
 
 export function updateTag(db: Db, id: string, { name, ...changes }: TagUpdate) {
   const tag = find(db, id);
-  if (name !== undefined) refuseTakenName(db, tags, name, { self: tag });
+  // A form sends the name as it is too, which can be from when the space between words counted.
+  const isOther = name !== undefined && name !== tag.name;
+  if (isOther) refuseTakenName(db, tags, name, { self: tag });
   const updatedAt = new Date().toISOString();
   db.update(tags)
-    .set({ ...changes, ...(name !== undefined && named(name)), updatedAt })
+    .set({ ...changes, ...(isOther && named(name)), updatedAt })
     .where(eq(tags.id, id))
     .run();
 }

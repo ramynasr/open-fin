@@ -4,6 +4,17 @@ import type { categories, payees, tags } from '../../db/schema/index.ts';
 import { foldName, nameKey } from '../../shared/names.ts';
 import { fail } from './errors.ts';
 
+/**
+ * Records by what `nameKey` makes of their names. A few can be from when more space between two words
+ * made another name, and still have that key. Where a name could mean two of them, the one with the
+ * right key goes first.
+ */
+export const byNameKey = <T extends { name: string; nameKey: string }>(records: T[]) =>
+  new Map([
+    ...records.map((record) => [nameKey(record.name), record] as const),
+    ...records.map((record) => [record.nameKey, record] as const),
+  ]);
+
 type NamedTable = typeof categories | typeof payees | typeof tags;
 interface NameCheck {
   /** The record that gets the name, when it exists already. */

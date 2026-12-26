@@ -47,6 +47,8 @@ export interface CategoryItem extends CategoryRef {
   ownHidden: boolean;
   /** Transactions in it or in anything under it, as the register finds them. */
   transactionCount: number;
+  /** What puts new transactions in it or in anything under it by itself. */
+  filedBy: { rules: number; payees: number };
 }
 
 type Place = Pick<CategoryRef, 'id' | 'parentId' | 'kind'>;

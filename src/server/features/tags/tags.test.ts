@@ -1,5 +1,5 @@
 import { beforeEach, expect, it } from 'vitest';
-import { rules, savedFilters, trackers } from '../../../db/schema/index.ts';
+import { rules, savedFilters, tags, trackers } from '../../../db/schema/index.ts';
 import {
   addAccount,
   addTag,
@@ -35,6 +35,17 @@ it('creates tags, and gives the one there is when the name is taken', async () =
       body: { error: { code: 'name_taken', details: { id: body.id, name: 'Été' } } },
     });
   }
+});
+
+it('takes any space between two words for one, but keeps a tag from before that as it is', async () => {
+  await call('POST', '', { name: 'QA  Trip' });
+  expect(await counts()).toEqual([['QA Trip', 0]]);
+  expect((await call('POST', '', { name: 'qa   trip' })).status).toBe(409);
+  const old = { name: 'QA  Trip', nameKey: 'qa  trip' };
+  const { id } = db.insert(tags).values(old).returning().get();
+  expect((await call('PATCH', `/${id}`, { name: 'QA  Trip', colour: 'teal' })).status).toBe(204);
+  expect((await call('PATCH', `/${id}`, { name: 'QA trip' })).status).toBe(409);
+  expect((await counts()).map(([name]: [string]) => name)).toEqual(['QA  Trip', 'QA Trip']);
 });
 
 it('counts each transaction once, and deleted ones not at all', async () => {

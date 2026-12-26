@@ -20,13 +20,14 @@ import {
   transactionTags,
 } from '../../db/schema/index.ts';
 import type { ManualField } from '../../shared/lists.ts';
-import { nameKey } from '../../shared/names.ts';
+import { matchText, nameKey } from '../../shared/names.ts';
 import type { AdjustedFilter, Usage } from '../../shared/records.ts';
-import { matchText, mostGroups, type RuleConditions, ruleConditions } from '../../shared/rules.ts';
+import { mostGroups, type RuleConditions, ruleConditions } from '../../shared/rules.ts';
 import { type CategoryTree, readCategoryTree } from './category-tree.ts';
 import { fail } from './errors.ts';
 import { findsLess, findsNothing, ownCategories, withoutConflicts } from './filter-conflicts.ts';
 import { inIds } from './in-ids.ts';
+import { payeeNamed } from './payees.ts';
 import { updateTransactions } from './transactions.ts';
 
 /*
@@ -192,16 +193,20 @@ function withOpenDates(db: Db, payeeId: string, isMoved: SQL): string[] {
     .map(({ id }) => id);
 }
 
-/** The rules that give this payee. A rule keeps the name of a payee, not its id. */
+/**
+ * The rules that give this payee. A rule keeps the name of a payee, not its id. Of two payees from
+ * when the space between words told them apart, only one is found by the name.
+ */
 export function rulesForPayee(db: Db, name: string) {
   const key = nameKey(name);
+  if (payeeNamed(db, name)?.name !== name) return [];
   return readableRules(db).filter(
     ({ actions }) => typeof actions?.payeeName === 'string' && nameKey(actions.payeeName) === key,
   );
 }
 
 /** Without those whose text is no JSON, which the owner sees on the page of the rules. */
-const readableRules = (db: Db) =>
+export const readableRules = (db: Db) =>
   db
     .select({ id: rules.id, actions: rules.actions, conditions: rules.conditions })
     .from(rules)

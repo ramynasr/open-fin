@@ -3,15 +3,12 @@ import { exclusionsFrom } from './exclusions.ts';
 import { idSchema } from './ids.ts';
 import { type ExclusionField, exclusionFields, type ManualField } from './lists.ts';
 import type { Currency } from './money.ts';
-import { foldText, nameKey } from './names.ts';
+import { matchText, nameKey } from './names.ts';
 import { payeeAfter } from './payee-after.ts';
 import { payeeNameSchema } from './payees.ts';
 import { PatternError, readPattern, readPatterns, type Work } from './text-pattern.ts';
 
 /* What a rule is, what the API says about rules, and at the end the engine that runs them. */
-
-/** Text as rules compare it: without case, accents or more than one space at a time. */
-export const matchText = (text: string): string => foldText(text).replaceAll(/\s+/g, ' ').trim();
 
 /** Rules see no more of a text than this, and patterns no more than that. No bank writes as much. */
 export const longestText = 1000;

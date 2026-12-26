@@ -88,6 +88,24 @@ describe('the list', () => {
       ownHidden: false,
     });
   });
+
+  it('counts the rules and payees that put new transactions in it or under it', async () => {
+    const food = addCategory(db, 'Food').id;
+    const dining = under(food, 'Dining').id;
+    const pay = addCategory(db, 'Pay', { kind: 'income', sortOrder: 9 }).id;
+    const add = (name: string, actions: object) =>
+      db.insert(rules).values({ name, conditions: {}, actions }).run();
+    add('A', { categoryId: dining });
+    add('B', { categoryId: food });
+    add('C', { reviewed: true });
+    db.insert(payees).values({ name: 'P', nameKey: 'p', defaultCategoryId: dining }).run();
+    const all = await list();
+    expect(all.map(({ id, filedBy }) => [id, filedBy])).toEqual([
+      [food, { rules: 2, payees: 1 }],
+      [dining, { rules: 1, payees: 1 }],
+      [pay, { rules: 0, payees: 0 }],
+    ]);
+  });
 });
 
 describe('adding', () => {
@@ -117,6 +135,28 @@ describe('adding', () => {
       await call('POST', '', { name: 'A', parentId: accountId }),
     ].map(({ status }) => status);
     expect(statuses).toEqual([400, 400, 400, 404]);
+  });
+
+  it('takes any space between two words for one', async () => {
+    const top = addCategory(db, 'QA Top');
+    const taken = { name: 'QA  Top', parentId: null, kind: 'expense' };
+    expect(await call('POST', '', taken)).toMatchObject({
+      status: 409,
+      body: { error: { code: 'name_taken', details: { id: top.id } } },
+    });
+    await call('POST', '', { ...taken, name: 'QA   Other' });
+    expect(await outline()).toEqual(['QA Top', 'QA Other']);
+  });
+
+  it('keeps a name from when that space made another one, until it is changed', async () => {
+    addCategory(db, 'QA Top', { sortOrder: 0 });
+    const old = { name: 'QA  Top', nameKey: 'qa  top', kind: 'expense' as const, sortOrder: 1 };
+    const { id } = db.insert(categories).values(old).returning().get();
+    expect((await call('PATCH', `/${id}`, { name: 'QA  Top', colour: 'teal' })).status).toBe(204);
+    expect((await list())[1]).toMatchObject({ name: 'QA  Top', colour: 'teal' });
+    expect((await call('PATCH', `/${id}`, { name: 'QA top' })).status).toBe(409);
+    expect((await call('PATCH', `/${id}`, { name: 'QA  Two' })).status).toBe(204);
+    expect(await outline()).toEqual(['QA Top', 'QA Two']);
   });
 
   it('refuses a name that only differs by case or accents, within one parent', async () => {

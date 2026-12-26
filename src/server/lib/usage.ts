@@ -9,8 +9,10 @@ import {
   transactions,
   transactionTags,
 } from '../../db/schema/index.ts';
+import { nameKey } from '../../shared/names.ts';
 import type { Usage } from '../../shared/records.ts';
-import { holdsId, rulesForPayee, type StoredUse, storedIds } from './reassign.ts';
+import { byNameKey } from './names.ts';
+import { holdsId, readableRules, rulesForPayee, type StoredUse, storedIds } from './reassign.ts';
 
 const parent = alias(transactions, 'parent');
 /** A part of a split stands for the whole transaction. */
@@ -55,6 +57,37 @@ export function countByPayee(db: Db): Map<string, PayeeUse> {
     .groupBy(payeeId)
     .all();
   return new Map(rows.map(({ payeeId, ...use }) => [payeeId ?? '', use]));
+}
+
+/**
+ * The ids of all payees that anything refers to, as `readUsage` counts it, and also those of deleted
+ * transactions, which come back with their payee.
+ */
+export function usedPayees(db: Db): Set<string> {
+  const ids = [transactions, recurringSeries, expectedRefunds].flatMap((table) =>
+    db
+      .selectDistinct({ id: table.payeeId })
+      .from(table)
+      .where(isNotNull(table.payeeId))
+      .all()
+      .map(({ id }) => id ?? ''),
+  );
+  const stored = storedIds
+    .filter(({ countedAs }) => countedAs !== 'not counted')
+    .flatMap(({ table, column }) =>
+      db
+        .select({ text: sql<string>`${column}` })
+        .from(table)
+        .all(),
+    )
+    .flatMap(({ text }) => text.match(/[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}/g) ?? []);
+  const byName = byNameKey(db.select().from(payees).all());
+  const ruled = readableRules(db).flatMap(({ actions }) =>
+    typeof actions?.payeeName === 'string'
+      ? (byName.get(nameKey(actions.payeeName))?.id ?? [])
+      : [],
+  );
+  return new Set([...ids, ...stored, ...ruled]);
 }
 
 /** What refers to a category, payee or tag, for asking before it is merged or deleted. */

@@ -20,6 +20,7 @@ import { saveAnchor } from '../../lib/anchors.ts';
 import { fillFromDrafts } from '../../lib/drafts.ts';
 import { emit } from '../../lib/hooks.ts';
 import { inIds } from '../../lib/in-ids.ts';
+import { byNameKey } from '../../lib/names.ts';
 import {
   createTransactions,
   type NewTransaction,
@@ -508,15 +509,9 @@ function addRecords(
     const values = { ...named(name), createdAt, updatedAt: createdAt };
     created.tags.push(db.insert(tags).values(values).returning().get().id);
   }
-  const tagIds = new Map(
-    db
-      .select()
-      .from(tags)
-      .all()
-      .map((tag) => [tag.nameKey, tag.id]),
-  );
+  const allTags = byNameKey(db.select().from(tags).all());
   const tagIdsOf = ({ tags }: Pick<DraftRow, 'tags'>) =>
-    tags.flatMap((tag) => tagIds.get(nameKey(tag)) ?? []);
+    tags.flatMap((tag) => allTags.get(nameKey(tag))?.id ?? []);
   return { created, payeeIdOf, categoryIdOf, tagIdsOf };
 }
 
@@ -526,8 +521,7 @@ function addCategory(db: Db, path: string, total: number, createdAt: string, cre
   for (const name of splitPath(path)) {
     const parentId = parent?.id ?? null;
     const isUnder = parentId ? eq(categories.parentId, parentId) : isNull(categories.parentId);
-    const isIt = and(isUnder, eq(categories.nameKey, nameKey(name)));
-    const known = db.select().from(categories).where(isIt).get();
+    const known = byNameKey(db.select().from(categories).where(isUnder).all()).get(nameKey(name));
     const last = db
       .select({ order: max(categories.sortOrder) })
       .from(categories)
