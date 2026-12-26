@@ -615,7 +615,6 @@ test('a payee changed in bulk is put back with Undo', async ({ page, app }) => {
   await page.getByRole('menuitem', { name: 'Change payee' }).click();
   const form = page.getByRole('dialog', { name: 'Change payee' });
   await form.getByRole('combobox', { name: 'Payee' }).fill('Wrong Shop');
-  await page.keyboard.press('Escape');
   await clickIn(page, 'Change payee');
   await expect(page.getByText('2 transactions changed')).toBeVisible();
   await expect(row(page, 'Wrong Shop')).toHaveCount(2);
