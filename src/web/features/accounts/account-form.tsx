@@ -18,6 +18,7 @@ import { accountKinds } from '@/shared/lists';
 import { currencies, defaultCurrency } from '@/shared/money';
 import { ConfirmDialog } from '@/web/components/confirm-dialog';
 import { DatePicker } from '@/web/components/date-picker';
+import { Field } from '@/web/components/field';
 import { FormDialog } from '@/web/components/form-dialog';
 import { MoneyInput } from '@/web/components/money-input';
 import { Button } from '@/web/components/ui/button';
@@ -36,7 +37,7 @@ import { invalidate } from '@/web/lib/invalidation';
 import { currencyLabels } from '@/web/lib/kind-labels';
 import { useDefaultCurrency } from '@/web/lib/preferences';
 import { today, useToday } from '@/web/lib/today';
-import { FormField, FormFields } from './form-field';
+import { FormFields } from './form-field';
 import { isDebt, kindLabels, typeLabels } from './labels';
 import { showSaved } from './queries';
 
@@ -222,13 +223,13 @@ export function AccountFormDialog({ account, ...dialog }: AccountFormDialogProps
           control={control}
           name="name"
           render={({ field, fieldState }) => (
-            <FormField label="Name" error={fieldState.error?.message}>
+            <Field label="Name" error={fieldState.error?.message}>
               {(props) => <Input autoComplete="off" {...field} {...props} />}
-            </FormField>
+            </Field>
           )}
         />
         <div className="grid gap-4 sm:grid-cols-2">
-          <FormField label="Type">
+          <Field label="Type">
             {({ id, ...props }) => (
               <Select
                 items={typeLabels}
@@ -252,8 +253,8 @@ export function AccountFormDialog({ account, ...dialog }: AccountFormDialogProps
                 </SelectContent>
               </Select>
             )}
-          </FormField>
-          <FormField
+          </Field>
+          <Field
             label="Currency"
             hint={
               account &&
@@ -279,13 +280,13 @@ export function AccountFormDialog({ account, ...dialog }: AccountFormDialogProps
                 </SelectContent>
               </Select>
             )}
-          </FormField>
+          </Field>
         </div>
         <Controller
           control={control}
           name="institution"
           render={({ field, fieldState }) => (
-            <FormField
+            <Field
               label="Institution"
               hint="The bank or lender, if you want to see it."
               error={fieldState.error?.message}
@@ -293,7 +294,7 @@ export function AccountFormDialog({ account, ...dialog }: AccountFormDialogProps
               {(props) => (
                 <Input autoComplete="off" {...field} value={field.value ?? ''} {...props} />
               )}
-            </FormField>
+            </Field>
           )}
         />
         <div className="grid items-start gap-4 sm:grid-cols-2">
@@ -301,7 +302,7 @@ export function AccountFormDialog({ account, ...dialog }: AccountFormDialogProps
             control={control}
             name="openingBalance"
             render={({ field, fieldState }) => (
-              <FormField
+              <Field
                 label="Opening balance"
                 hint={`${isDebt(type) ? 'Out is what you owed' : 'What it held'} when the day began. Empty counts from zero.`}
                 error={fieldState.error?.message}
@@ -316,16 +317,16 @@ export function AccountFormDialog({ account, ...dialog }: AccountFormDialogProps
                     {...props}
                   />
                 )}
-              </FormField>
+              </Field>
             )}
           />
           <Controller
             control={control}
             name="openingDate"
             render={({ field, fieldState }) => (
-              <FormField label="Opening day" error={fieldState.error?.message}>
+              <Field label="Opening day" error={fieldState.error?.message}>
                 {(props) => <DatePicker max={lastDay} {...field} {...props} />}
-              </FormField>
+              </Field>
             )}
           />
         </div>
@@ -335,11 +336,11 @@ export function AccountFormDialog({ account, ...dialog }: AccountFormDialogProps
               control={control}
               name="creditLimit"
               render={({ field, fieldState }) => (
-                <FormField label="Credit limit" error={fieldState.error?.message}>
+                <Field label="Credit limit" error={fieldState.error?.message}>
                   {(props) => (
                     <MoneyInput signed={false} currency={currency} {...field} {...props} />
                   )}
-                </FormField>
+                </Field>
               )}
             />
           )}
@@ -348,10 +349,10 @@ export function AccountFormDialog({ account, ...dialog }: AccountFormDialogProps
               control={control}
               name="interestRateBps"
               render={({ field, fieldState }) => (
-                <FormField label="Interest rate, % a year" error={fieldState.error?.message}>
+                <Field label="Interest rate, % a year" error={fieldState.error?.message}>
                   {/* Hundredths of a percent are read and shown just like cents. */}
                   {(props) => <MoneyInput signed={false} {...field} {...props} />}
-                </FormField>
+                </Field>
               )}
             />
           )}

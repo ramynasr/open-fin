@@ -14,8 +14,8 @@ import {
 import { useFormEdited } from './form-edited';
 
 /**
- * Takes what is wrong with the text in a field, or null, to show it there. Set by `Field` and
- * `FormField`. The browser says it as well, but only for a moment and not to every screen reader.
+ * Takes what is wrong with the text in a field, or null, to show it there. Set by `Field`. The
+ * browser says it as well, but only for a moment and not to every screen reader.
  */
 export const FieldRefusal = createContext<(hint: string | null) => void>(() => {});
 
@@ -99,7 +99,9 @@ export function useTypedValue<T>(
   function send(next: T | null, text: string, isTyping: boolean) {
     onEdit();
     const sent = next === state.current ? state.sent : [...state.sent, next];
-    setState({ ...state, text, isTyping, current: next, sent });
+    // What is wrong was said about the text that was left. The next one is half typed again.
+    const isDone = isTyping && isUnreadable && state.isDone;
+    setState({ ...state, text, isTyping, isDone, current: next, sent });
     if (next !== state.current) onChange(next);
   }
 
