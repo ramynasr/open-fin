@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Refund, RefundCredit, RefundList } from '@/shared/refunds';
 import { App } from '@/web/app';
 import { PrivacyProvider } from '@/web/components/money';
-import { testId } from '@/web/lib/testing';
+import { letMessagesGo, testId } from '@/web/lib/testing';
 import { createAppRouter } from '@/web/router';
 import { act, choose, openPage, press, refusal } from '../records/testing';
 
@@ -19,6 +19,7 @@ afterEach(() => {
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
 });
+letMessagesGo();
 
 const credit = (number: number, rest: Partial<RefundCredit> = {}): RefundCredit => ({
   ...{ id: testId(number), date: '2026-03-04', amount: 7500, accountId: testId(1) },

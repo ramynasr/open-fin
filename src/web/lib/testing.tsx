@@ -1,7 +1,7 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { fireEvent, render } from '@testing-library/react';
 import { type ReactNode, useState } from 'react';
-import { onTestFinished, vi } from 'vitest';
+import { afterAll, onTestFinished, vi } from 'vitest';
 import type { LedgerLine } from '@/shared/ledger';
 import type { AccountRef, CategoryRef, Reference } from '@/shared/reference';
 import { referenceQueryOptions } from './reference';
@@ -35,6 +35,14 @@ export function browserAhead() {
     learnToday(null);
   });
 }
+
+/**
+ * For a test file that shows messages: call it once, at the top. A message that closes is removed 200 ms
+ * later, which must not be after the page is gone. Nothing in the document tells, as `cleanup` takes the
+ * message out and leaves the timer.
+ */
+export const letMessagesGo = () =>
+  afterAll(() => new Promise((resolve) => setTimeout(resolve, 300)));
 
 /** An id that is easy to recognise when a test fails. */
 export const testId = (number: number) =>

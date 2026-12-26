@@ -6,7 +6,7 @@ import type { RuleOffer } from '@/shared/rule-offer';
 import type { RuleConditions, RuleItem } from '@/shared/rules';
 import type { TransactionRow } from '@/shared/transactions';
 import { Toaster } from '@/web/components/ui/sonner';
-import { renderWithReference, testId } from '@/web/lib/testing';
+import { letMessagesGo, renderWithReference, testId } from '@/web/lib/testing';
 import { openPage, press, refusal } from '../records/testing';
 import { partlyFound, testRow } from '../transactions/testing';
 import { offerRule } from './offer';
@@ -17,6 +17,7 @@ afterEach(() => {
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
 });
+letMessagesGo();
 
 const like = 'Always categorise transactions like this as Groceries?';
 const byHand = 'Always categorise “Harbour Bakery” as Groceries when you enter it?';

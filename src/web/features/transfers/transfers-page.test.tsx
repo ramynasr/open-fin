@@ -1,10 +1,10 @@
 import { createMemoryHistory } from '@tanstack/react-router';
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { toast } from 'sonner';
-import { afterAll, afterEach, expect, it, vi } from 'vitest';
+import { afterEach, expect, it, vi } from 'vitest';
 import type { TransferSuggestion } from '@/shared/transfers';
 import { App } from '@/web/app';
-import { testId, testReference } from '@/web/lib/testing';
+import { letMessagesGo, testId, testReference } from '@/web/lib/testing';
 import { createAppRouter } from '@/web/router';
 import { refusal, stubServer } from '../transactions/testing';
 
@@ -13,9 +13,7 @@ afterEach(() => {
   cleanup();
   vi.unstubAllGlobals();
 });
-// A message that closes is removed 200 ms later, which must not be after the page is gone. Nothing in the
-// document tells, as `cleanup` takes the message out and leaves the timer.
-afterAll(() => new Promise((resolve) => setTimeout(resolve, 300)));
+letMessagesGo();
 
 const [everyday, savings] = [testId(1), testId(2)];
 /** A move from Everyday to Old savings. */

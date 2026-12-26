@@ -1336,6 +1336,8 @@ rule about writing transactions, and there because the helper keeps from happeni
   when a menu or something else that the owner went to has the focus by then. A menu that moves the focus
   itself gets the same from `useFinalFocus()`. What the page gave the focus
   as a stand-in, with `focusInstead()`, does not count: `finalFocus` can move it on.
+  A question that a form asks goes inside its `FormDialog`: beside it, it counts as a dialog that was opened
+  later, and the two can lose the focus when they close together.
 
 ## Shared components
 
@@ -1406,6 +1408,8 @@ invented data in all its states.
   `src/shared/dates.ts` is the clock of the machine it runs on: in the web app that is the browser's, which can be
   in another time zone, so nothing there decides a figure, a period or a link by it. An answer that has a `today` of its
   own comes first, as its figures are of that day. `browserAhead()` from `src/web/lib/testing.tsx` puts a test on a day the two disagree on.
+- A test file that closes messages calls `letMessagesGo()` from the same file once. A message is removed 200 ms after
+  it closes, and one that is still waiting when the file has ended fails the run.
 - Amounts are hidden under a `PrivacyProvider`, and until the preferences are known. An amount that
   `Money` cannot show, for example in a chart, a label or a field, asks `useAmountsHidden()` and gives
   `hiddenAmount` instead. Files that are downloaded always have the amounts. `e2e/privacy.spec.ts` opens
