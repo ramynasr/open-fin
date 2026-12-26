@@ -1,4 +1,7 @@
 import type { Page } from '@playwright/test';
+import { and, eq, isNull } from 'drizzle-orm';
+import { categories } from '../src/db/schema';
+import { addAccount, addTransaction } from '../src/server/lib/testing';
 import {
   addDays,
   addPeriods,
@@ -10,6 +13,7 @@ import {
 import type { LedgerLine } from '../src/shared/ledger';
 import { formatMoney } from '../src/shared/money';
 import { earned, inCurrency, readLines, rowCount, spent, spentBy } from './ledger';
+import { changeDatabase } from './register';
 import { expect, test } from './test';
 
 const thisMonth = periodOf(today(), 'month');
@@ -419,4 +423,65 @@ test('quarters and years fit the screen in every view', async ({ page }) => {
       expect(await overflow(page), `${per}, ${view}`).toBe(0);
     }
   }
+});
+
+test('a period to come gives way to the current one, in the URL as well', async ({ page }) => {
+  const next = addPeriods(thisMonth, 1);
+  for (const path of ['/spending', '/reports/summary']) {
+    await page.goto(`${path}?period=${next}`);
+    await settled(page);
+    await expect(page).toHaveURL(new RegExp(`${path}\\?period=${thisMonth}$`));
+    await expect(page.getByText(/^Months to come are not shown\. This is /)).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Next month' })).toBeDisabled();
+    expect(await overflow(page)).toBe(0);
+  }
+  await page.getByRole('button', { name: 'Previous month' }).press('Enter');
+  await expect(page).toHaveURL(new RegExp(`period=${lastMonth}$`));
+  await expect(page.getByText(/to come are not shown/)).toHaveCount(0);
+});
+
+test('small amounts have an axis with cents, and no share beside a group below zero', async ({
+  page,
+  freshApp,
+}) => {
+  const [groceries, account] = changeDatabase(freshApp.databasePath, (db) => {
+    const { id: accountId } = addAccount(db, { name: 'Pocket money' });
+    const [first, second] = db
+      .select({ id: categories.id })
+      .from(categories)
+      .where(and(eq(categories.kind, 'expense'), isNull(categories.parentId)))
+      .all();
+    if (!first || !second) throw new Error('The demo data has no two categories of spending');
+    const add = (date: string, amount: number, categoryId: string) =>
+      addTransaction(db, { accountId, date, amount, categoryId });
+    const month = (count: number) => periodRange(addPeriods(thisMonth, -count)).from;
+    add(month(1), -999, first.id);
+    add(month(2), -14_050, first.id);
+    add(month(2), 3000, second.id);
+    add(month(3), -999, first.id);
+    add(month(3), 999, first.id);
+    return [first.id, accountId];
+  });
+  const open = (count: number) =>
+    page.goto(
+      `${freshApp.url}/reports?chart=bars&account=${account}&date=${Object.values(periodRange(addPeriods(thisMonth, -count))).join('..')}`,
+    );
+  await open(1);
+  const chart = page.getByRole('figure', { name: 'Spending by category' });
+  await expect(chart.locator('.recharts-yAxis-tick-labels text')).toHaveText([
+    '$0.00',
+    '$2.50',
+    '$5.00',
+    '$7.50',
+    '$10.00',
+  ]);
+
+  await open(2);
+  await expect(row(page, groceries)).toContainText('$140.50');
+  await expect(row(page, groceries)).toContainText('–');
+  await expect(row(page, groceries)).not.toContainText('%');
+
+  await open(3);
+  await expect(row(page, groceries)).toContainText('$0.00');
+  await expect(page.getByText('Nothing to chart for this period.')).toBeVisible();
 });

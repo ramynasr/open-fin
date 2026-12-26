@@ -15,6 +15,7 @@ import { SegmentedControl } from '@/web/components/segmented-control';
 import { EmptyState, ErrorState, LoadingState } from '@/web/components/states';
 import { Button, buttonVariants } from '@/web/components/ui/button';
 import { PeriodSwitcher } from '@/web/features/spending/period-switcher';
+import { PeriodToCome } from '@/web/features/spending/period-to-come';
 import { samePlace, withDates } from '@/web/features/spending/spending-search';
 import { formatMonth } from '@/web/lib/date-text';
 import { useReference } from '@/web/lib/reference';
@@ -43,8 +44,8 @@ export function SummaryPage() {
   const summary = useSummary(query);
   // The server says what today is, and so which period this is. Until it has, this is a likely one.
   const on = summary.data?.today ?? today();
-  const period =
-    summary.data && !summary.isPlaceholderData ? summary.data.period : summaryPeriod(query, on);
+  const answered = summary.isPlaceholderData ? undefined : summary.data?.period;
+  const period = answered ?? summaryPeriod(query, on);
   const reference = useReference();
   // Both, so that nothing moves when the names arrive.
   const data = reference.data && summary.data;
@@ -92,6 +93,7 @@ export function SummaryPage() {
           />
         </Setting>
       </section>
+      <PeriodToCome asked={query.period} shown={answered} />
       {data ? (
         <div
           // What is still shown belongs to the period from before.
