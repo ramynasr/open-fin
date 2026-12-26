@@ -132,6 +132,8 @@ describe('a payee is used', () => {
   /** One record of each kind that can refer to a payee. Only a category has the two left out. */
   const refer: Record<Exclude<keyof Usage, 'payees' | 'planned'>, (db: Db, by: Records) => void> = {
     transactions: (db, by) => void addTransaction(db, { ...by, amount: -1 }),
+    inBin: (db, by) =>
+      void addTransaction(db, { ...by, amount: -1, deletedAt: '2026-03-11T00:00:00Z' }),
     rules: (db) =>
       void db
         .insert(rules)
@@ -180,13 +182,5 @@ describe('a payee is used', () => {
     refer[kind](db, by);
     expect(readUsage(db, 'payee', by.payeeId)[kind]).toBe(1);
     expect(usedPayees(db)).toEqual(new Set([by.payeeId]));
-  });
-
-  it('by a transaction in the bin', () => {
-    const db = createTestDb();
-    const payeeId = addPayee(db, 'Grocer').id;
-    const { id } = addTransaction(db, { accountId: addAccount(db).id, payeeId, amount: -1 });
-    updateTransactions(db, [id], { deletedAt: '2026-03-11T00:00:00Z' }, 'manual');
-    expect(usedPayees(db)).toEqual(new Set([payeeId]));
   });
 });

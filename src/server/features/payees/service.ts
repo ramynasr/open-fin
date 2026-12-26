@@ -7,7 +7,7 @@ import type { AdjustedFilter, MergeRequest, Usage } from '../../../shared/record
 import { fail } from '../../lib/errors.ts';
 import { refuseTakenName } from '../../lib/names.ts';
 import { reassignPayee, rememberName, renamePayeeInRules } from '../../lib/reassign.ts';
-import { countByPayee, readUsage, usedPayees } from '../../lib/usage.ts';
+import { countByPayee, countInBin, readUsage, usedPayees } from '../../lib/usage.ts';
 
 const { compare } = new Intl.Collator('en-CA', { numeric: true });
 
@@ -17,6 +17,7 @@ const find = (db: Db, id: string) =>
 export function listPayees(db: Db): PayeeItem[] {
   const { id, name, defaultCategoryId } = payees;
   const uses = countByPayee(db);
+  const binned = countInBin(db);
   const used = usedPayees(db);
   return db
     .select({ id, name, defaultCategoryId })
@@ -24,7 +25,8 @@ export function listPayees(db: Db): PayeeItem[] {
     .all()
     .map((payee) => {
       const { count = 0, lastUsed = null } = uses.get(payee.id) ?? {};
-      return { ...payee, usageCount: count, isUsed: used.has(payee.id), lastUsed };
+      const inBin = binned.get(payee.id) ?? 0;
+      return { ...payee, usageCount: count, inBin, isUsed: used.has(payee.id), lastUsed };
     })
     .sort((a, b) => compare(a.name, b.name));
 }
@@ -93,12 +95,29 @@ export function replacePayees(
   });
 }
 
+/**
+ * Deletes a payee, unless more transactions in the bin have it than the owner was told of: those come back
+ * without it. Returns the ids as `replacePayees`.
+ */
+export function deletePayee(db: Db, id: string, toldInBin: number): string[] {
+  return db.transaction((tx) => {
+    const { name } = find(tx, id);
+    const inBin = countInBin(tx).get(id) ?? 0;
+    if (inBin > toldInBin) {
+      const which = inBin === 1 ? 'a transaction' : `${inBin} transactions`;
+      const message = `“${name}” has ${which} in the bin, which would come back without a payee. Confirm that first.`;
+      fail(409, message, { code: 'in_use' });
+    }
+    return replacePayees(tx, [id]);
+  });
+}
+
 /** Deletes payees that no transaction has, except in the bin. Returns the ids as `replacePayees`. */
 export function deletePayees(db: Db, { ids, onlyUnused, usedIds }: PayeesDelete): string[] {
   return db.transaction((tx) => {
     const counts = onlyUnused ? new Map() : countByPayee(tx);
     const told = new Set(onlyUnused ? [] : usedIds);
-    const uses = onlyUnused || usedIds ? usedPayees(tx) : new Set();
+    const uses = onlyUnused || usedIds ? usedPayees(tx) : countInBin(tx);
     const used = ids.find((id) => counts.has(id) || (uses.has(id) && !told.has(id)));
     if (used) {
       const why = counts.has(used) ? 'has transactions' : 'is in use';

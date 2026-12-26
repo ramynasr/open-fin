@@ -56,6 +56,7 @@ export function UsageLink({
 
 const usageNames: Record<keyof Usage, [one: string, many?: string]> = {
   transactions: ['transaction'],
+  inBin: ['transaction in the bin', 'transactions in the bin'],
   payees: ['payee'],
   rules: ['rule'],
   trackers: ['tracker'],
@@ -71,7 +72,7 @@ const list = new Intl.ListFormat('en-CA', { type: 'conjunction' });
 /** For example "Used by 12 transactions, 1 rule and 2 trackers." */
 export function describeUsage(usage: Usage): string {
   const parts = Object.entries(usageNames)
-    .map(([key, names]) => ({ count: usage[key as keyof Usage], names }))
+    .map(([key, names]) => ({ count: usage[key as keyof Usage] ?? 0, names }))
     .filter(({ count }) => count > 0)
     .map(({ count, names: [one, many] }) => plural(count, one, many));
   return parts.length > 0 ? `Used by ${list.format(parts)}.` : 'Nothing uses it.';

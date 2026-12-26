@@ -59,10 +59,19 @@ export function countByPayee(db: Db): Map<string, PayeeUse> {
   return new Map(rows.map(({ payeeId, ...use }) => [payeeId ?? '', use]));
 }
 
-/**
- * The ids of all payees that anything refers to, as `readUsage` counts it, and also those of deleted
- * transactions, which come back with their payee.
- */
+/** How many transactions in the bin have each payee. They come back with it, so they use it too. */
+export function countInBin(db: Db): Map<string, number> {
+  const { payeeId, parentId, deletedAt } = transactions;
+  const rows = db
+    .select({ payeeId, count: sql<number>`count(*)` })
+    .from(transactions)
+    .where(and(isNotNull(payeeId), isNull(parentId), isNotNull(deletedAt)))
+    .groupBy(payeeId)
+    .all();
+  return new Map(rows.map(({ payeeId, count }) => [payeeId ?? '', count]));
+}
+
+/** The ids of all payees that anything refers to, as `readUsage` counts it. */
 export function usedPayees(db: Db): Set<string> {
   const ids = [transactions, recurringSeries, expectedRefunds].flatMap((table) =>
     db
@@ -121,6 +130,7 @@ export function readUsage(db: Db, kind: 'category' | 'payee' | 'tag', id: string
     .get();
   return {
     transactions: used?.count ?? 0,
+    ...(kind === 'payee' && { inBin: countInBin(db).get(id) ?? 0 }),
     payees: isCategory ? count(payees, eq(payees.defaultCategoryId, id)) : 0,
     rules: payee ? rulesForPayee(db, payee.name).length : storing('rules'),
     trackers: storing('trackers'),

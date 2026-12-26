@@ -1,3 +1,4 @@
+import type { Usage } from '@/shared/records';
 import { api, send } from '@/web/lib/api';
 import { featureQuery } from '@/web/lib/invalidation';
 import { holders } from '../records/changes';
@@ -7,6 +8,12 @@ export const payeesQuery = featureQuery({
   dependsOn: holders,
   queryFn: () => send(api.payees.$get()),
 });
+
+/** `inBin` is how many transactions in the bin the owner was told of. */
+export const deletePayee = (id: string, { inBin = 0 }: Usage) => {
+  const query = inBin > 0 ? { inBin: `${inBin}` } : {};
+  return send(api.payees[':id'].$delete({ param: { id }, query }));
+};
 
 /** Of those without transactions. `usedIds` are the ones that something else uses. */
 export const deletePayees = (ids: string[], usedIds: string[]) => {
