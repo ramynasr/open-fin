@@ -1,11 +1,20 @@
 import { z } from 'zod';
 import { idSchema } from './ids.ts';
-import { recordName } from './records.ts';
 import type { PayeeRef } from './reference.ts';
+
+export const longestPayeeName = 200;
+
+/** The name of a payee, wherever one is made or changed. `missing` is what to say without one. */
+export const payeeNameSchema = (missing: string) =>
+  z
+    .string()
+    .trim()
+    .min(1, missing)
+    .max(longestPayeeName, `Use at most ${longestPayeeName} characters`);
 
 /** Send only what changes. */
 export const payeeUpdate = z
-  .strictObject({ name: recordName, defaultCategoryId: idSchema.nullable() })
+  .strictObject({ name: payeeNameSchema('Enter a name'), defaultCategoryId: idSchema.nullable() })
   .partial();
 export type PayeeUpdate = z.infer<typeof payeeUpdate>;
 

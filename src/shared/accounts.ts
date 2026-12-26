@@ -68,10 +68,21 @@ export const accountUpdate = details
     excludeFromPlan: z.boolean(),
     excludeFromReports: z.boolean(),
     excludeFromNetWorth: z.boolean(),
+    /** The owner knows what another currency means for the transactions of the account. */
+    currencyConfirmed: z.boolean(),
   })
   .partial()
   .superRefine(checkOpening);
 export type AccountUpdate = z.infer<typeof accountUpdate>;
+
+/** In the details of 409 `currency_in_use`: what another currency for the account would change. */
+export const currencyUse = z.object({
+  /** They keep their figures. A split counts once. */
+  transactions: z.int(),
+  /** Transfers in one currency now, which would be between two. */
+  transfers: z.int(),
+});
+export type CurrencyUse = z.infer<typeof currencyUse>;
 
 export const accountListQuery = z.strictObject({
   /** Adds closed and hidden accounts. */

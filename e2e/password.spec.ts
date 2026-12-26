@@ -9,6 +9,33 @@ const signIn = async (page: Page, given: string) => {
   await page.getByRole('button', { name: 'Sign in' }).click();
 };
 
+test('the sign-in page gives way once the password is taken away elsewhere', async ({
+  page,
+  browser,
+  freshApp,
+}) => {
+  const data = { next: password };
+  const set = await page.request.put(`${freshApp.url}/api/access/password`, { data });
+  expect(set.status()).toBe(204);
+  const context = await browser.newContext();
+  await context.clock.install();
+  const [waiting, typing] = [await context.newPage(), await context.newPage()];
+  for (const stranger of [waiting, typing]) {
+    await stranger.goto(`${freshApp.url}/transactions`);
+    await expect(stranger.getByRole('button', { name: 'Sign in' })).toBeVisible();
+  }
+  const removed = await page.request.post(`${freshApp.url}/api/access/password/remove`, {
+    data: { current: password },
+  });
+  expect(removed.status()).toBe(204);
+
+  await signIn(typing, 'anything');
+  await expect(typing.getByRole('heading', { name: 'Transactions' })).toBeVisible();
+  await context.clock.fastForward(15_000);
+  await expect(waiting.getByRole('heading', { name: 'Transactions' })).toBeVisible();
+  await context.close();
+});
+
 test('a password keeps everyone out who does not know it', async ({
   page,
   browser,

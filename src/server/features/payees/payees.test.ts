@@ -58,6 +58,19 @@ it('renames a payee, also in the rules that give it', async () => {
   expect(db.select().from(rules).get()?.actions).toEqual({ payeeName: 'Lune' });
 });
 
+it('takes a name as long as a transaction can give one', async () => {
+  const name = 'L'.repeat(200);
+  const row = { accountId, date: '2026-03-10', amount: -500, payeeName: name };
+  const { status } = await requester(app, '/api/transactions')('POST', '', row);
+  expect(status).toBe(201);
+  const id = (await list())[0]?.id;
+  expect((await call('PATCH', `/${id}`, { name })).status).toBe(204);
+  const other = 'M'.repeat(200);
+  expect((await call('PATCH', `/${id}`, { name: other })).status).toBe(204);
+  expect((await list())[0]?.name).toBe(other);
+  expect((await call('PATCH', `/${id}`, { name: `${name}L` })).status).toBe(400);
+});
+
 it('remembers the name of before, so that an import does not bring it back', async () => {
   const { id } = addPayee(db, 'Tiny Kettle Cafe');
   const found = (name: string) => payeeFinder(db)(name, 'TINY KETTLE CAFE #118')?.id;

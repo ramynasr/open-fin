@@ -95,7 +95,9 @@ Requests for any other host name are refused, and so are changes sent by another
 - **Money**: integer minor units (cents) in `INTEGER` columns, bank-native sign: negative is
   money out, positive is money in. Liability balances are negative. Never use floats for money.
 - **Currency**: each account has a currency (CAD by default, USD supported). v1 does no FX
-  conversion; aggregates are computed per currency.
+  conversion; aggregates are computed per currency. Another currency for an account with transactions
+  leaves every figure as it is, so the server answers 409 `currency_in_use`, with what it would change in the
+  details, until the request has `currencyConfirmed: true`.
 - **Dates**: posted dates are `YYYY-MM-DD` text, compared lexically. Timestamps are ISO-8601 UTC
   text. A month key is `YYYY-MM`.
 - **Ids**: UUIDv7 text primary keys.
@@ -330,7 +332,8 @@ apart, because bank files can hold both "Été" and "Ete". Adding or renaming on
 goes through `refuseTakenName` from `src/server/lib/names.ts` first, which does not: it answers 409
 `name_taken` with the record that has the name in the details. A payee typed on a transaction is
 never refused: `payeeIdFor(db, name)` in `src/server/lib/payees.ts` finds the one with its key, or adds
-one.
+one. The name of a payee has one limit wherever it is made or changed: `payeeNameSchema` and
+`longestPayeeName` in `src/shared/payees.ts`.
 
 **Periods.** "Prior period" always comes from `comparePeriod`, or `compareRange` for the dates of a
 filter, which compare finished periods whole and the one in progress with the same days of its counterpart; see "Comparing periods".
@@ -2021,7 +2024,8 @@ Optional, and off until the owner sets one. `features/access` has it all, apart 
 - **Never** put what someone typed as a password in a message, an error or the log.
 
 In the web app, `fetchData` sees a 401 and `lib/sign-in.ts` tells `App`, which forgets everything loaded and shows the
-login page in place of the app. A mutation that takes a password goes through `usePasswordMutation`, which does not
+login page in place of the app. That page asks `GET /api/access` every 15 s and shows the app once the browser is signed
+in or no password is asked any more. A mutation that takes a password goes through `usePasswordMutation`, which does not
 keep it.
 
 ## Overview

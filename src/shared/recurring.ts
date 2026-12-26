@@ -2,6 +2,7 @@ import { z } from 'zod';
 import { addMonths, type DateRange, isoDate, periodOf, periodRange } from './dates.ts';
 import { idSchema } from './ids.ts';
 import { type Currency, moneySchema } from './money.ts';
+import { payeeNameSchema } from './payees.ts';
 import { type Schedule, scheduleSchema } from './recurrence.ts';
 import type { TransferUndo } from './transfers.ts';
 
@@ -66,11 +67,7 @@ const seriesFields = z.strictObject({
   name: optionalText(longestName),
   kind: z.enum(seriesKinds),
   /** Finds the payee with this name, or adds one. Transactions are matched by it. */
-  payeeName: z
-    .string()
-    .trim()
-    .min(1, 'Enter who it is with')
-    .max(200, 'Use at most 200 characters'),
+  payeeName: payeeNameSchema('Enter who it is with'),
   /** What to expect, below zero for money out. */
   amount,
   accountId: z.uuid('Choose an account'),

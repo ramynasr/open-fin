@@ -379,6 +379,64 @@ describe('changing', () => {
   });
 });
 
+describe('another currency', () => {
+  const toDollars = (id: string, rest: object = {}) =>
+    call('PATCH', `/${id}`, { currency: 'USD', ...rest });
+  const currencyOf = async (id: string) => (await detail(id)).account.currency;
+  /** Links two transactions, or parts, of 50.00. */
+  function transfer(from: string, to: string) {
+    const [out, into] = [
+      addTransaction(db, { accountId: from, amount: -5_000 }),
+      addTransaction(db, { accountId: to, amount: 5_000 }),
+    ];
+    db.insert(transfers).values({ outTransactionId: out.id, inTransactionId: into.id }).run();
+    return { out, into };
+  }
+
+  it('is free for an account without transactions, and with only deleted ones', async () => {
+    const id = await create({ openingBalance: 1_000, openingDate: '2026-03-01' });
+    addTransaction(db, { accountId: id, amount: -100, deletedAt: '2026-03-02T12:00:00.000Z' });
+    expect((await toDollars(id)).status).toBe(200);
+    expect(await currencyOf(id)).toBe('USD');
+  });
+
+  it('is refused for one with transactions, until the owner confirms it', async () => {
+    const id = await create();
+    const parts = [{ amount: -100 }, { amount: -200 }];
+    addTransaction(db, { accountId: id, amount: -300, parts });
+    for (const rest of [{}, { currencyConfirmed: false }]) {
+      const { status, body } = await toDollars(id, { name: 'Dollars', ...rest });
+      expect([status, body.error.code]).toEqual([409, 'currency_in_use']);
+      expect(body.error.details).toEqual({ transactions: 1, transfers: 0 });
+    }
+    expect((await detail(id)).account).toMatchObject({ name: 'Everyday', currency: 'CAD' });
+
+    const { status, body } = await toDollars(id, { currencyConfirmed: true });
+    expect(status).toBe(200);
+    expect(body).toMatchObject({ currency: 'USD', balance: -300 });
+  });
+
+  it('asks nothing when the currency stays', async () => {
+    const id = await create();
+    addTransaction(db, { accountId: id, amount: -300 });
+    const same = await call('PATCH', `/${id}`, { currency: 'CAD', name: 'Bills' });
+    expect(same.status).toBe(200);
+  });
+
+  it('counts the transfers that then are between two currencies', async () => {
+    const [id, savings] = [await create(), await create({ name: 'Savings' })];
+    const dollars = await create({ name: 'Dollars', currency: 'USD' });
+    transfer(id, savings);
+    transfer(savings, id);
+    // One that is so already, and one whose other side is gone.
+    transfer(id, dollars);
+    const { into } = transfer(id, savings);
+    const deletedAt = '2026-03-02T12:00:00.000Z';
+    db.update(transactions).set({ deletedAt }).where(eq(transactions.id, into.id)).run();
+    expect((await toDollars(id)).body.error.details).toEqual({ transactions: 4, transfers: 2 });
+  });
+});
+
 describe('reordering', () => {
   it('keeps the new order, and the place of those it was not told about', async () => {
     const ids: Record<string, string> = {};

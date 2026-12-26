@@ -162,6 +162,42 @@ test('a refused save keeps the focus in the form', async ({ page, freshApp }) =>
   await expect(name).toHaveValue('Household');
 });
 
+test('another currency for an account with transactions is confirmed first', async ({
+  page,
+  freshApp,
+  consoleErrors,
+}) => {
+  const currency = async () => {
+    const response = await page.request.get(`${freshApp.url}/api/reference`);
+    const { accounts } = (await response.json()) as Reference;
+    return accounts.find(({ name }) => name === 'Bills Chequing')?.currency;
+  };
+  await page.goto(`${freshApp.url}/accounts`);
+  await act(page, 'Bills Chequing', 'Edit…');
+  const form = page.getByRole('dialog', { name: 'Edit account' });
+  await form.getByRole('combobox', { name: 'Currency' }).click();
+  await page.getByRole('option', { name: 'US dollar (USD)' }).click();
+  await form.getByRole('button', { name: 'Save' }).click();
+  const question = page.getByRole('alertdialog', {
+    name: 'Change the currency of Bills Chequing?',
+  });
+  await expect(question).toContainText(/All [\d,]+ of its transactions keep their figures/);
+  await expect(question).toContainText(/[\d,]+ linked transfers are then between two currencies/);
+  await question.getByRole('button', { name: 'Cancel' }).click();
+  await expect(question).toHaveCount(0);
+  await expect(form).toBeVisible();
+  expect(await currency()).toBe('CAD');
+
+  await form.getByRole('button', { name: 'Save' }).click();
+  await question.getByRole('button', { name: 'Change currency' }).click();
+  await expect(form).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'Actions for Bills Chequing' })).toBeFocused();
+  await expect(row(page, 'Bills Chequing')).toContainText('US$');
+  expect(await currency()).toBe('USD');
+  // Only the two refusals may be logged, by the browser itself.
+  expect(consoleErrors.splice(0)).toEqual(Array(2).fill(expect.stringContaining('status of 409')));
+});
+
 test('a form outlives a turn of the phone', async ({ page, freshApp }) => {
   await page.setViewportSize({ width: 390, height: 844 });
   await page.goto(`${freshApp.url}/accounts`);

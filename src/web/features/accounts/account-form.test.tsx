@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { Account } from '@/shared/accounts';
 import { today } from '@/shared/dates';
@@ -254,6 +254,75 @@ describe('an edit sends only what changed, because the rest may be newer on the 
 
   it('sends nothing when nothing changed', async () => {
     expect(await bodyAfter(testAccount(7, 'Card', card), () => {})).toEqual([]);
+  });
+});
+
+describe('another currency for an account with transactions', () => {
+  const everyday = testAccount(7, 'Everyday', { transactionCount: 1_200 });
+  /** A server that wants it confirmed. */
+  const strict = (use = { transactions: 1_200, transfers: 2 }) =>
+    stubServer(({ body }) =>
+      (body as { currencyConfirmed?: boolean }).currencyConfirmed
+        ? { ...everyday, currency: 'USD' }
+        : refusal(409, 'currency_in_use', 'Confirm it first', use),
+    );
+  async function change() {
+    const onOpenChange = open(everyday);
+    fill('Name', 'Dollars');
+    await choose('Currency', 'US dollar (USD)');
+    press('Save');
+    return { onOpenChange, question: await screen.findByRole('alertdialog') };
+  }
+
+  it('says what happens, and is saved once that is confirmed', async () => {
+    const sent = strict();
+    const { onOpenChange, question } = await change();
+    expect(question.textContent).toContain('Change the currency of Everyday?');
+    expect(question.textContent).toContain(
+      'All 1,200 of its transactions keep their figures and are then in USD.',
+    );
+    expect(question.textContent).toContain('2 linked transfers are then between two currencies');
+    expect(screen.queryByText('Confirm it first')).toBeNull();
+    expect(onOpenChange).not.toHaveBeenCalled();
+
+    press('Change currency');
+    await waitFor(() => expect(onOpenChange).toHaveBeenCalledWith(false));
+    expect(sent.map(({ body }) => body)).toEqual([
+      { name: 'Dollars', currency: 'USD' },
+      { name: 'Dollars', currency: 'USD', currencyConfirmed: true },
+    ]);
+  });
+
+  it('names no transfers where there are none', async () => {
+    strict({ transactions: 1, transfers: 0 });
+    const { question } = await change();
+    expect(question.textContent).toContain('Its only transaction keeps its figure');
+    expect(question.textContent).not.toContain('transfer');
+  });
+
+  it('goes back to the form when the owner cancels, and asks again', async () => {
+    const sent = strict();
+    const { onOpenChange, question } = await change();
+    fireEvent.click(within(question).getByRole('button', { name: 'Cancel' }));
+    await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull());
+    expect(field('Name').value).toBe('Dollars');
+    expect(screen.queryByRole('alert')).toBeNull();
+    expect(onOpenChange).not.toHaveBeenCalled();
+    expect(sent).toHaveLength(1);
+    press('Save');
+    expect(await screen.findByRole('alertdialog')).toBeTruthy();
+  });
+
+  it('says in the form why the server refused it after all', async () => {
+    stubServer(({ body }) =>
+      (body as { currencyConfirmed?: boolean }).currencyConfirmed
+        ? refusal(422, 'used_by_goals', 'Everyday is used by Bike')
+        : refusal(409, 'currency_in_use', 'Confirm it first', { transactions: 1, transfers: 0 }),
+    );
+    await change();
+    press('Change currency');
+    expect(await screen.findByText('Everyday is used by Bike')).toBeTruthy();
+    await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull());
   });
 });
 

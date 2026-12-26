@@ -36,7 +36,7 @@ export async function fetchData(input: RequestInfo | URL, init: RequestInit = {}
 }
 
 /** How often a page that nobody uses looks whether its records are still there, and still open to it. */
-const interval = 15_000;
+export const pollInterval = 15_000;
 
 /**
  * Counts how often other records took the place of those shown, by a restore here, in another tab or
@@ -59,7 +59,7 @@ export function useReplacements(client: QueryClient): number {
       fetchData('/api/access/session').catch(() => {});
     };
     listeners.add(onReplaced);
-    const timer = setInterval(look, interval);
+    const timer = setInterval(look, pollInterval);
     document.addEventListener('visibilitychange', look);
     return () => {
       listeners.delete(onReplaced);

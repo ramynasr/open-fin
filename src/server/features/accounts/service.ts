@@ -18,6 +18,7 @@ import {
   type AccountUpdate,
   type BalanceCorrection,
   type CorrectionCreate,
+  type CurrencyUse,
   groupAccounts,
   kindOf,
   type ListedAccount,
@@ -39,6 +40,7 @@ import { forgetAccount } from '../../lib/reassign.ts';
 import { readDismissed, readProgress } from '../imports/progress.ts';
 import { afterReopening } from '../recurring/closed-accounts.ts';
 import { countRefunds } from '../refunds/read.ts';
+import { readTransfers, withParts } from '../transactions/links.ts';
 
 type Row = typeof accounts.$inferSelect;
 
@@ -77,6 +79,14 @@ const readOpening = (db: Db, accountId: string) =>
 const repeatsOn = (accountId: string) =>
   or(eq(recurringSeries.accountId, accountId), eq(recurringSeries.toAccountId, accountId));
 
+/** The transactions of an account, a split once and without deleted ones. */
+const isCounted = (accountId: string) =>
+  and(
+    eq(transactions.accountId, accountId),
+    isNull(transactions.parentId),
+    isNull(transactions.deletedAt),
+  );
+
 function toAccount(
   db: Db,
   row: Row,
@@ -86,18 +96,13 @@ function toAccount(
   const { id, name, type, kind, institution, currency, creditLimit, interestRateBps } = row;
   const { excludeFromPlan, excludeFromReports, excludeFromNetWorth, closedAt, hidden } = row;
   const opening = readOpening(db, id);
-  const isCounted = and(
-    eq(transactions.accountId, id),
-    isNull(transactions.parentId),
-    isNull(transactions.deletedAt),
-  );
   const recurring = db
     .select({ name: recurringSeries.name })
     .from(recurringSeries)
     .where(repeatsOn(id))
     .orderBy(recurringSeries.name)
     .all();
-  const counted = db.select({ value: count() }).from(transactions).where(isCounted).get();
+  const counted = db.select({ value: count() }).from(transactions).where(isCounted(id)).get();
   return {
     ...{ id, name, type, kind, institution, currency, creditLimit, interestRateBps },
     ...{ excludeFromPlan, excludeFromReports, excludeFromNetWorth, hidden },
@@ -184,7 +189,7 @@ export function createAccount(db: Db, values: AccountCreate): Account {
 }
 
 export function updateAccount(db: Db, id: string, changes: AccountUpdate): Account {
-  const { openingBalance, openingDate, closed, ...details } = changes;
+  const { openingBalance, openingDate, closed, currencyConfirmed, ...details } = changes;
   return db.transaction((tx) => {
     const row = findRow(tx, id);
     // Drizzle refuses an update without values, which a new opening balance alone would be.
@@ -197,8 +202,10 @@ export function updateAccount(db: Db, id: string, changes: AccountUpdate): Accou
     }
     const kind = kindOf(details.type ?? row.type);
     checkLimit(kind, details.creditLimit);
-    if (kind !== row.kind || (details.currency ?? row.currency) !== row.currency) {
+    const isOtherCurrency = (details.currency ?? row.currency) !== row.currency;
+    if (kind !== row.kind || isOtherCurrency) {
       refuseForGoals(tx, row);
+      if (isOtherCurrency && !currencyConfirmed) refuseForTransactions(tx, row);
       dropUsualAccount(tx, id);
     }
     if (kind !== row.kind) {
@@ -218,6 +225,29 @@ function refuseForGoals(db: Db, { id, name }: Row) {
   if (names.length === 0) return;
   const message = `${name} is used by ${listOf.format(names)}, so it keeps its currency and stays an account for money. Choose another account there first, or archive what is done.`;
   fail(422, message, { code: 'used_by_goals' });
+}
+
+/** Every amount keeps its figure in the new currency, which is seldom what the owner is after. */
+function refuseForTransactions(db: Db, { id, name, currency }: Row) {
+  const rows = db.select({ id: transactions.id }).from(transactions).where(isCounted(id)).all();
+  if (rows.length === 0) return;
+  const others = db
+    .select({ id: accounts.id })
+    .from(accounts)
+    .where(and(eq(accounts.currency, currency), ne(accounts.id, id)))
+    .all();
+  const alike = new Set(others.map((other) => other.id));
+  const ids = withParts(
+    db,
+    rows.map((row) => row.id),
+  );
+  const links = [...readTransfers(db, ids).values()];
+  const details: CurrencyUse = {
+    transactions: rows.length,
+    transfers: links.filter(({ accountId }) => alike.has(accountId)).length,
+  };
+  const message = `${name} has transactions, and their amounts would keep their figures in another currency. Confirm that first.`;
+  fail(409, message, { code: 'currency_in_use', details });
 }
 
 function checkLimit(kind: AccountKind, limit: number | null | undefined) {

@@ -4,6 +4,7 @@ import { useForm } from 'react-hook-form';
 import { Field } from '@/web/components/field';
 import { FinMark } from '@/web/components/fin-mark';
 import { Button } from '@/web/components/ui/button';
+import { pollInterval } from '@/web/lib/data-version';
 import { signedIn } from '@/web/lib/sign-in';
 import { useOnePress } from '@/web/lib/use-one-press';
 import { accessQuery, signIn, usePasswordMutation } from './api';
@@ -12,7 +13,11 @@ import { NameForPasswordManager, PasswordInput } from './password-input';
 /** Takes the place of the whole app until the password is entered. */
 export function LoginPage() {
   // Someone may have signed in from another tab, or taken the password away.
-  const { data } = useQuery(accessQuery);
+  const { data } = useQuery({
+    ...accessQuery,
+    refetchInterval: pollInterval,
+    refetchOnWindowFocus: 'always',
+  });
   const { register, handleSubmit, setFocus, formState } = useForm({
     defaultValues: { password: '' },
   });

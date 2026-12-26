@@ -1,13 +1,18 @@
 import type { Db } from '../../../db/client.ts';
 import { categories, payeeAliases, payees } from '../../../db/schema/index.ts';
 import { nameKey } from '../../../shared/names.ts';
+import { longestPayeeName } from '../../../shared/payees.ts';
 
 /**
  * A payee suggested by the bank's text: without the mark of a payment processor in front and the
  * numbers behind, and not in capitals. The bank's text itself is kept elsewhere.
  */
 export function cleanPayee(text: string | null): string | null {
-  const plain = (text ?? '').replaceAll(/\s+/g, ' ').trim().slice(0, 200).toWellFormed();
+  const plain = (text ?? '')
+    .replaceAll(/\s+/g, ' ')
+    .trim()
+    .slice(0, longestPayeeName)
+    .toWellFormed();
   let name = plain.replace(/^[A-Z]{2,4} ?\* ?/, '');
   // Store numbers and references, one after another.
   for (let shorter = name; ; name = shorter) {

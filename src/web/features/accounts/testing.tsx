@@ -62,5 +62,5 @@ export function stubServer(answer: (request: SentRequest) => Answer | Promise<An
   return sent;
 }
 
-export const refusal = (status: number, code: string, message: string) =>
-  Response.json({ error: { code, message } }, { status });
+export const refusal = (status: number, code: string, message: string, details?: object) =>
+  Response.json({ error: { code, message, details } }, { status });

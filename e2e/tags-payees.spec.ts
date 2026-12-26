@@ -1,6 +1,7 @@
 import type { Page } from '@playwright/test';
 import { closeDatabase, openDatabase } from '../src/db/client';
 import { ledgerLines } from '../src/server/lib/ledger';
+import { today } from '../src/shared/dates';
 import type { Filter } from '../src/shared/filters';
 import type { Reference } from '../src/shared/reference';
 import { expect, test } from './test';
@@ -265,6 +266,23 @@ test.describe('payees', () => {
       await expect(activeRow(page)).toContainText(fourth);
       await expect(actions(page, first)).toBeVisible();
     });
+  });
+
+  test('a payee with a long name can be edited as it is', async ({ page, freshApp }) => {
+    const name = 'Kingfisher '.repeat(12).trim();
+    const response = await page.request.get(`${freshApp.url}/api/reference`);
+    const { accounts } = (await response.json()) as Reference;
+    const data = { accountId: accounts[0]?.id, date: today(), amount: -500, payeeName: name };
+    const added = await page.request.post(`${freshApp.url}/api/transactions`, { data });
+    expect(added.status()).toBe(201);
+    await page.reload();
+    await search(page).fill('kingfisher');
+    await act(page, name, 'Edit…');
+    const form = page.getByRole('dialog', { name: 'Edit payee' });
+    await choose(page, /^Default category: /, 'Dining');
+    await form.getByRole('button', { name: 'Save' }).press('Enter');
+    await expect(form).toHaveCount(0);
+    await expect(page.getByText(/^Dining/)).toBeVisible();
   });
 
   test('a renamed payee keeps its transactions', async ({ page, freshApp }) => {

@@ -486,6 +486,11 @@ describe('the name of a payee', () => {
     });
   });
 
+  it('is cut to what a payee can have', async () => {
+    const cut = 'L'.repeat(200);
+    expect(await bringIn(`${cut}ong`)).toEqual({ ...{ shown: cut, saved: [cut], all: [cut] } });
+  });
+
   it('is the new one when the payee was merged into another since', async () => {
     const old = addPayee(there.db, 'Old Name').id;
     replacePayees(there.db, [old], addPayee(there.db, 'New Name').id);
