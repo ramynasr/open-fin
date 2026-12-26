@@ -1,6 +1,7 @@
 import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { toast } from 'sonner';
 import { afterEach, expect, it, vi } from 'vitest';
+import type { TagItem } from '@/shared/tags';
 import { pollInterval } from '@/web/lib/data-version';
 import { signedIn } from '@/web/lib/sign-in';
 import { openPage, press, refusal } from '../records/testing';
@@ -17,6 +18,8 @@ const type = (label: string, value: string) =>
   fireEvent.change(screen.getByLabelText(label), { target: { value } });
 const loginNeeded = () => refusal(401, 'login_needed', 'Sign in to Open Fin first');
 
+const tags: TagItem[] = [{ id: 'a', name: 'Cottage', colour: null, usageCount: 0 }];
+
 /** A server with a password. `state` says what it knows. */
 function openLocked(state: { hasPassword: boolean; signedIn: boolean }, path = '/settings/tags') {
   const changes = openPage(path, ({ method, path, body }) => {
@@ -31,8 +34,7 @@ function openLocked(state: { hasPassword: boolean; signedIn: boolean }, path = '
     if (state.hasPassword && !state.signedIn) return loginNeeded();
     if (path === '/api/access/logout') state.signedIn = false;
     if (path === '/api/access/password' && method === 'PUT') state.hasPassword = true;
-    if (path === '/api/tags')
-      return [{ id: 'a', name: 'Cottage', colour: null, transactions: 0, lastUsedAt: null }];
+    if (path === '/api/tags') return tags;
     return null;
   });
   return { changes, state };
@@ -83,7 +85,9 @@ it('opens by itself when the password is taken away elsewhere', async () => {
   await screen.findByLabelText('Password');
   Object.assign(state, { hasPassword: false, signedIn: true });
   await act(() => vi.advanceTimersByTimeAsync(pollInterval));
-  expect(await screen.findByRole('heading', { name: 'Tags' })).toBeTruthy();
+  // The heading is there before the list is, and has to stay once that comes.
+  expect(await screen.findByText('Cottage')).toBeTruthy();
+  expect(screen.getByRole('heading', { name: 'Tags' })).toBeTruthy();
 });
 
 it('shows the page when no password is asked any more as one is sent', async () => {
