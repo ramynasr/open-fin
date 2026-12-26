@@ -1,5 +1,17 @@
 import { createHash } from 'node:crypto';
-import { and, desc, eq, getTableColumns, inArray, isNull, lt, type SQL, sql } from 'drizzle-orm';
+import { isDeepStrictEqual } from 'node:util';
+import {
+  and,
+  desc,
+  eq,
+  getTableColumns,
+  inArray,
+  isNotNull,
+  isNull,
+  lt,
+  type SQL,
+  sql,
+} from 'drizzle-orm';
 import type { Db } from '../../../db/client.ts';
 import {
   accounts,
@@ -29,6 +41,7 @@ import {
   maxOwnFileBytes,
   type Proposal,
   type SavedImport,
+  type UndoPlan,
 } from '../../../shared/imports.ts';
 import { fail } from '../../lib/errors.ts';
 import { inIds } from '../../lib/in-ids.ts';
@@ -47,15 +60,17 @@ import {
 import { askAboutBank, isReadAs, readOfxAsBank } from './banks.ts';
 import { accountNames, clean, columnsOf } from './columns.ts';
 import type { BatchChanges } from './commit.ts';
-import { readCsv, readTable } from './csv.ts';
+import { isBlank, readCsv, readTable } from './csv.ts';
 import { decode } from './decode.ts';
 import { detectCsv } from './detect.ts';
-import { type Examined, examine, type Kinds } from './examine.ts';
+import { type Examined, examine, isAboutLeftOut, type Kinds } from './examine.ts';
 import { hideNumbers, routeKey } from './keys.ts';
+import { withLedger } from './movements.ts';
 import { parseOfx } from './ofx.ts';
 import { isOwnExport, ownSource, parseOwn, refuseChangedExport } from './own.ts';
 import type { ParsedSource } from './parsed.ts';
 import {
+  categorised,
   type PreviewState,
   planOf,
   prepare,
@@ -237,12 +252,14 @@ function readFile(
   bank: PreviewState['bank'],
 ): {
   source: ParsedSource;
+  /** Of a CSV file. */
+  fileLines: number | null;
   look: (kinds: Kinds, isSettled: Parameters<typeof examine>[5]) => Examined;
 } {
   if (mapping.format === 'open-fin') {
     // The app wrote all of it, the signs too.
-    const nothing = { questions: [], columns: [], proven: [], signs: [] };
-    return { source: parseOwn(content), look: () => nothing };
+    const nothing = { questions: [], columns: [], proven: [], signs: [], askedLeftOut: 0 };
+    return { source: parseOwn(content), fileLines: null, look: () => nothing };
   }
   if (mapping.format === 'ofx') {
     const { questions, ...source } = parseOfx(content, mapping);
@@ -250,7 +267,8 @@ function readFile(
     const signs = questions.flatMap(({ account }) =>
       account ? [{ account, isProven: false, isOpposed: false, hasPendingIn: false }] : [],
     );
-    return { source, look: () => ({ questions, columns: [], proven: [], signs }) };
+    const found = { questions, columns: [], proven: [], signs, askedLeftOut: 0 };
+    return { source, fileLines: null, look: () => found };
   }
   const table = readTable(content, mapping.delimiter);
   const names = mapping.hasHeader ? (table[mapping.skipRows] ?? []) : [];
@@ -261,9 +279,13 @@ function readFile(
   const reading = readCsv(table, mapping, accountColumns);
   return {
     source: reading.source,
+    fileLines: countLines(table),
     look: (kinds, isSettled) => examine(table, mapping, today(), kinds, reading, isSettled),
   };
 }
+
+/** Without the empty ones at the end. */
+const countLines = (table: string[][]) => table.findLastIndex((cells) => !isBlank(cells)) + 1;
 
 /** Reads the file with the mapping, and fills in all that follows from it. */
 async function fill(
@@ -273,7 +295,7 @@ async function fill(
 ): Promise<PreviewState> {
   const { content, mapping } = state;
   if (content === null || !mapping) return state;
-  const { source, look } = readFile(content, mapping, state.bank);
+  const { source, fileLines, look } = readFile(content, mapping, state.bank);
   const next = { ...state, ...facts(source), ...(await prepare(db, source, state)) };
   const accounts = readAccounts(db, next);
   const isWanted = ({ account }: ImportQuestion) =>
@@ -283,12 +305,14 @@ async function fill(
   const dates = { ...readingOf({ ...next, mapping, accounts }), columns: [], signs: [] };
   const kinds = kindsOf(next.routes, accounts);
   const seen = look(kinds, settledBy(before, answered, dates));
-  const { questions, columns, proven, signs } = seen;
+  const { questions, columns, proven, signs, askedLeftOut } = seen;
   const asked = askAboutBank(questions, state.bank, mapping, source.rows, kinds).filter(isWanted);
   const reading = readingOf({ ...next, mapping, accounts, columns, signs });
   const { known } = state;
   const answers = addAnswers(state.answers, answered, { asked, known, reading });
   const open = openQuestions(asked, [...known, ...answers], reading);
+  // One statement for each line: while a question asks about it, nothing else says it is left out.
+  const linesLeftOut = source.linesLeftOut - (open.some(isAboutLeftOut) ? askedLeftOut : 0);
   const reasonAgainst = ({
     accountId,
     balance,
@@ -306,6 +330,7 @@ async function fill(
   });
   return {
     ...next,
+    ...{ linesLeftOut, fileLines },
     balances,
     balancesLeftOut,
     columns,
@@ -545,6 +570,14 @@ export async function setUp(
     if (mapping.format !== state.mapping?.format) {
       fail(422, 'This mapping is for another kind of file', { code: 'other_format' });
     }
+    const lines =
+      mapping.format === 'csv' ? countLines(readTable(state.content, mapping.delimiter)) : null;
+    if (mapping.format === 'csv' && lines !== null && mapping.skipRows >= lines) {
+      const count = lines === 1 ? 'only 1 line' : `only ${lines} lines`;
+      fail(422, `The file has ${count}, so not all of these can be skipped`, {
+        code: 'too_many_skipped',
+      });
+    }
     if (!hasColumns(state.content, mapping)) {
       fail(422, 'The file has no such column', { code: 'no_such_column' });
     }
@@ -685,8 +718,20 @@ export function viewBatch(db: Db, batch: Listed): ImportBatch {
 
 /** An import that is saved, with what is only of interest when looking at that one. */
 export function viewSaved(db: Db, batch: Batch): SavedImport {
-  const { slowRuleIds = [], kept = 0 } = (batch.changes ?? {}) as Partial<BatchChanges>;
-  return { ...viewBatch(db, batch), slowRuleIds, kept };
+  const {
+    slowRuleIds = [],
+    kept = 0,
+    balances = [],
+  } = (batch.changes ?? {}) as Partial<BatchChanges>;
+  // A sync has no file to be wrong about. A bank also corrects and adds rows of days that its balance
+  // before had counted, so there the two can differ with nothing missing.
+  const isFile = batch.source !== 'sync';
+  const gaps = balances.flatMap(({ accountId, date, balance, ledger = null }) =>
+    isFile && batch.status === 'committed' && ledger !== null && ledger !== balance
+      ? [{ accountId, date, balance, ledger }]
+      : [],
+  );
+  return { ...viewBatch(db, batch), slowRuleIds, kept, gaps };
 }
 
 export function viewPreview(db: Db, batch: Batch): ImportPreview {
@@ -698,14 +743,24 @@ export function viewPreview(db: Db, batch: Batch): ImportPreview {
     eq(importBatches.status, 'committed'),
   );
   const before = db.select().from(importBatches).where(isSameFile).get();
+  const rows = review(db, state);
+  const { balances, ...summary } = summarise(db, state, rows);
+  const wanted = new Set(categorised(db, rows).map(({ newCategory }) => newCategory));
+  const startsAt = eq(accounts.id, state.startAccountId ?? '');
   return {
     ...viewBatch(db, batch),
     accountIds: [...new Set(routes.flatMap(({ accountId }) => accountId ?? []))],
-    ...{ mapping, mappingFrom, profileName, profileAccountId, routes, categories },
+    ...{ mapping, mappingFrom, profileName, profileAccountId, routes },
+    categories: categories.map((category) =>
+      category.create && !wanted.has(category.path) ? { ...category, isUnused: true } : category,
+    ),
+    fileLines: state.fileLines ?? null,
+    startAccountId: db.select().from(accounts).where(startsAt).get()?.id ?? null,
     ...{ columns: state.columns, blockers: blockersOf(state) },
     bank: bank && isReadAs(bank, mapping) ? { name: bank.bank, isVerified: bank.isVerified } : null,
     ...{ linesLeftOut, hasInvestments, balanceDisagrees, slowRuleIds },
-    ...summarise(db, state, review(db, state)),
+    ...summary,
+    balances: withLedger(db, balances, rows),
     importedBefore: before?.committedAt ?? null,
   };
 }
@@ -760,20 +815,31 @@ const pickProfile = <T extends Pick<ImportProfile, 'accountId'>>(
   found.find((profile) => profile.accountId === null) ??
   (accountId === null && found.length === 1 ? found[0] : undefined);
 
-export const listProfiles = (db: Db): ImportProfile[] =>
-  readProfiles(db, isNull(importProfiles.builtInId)).map(({ answers: _, ...profile }) => profile);
+export function listProfiles(db: Db): ImportProfile[] {
+  const taught = Map.groupBy(readTaught(db), ({ profileId }) => profileId);
+  return readProfiles(db, isNull(importProfiles.builtInId)).map(
+    ({ answers: _, createdAt: savedAt, ...profile }) => {
+      const lessons = taught.get(profile.id) ?? [];
+      const [first] = lessons;
+      const isNamed = !first || lessons.some(({ lesson }) => lesson.name !== null);
+      return { ...profile, unnamed: isNamed ? null : { fileName: first.fileName, savedAt } };
+    },
+  );
+}
 
-function readProfiles(db: Db, where: SQL): (ImportProfile & { answers: Answer[] })[] {
+type SavedProfile = Omit<ImportProfile, 'unnamed'> & { answers: Answer[]; createdAt: string };
+
+function readProfiles(db: Db, where: SQL): SavedProfile[] {
   return db
     .select()
     .from(importProfiles)
     .where(where)
     .orderBy(importProfiles.name)
     .all()
-    .flatMap(({ id, name, accountId, mapping, answers, updatedAt }) => {
+    .flatMap(({ id, name, accountId, mapping, answers, createdAt, updatedAt }) => {
       const read = importMapping.safeParse(mapping);
       if (!read.success) return [];
-      const own = { answers: (answers as Answer[] | null) ?? [], updatedAt };
+      const own = { answers: (answers as Answer[] | null) ?? [], createdAt, updatedAt };
       return [{ id, name, accountId, mapping: read.data, ...own }];
     });
 }
@@ -808,15 +874,41 @@ export function relearnProfile(db: Db, id: string, lessons: Lesson[]) {
 }
 
 /** What the imports in place taught a profile, in the order they were saved in. */
-export function readLessons(db: Db, profileId: string): Lesson[] {
+export const readLessons = (db: Db, profileId: string): Lesson[] =>
+  readTaught(db, profileId).map(({ lesson }) => lesson);
+
+/** The same with the imports that taught it, for one profile or for all. */
+function readTaught(db: Db, only?: string) {
   const profile = sql`json_extract(${importBatches.changes}, '$.profile')`;
+  const profileId = sql<string>`${profile} ->> '$.id'`;
+  const isIt = only === undefined ? isNotNull(profileId) : eq(profileId, only);
   return db
-    .select({ lesson: sql`${profile} -> '$.lesson'`.mapWith((text): Lesson => JSON.parse(text)) })
+    .select({
+      ...{ batchId: importBatches.id, fileName: importBatches.fileName, profileId },
+      lesson: sql`${profile} -> '$.lesson'`.mapWith((text): Lesson => JSON.parse(text)),
+    })
     .from(importBatches)
-    .where(and(eq(importBatches.status, 'committed'), eq(sql`${profile} ->> '$.id'`, profileId)))
+    .where(and(eq(importBatches.status, 'committed'), isIt))
     .orderBy(importBatches.committedAt)
-    .all()
-    .map(({ lesson }) => lesson);
+    .all();
+}
+
+/** What becomes of a profile when one of the imports that taught it is undone. */
+export function planRelearning(db: Db, profileId: string, batchId: string): UndoPlan['way'] {
+  const saved = db.select().from(importProfiles).where(eq(importProfiles.id, profileId)).get();
+  if (!saved) return null;
+  const taught = readTaught(db, profileId);
+  const nameIn = (some: typeof taught) =>
+    some.findLast(({ lesson }) => lesson.name !== null)?.lesson.name ?? null;
+  const others = taught.filter((one) => one.batchId !== batchId);
+  const next = learn(others.map(({ lesson }) => lesson));
+  const name = nameIn(taught);
+  if (!next) return { name, isForgotten: true, nameBefore: null, losesName: false };
+  const { mapping, answers } = saved;
+  if (isDeepStrictEqual(next, { name: saved.name, mapping, answers })) return null;
+  const left = nameIn(others);
+  const nameBefore = left === name ? null : left;
+  return { name, isForgotten: false, nameBefore, losesName: name !== null && left === null };
 }
 
 /**

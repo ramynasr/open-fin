@@ -58,6 +58,7 @@ export const noteLabels: Record<Exclude<RowNote, 'amount_changed'>, string> = {
     'The transaction it was exported from has another day, amount or account here now. Adding this row makes a new one of it.',
   split_part:
     'The file has only a part of this split, so the amount is not all of it. The rest does not come in.',
+  far_ahead: 'The day is more than a year from now. Leave the row out if that is a mistake.',
 };
 
 /** What the owner is asked about the file, by subject and reason. */
@@ -171,9 +172,9 @@ export function sourceText({
     : 'The columns were recognised by what is in them.';
 }
 
-/** Why a balance in the file is not used. */
+/** Why a balance in the file is not used, after "It". */
 export const balanceLabels: Record<BalanceLeftOut['reason'], string> = {
-  left: 'is above zero, so it can be what is left to spend',
+  left: 'is above zero, which can be what is left to spend',
   available: 'is only what is available, which can differ from what is there',
 };
 
@@ -224,6 +225,9 @@ export const describeDays = (first: string | null, last: string | null) =>
 /** The owner's own day, which near midnight is not the one in the text of a moment. */
 export const formatMoment = (moment: string) => formatDate(toIsoDate(new Date(moment)));
 
+const time = new Intl.DateTimeFormat('en-CA', { timeStyle: 'short' });
+export const formatTime = (moment: string) => time.format(new Date(moment));
+
 export const nameOf = ({ fileName }: Pick<ImportBatch, 'fileName'>) => fileName ?? 'Unnamed file';
 
 const countNames: [keyof ImportCounts, string][] = [
@@ -237,10 +241,12 @@ const countNames: [keyof ImportCounts, string][] = [
 ];
 
 /** For example "5 added, 2 already here". */
-export const describeCounts = (counts: ImportCounts) =>
+export const describeCounts = (counts: Partial<ImportCounts>) =>
   countNames
-    .filter(([key]) => counts[key] > 0)
-    .map(([key, name]) => `${counts[key].toLocaleString('en-CA')} ${name}`)
+    .flatMap(([key, name]) => {
+      const count = counts[key] ?? 0;
+      return count > 0 ? `${count.toLocaleString('en-CA')} ${name}` : [];
+    })
     .join(', ') || 'Nothing in it';
 
 export const decimalLabels = { '.': 'Point, 1,234.56', ',': 'Comma, 1.234,56' };

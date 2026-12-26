@@ -233,6 +233,7 @@ const totals = totalsOf(lines); // per currency: income, spending, refunds, net 
 - Balances come from `accountBalance` and `balanceSeries`, which ignore exclusions. For several
   accounts, `readBalances(db, accountIds)` reads all of them at once and then gives the balance of any
   day, and the day the records of each account begin. `balancesOf` is the same for a list of days.
+  `postedBalance` leaves out what was pending, as a bank does, and can count movements to come.
 - The register lists transactions, not lines: `parent_id is null and deleted_at is null`. A filter
   finds lines, so it may find only some parts of a split: the row then shows what those parts add up
   to (`matchedAmount`). `matchedTransactions(db, filter)` is that list as a subquery, to sort and page
@@ -1104,8 +1105,13 @@ one to `createFromFile`. It looks rather than wait to be told, because a network
   the file gives every account by a number that is known for it, as two banks can both have an account
   called "Chequing"; a CSV file ends with a whole line, as a copy can stop within an amount; and there
   is nothing that the page would point out, such as a row that cannot be read, a match, a balance that is
-  not the owner's own for that day, a remark on a row, or a category or tag that is not here. A match only says that two rows are probably the same, so
-  somebody has to look.
+  not the owner's own for that day, a remark on a row, or a category or tag that is not here. A match only
+  says that two rows are probably the same, so somebody has to look.
+- One thing that the page points out does not hold a file: a gap between its balance and what the records
+  come to (`ledger`, below). The preview shows it to a person who imports by hand. In the folder, records
+  that lag behind the bank would otherwise hold every later file. Of balances, only these hold one: a
+  balance that is not the owner's own for that day, one that is not used (`balancesLeftOut`), and ones that
+  disagree with the amounts in the file. The saved import still shows the gap (`gaps`).
 - Files stay where they are. When the owner wants that, an imported one is moved to `Imported` in the
   folder, under a name that is free. Links are followed neither to files nor to that folder.
 - When the owner stops watching, the choices to save by itself and to move files are off again for the
@@ -1132,6 +1138,17 @@ the preview until someone chooses another one.
   `balancesLeftOut` says why. `left`: a card or a loan in a CSV file with one above zero, as what is
   left to spend is. A card that was overpaid looks the same. `available`: the only balance is called
   that, so it can leave out what is on hold or add a credit limit.
+- `ledger` in a balance of the preview is what the records come to on its day with the rows that come in
+  (`movementsOf`), without pending money. So the gap that the page shows is one that these rows do not
+  explain. A balance of the bank from before is of some moment in its day, so these count on top of it:
+  new rows of that same day, and a match that was still pending then, whatever its day is. A balance that
+  the owner entered holds the whole day. The account hides the gap once the balance is saved, so the import
+  keeps `ledger` in its changes. It is no part of `plan`: a transaction added elsewhere changes it, and
+  does not change what the import does.
+- A row dated more than a year from now has the note `far_ahead`, and `rowsFarAhead` counts those that come
+  in. It is only a remark, but one that the watched folder waits for.
+- The days of a saved import, `firstDate` and `lastDate`, are those of the rows that it added. One that
+  added nothing has those of the rows that it found here.
 - Some banks use an id again. A row that is skipped for its id, although its day, text or amount is
   not that of the transaction it is taken for, has the note `id_reused`, and `reusedIds` counts them.
   When the owner adds one of them, it comes in as a row of its own, and later files find it by its
@@ -1150,8 +1167,9 @@ the preview until someone chooses another one.
   import does not remember again what a row that it added had been known by, when that row was deleted for
   good since and a later import added it once more (`findHeirs` in `undo.ts`).
 - `accounts.imported_through` is the last day that any import still in place covers: the end of the
-  period in the file, or its last row. `readProgress` (`progress.ts`) turns it into the last day on
-  which a new download still joins up, by how far back the bank lets the owner go. The account pages
+  period in the file, or its last row. Rows more than a year ahead do not count. `readProgress`
+  (`progress.ts`) turns it into the last day on which a new download still joins up, by how far back the
+  bank lets the owner go. The account pages
   remind the owner in the two weeks before that day, and say that days may be missing after it. A bank
   of which nobody wrote that down counts as 90 days. Dismissing the reminder keeps the last day imported
   in `settings` (`imports.dismissedReminders`), and it stays away until an import covers a later day.
@@ -1204,6 +1222,9 @@ so does a payee, category or tag they have worked on.
 Everything else that an import leaves follows from the imports that are still in place: the profile
 (a wrong mapping is a good reason to undo), how far an account is imported, and its numbers. When all
 are undone, the ledger is as it was. `ledger.test.ts` checks that for every table an import touches.
+`way` in the plan says what the profile loses (`planRelearning`), so the question before undo can name it.
+A profile that no import gave a name is called after its account or bank, which others can be too:
+`unnamed` in the list gives the first file and the day it was saved, to tell them apart.
 
 **Undo writes to `transactions` directly in three places**, in `restoreRows`. They are an exception to the
 rule about writing transactions, and there because the helper keeps from happening what undo needs:

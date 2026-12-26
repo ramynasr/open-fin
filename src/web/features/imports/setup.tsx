@@ -263,7 +263,7 @@ function Flag({
 
 function CsvSettings({ mapping, changes }: { mapping: CsvMapping; changes: Changes }) {
   const { shown, read } = changes;
-  const { columns, blockers } = shown;
+  const { columns, blockers, fileLines } = shown;
   const isHidden = useAmountsHidden();
   const change = (values: Partial<CsvMapping>) => read(editCsv((now) => ({ ...now, ...values })));
   const isAsked = blockers.some(({ about }) => about === 'words');
@@ -330,7 +330,11 @@ function CsvSettings({ mapping, changes }: { mapping: CsvMapping; changes: Chang
             onChange={(delimiter) => change({ delimiter })}
           />
         </Field>
-        <SkippedLines value={mapping.skipRows} onChange={(skipRows) => change({ skipRows })} />
+        <SkippedLines
+          value={mapping.skipRows}
+          fileLines={fileLines}
+          onChange={(skipRows) => change({ skipRows })}
+        />
       </div>
       <Flag
         label="The first line holds the names of the columns"
@@ -344,18 +348,33 @@ function CsvSettings({ mapping, changes }: { mapping: CsvMapping; changes: Chang
 const mostSkipped = 1000;
 
 /** The file is read again once the field is left, not at every digit. */
-function SkippedLines({ value, onChange }: { value: number; onChange: (value: number) => void }) {
+function SkippedLines({
+  value,
+  fileLines,
+  onChange,
+}: {
+  value: number;
+  /** Null when it is not known. */
+  fileLines: number | null;
+  onChange: (value: number) => void;
+}) {
   const [typed, setTyped] = useState<string | null>(null);
   const text = typed ?? String(value);
   const number = /^\d{1,4}$/.test(text.trim()) ? Number(text) : null;
-  const isValid = number !== null && number <= mostSkipped;
+  const isShort = fileLines !== null && fileLines <= mostSkipped;
+  const most = isShort ? fileLines - 1 : mostSkipped;
+  const isValid = number !== null && number <= most;
+  const reason = isShort ? `, as the file has ${plural(fileLines, 'line')}` : '';
   const finish = () => {
     if (typed === null || !isValid) return;
     setTyped(null);
     if (number !== value) onChange(number);
   };
   return (
-    <Field label="Lines to skip at the top" error={!isValid && `A number from 0 to ${mostSkipped}`}>
+    <Field
+      label="Lines to skip at the top"
+      error={!isValid && `A number from 0 to ${most}${reason}`}
+    >
       {(control) => (
         <Input
           {...control}
@@ -411,7 +430,7 @@ export function Categories({ changes: { shown, setUp } }: { changes: Changes }) 
       </div>
       <ul className="max-h-96 divide-y overflow-y-auto rounded-lg border">
         {categories.map((category) => {
-          const { path, rows, categoryId, create, canCreate } = category;
+          const { path, rows, categoryId, create, canCreate, isUnused } = category;
           return (
             <li
               key={path}
@@ -423,7 +442,7 @@ export function Categories({ changes: { shown, setUp } }: { changes: Changes }) 
               </span>
               <CategoryPicker
                 label={`Category for ${path}`}
-                placeholder="Will be added"
+                placeholder={isUnused ? 'Not needed' : 'Will be added'}
                 includeTransfers
                 allowNone
                 value={create ? null : (categoryId ?? none)}

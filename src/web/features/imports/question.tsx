@@ -2,8 +2,10 @@ import { useQueries, useQuery } from '@tanstack/react-query';
 import { CircleHelp } from 'lucide-react';
 import {
   dateOrders,
+  type FileAccount,
   type ImportBlocker,
   type ImportPreview,
+  type ImportRoute,
   type ImportRow,
   type ImportSetup,
   maxWords,
@@ -55,7 +57,10 @@ export function Question({ blocker, changes }: { blocker: ImportBlocker; changes
   const { about, reason, lines, account } = blocker;
   const { shown, isPending, half, setUp } = changes;
   const text = questionText(blocker);
-  const isRouted = shown.routes.every(({ accountId }) => accountId !== undefined);
+  // The rows of one account can be looked at while another is still to be chosen.
+  const isRouted = shown.routes.every(
+    (route) => route.accountId !== undefined || (account && !isOf(route, account)),
+  );
   const { examples, error, isCurrent } = useExamples(blocker, shown, isRouted);
   const isShown = isRouted && !isPending && !half && isCurrent;
   const wait = waitText(blocker);
@@ -88,7 +93,11 @@ export function Question({ blocker, changes }: { blocker: ImportBlocker; changes
           <ul aria-label="Examples" aria-busy={!isShown} className="space-y-1">
             {examples.map(({ line, row }) => (
               <li key={line}>
-                <Example line={line} row={row} isUnread={about === 'rows'} />
+                <Example
+                  line={line}
+                  row={row}
+                  without={about === 'rows' ? whyUnread(line, shown) : 'is left out'}
+                />
               </li>
             ))}
           </ul>
@@ -167,22 +176,37 @@ function aboutText(blocker: ImportBlocker, isRouted: boolean) {
   return lines.length < rows ? `${count}, such as:` : `${count}:`;
 }
 
-/** `row` is undefined before it has loaded. */
+/** A currency that the file does not name can be that of any route with the key. */
+const isOf = ({ key, currency }: ImportRoute, account: FileAccount) =>
+  key === account.accountKey && (account.currency === null || currency === account.currency);
+
+/** What a line is, when it has money in it and is none of the rows. */
+function whyUnread(line: number, { mapping }: ImportPreview) {
+  if (mapping?.format === 'csv') {
+    if (line <= mapping.skipRows) return 'is one of the lines to skip';
+    if (mapping.hasHeader && line === mapping.skipRows + 1) {
+      return 'is read as the names of the columns';
+    }
+  }
+  return 'does not read as a row';
+}
+
+/** `row` is undefined before it has loaded, and null when there is none. `without` then says why. */
 function Example({
   line,
   row,
-  isUnread,
+  without,
 }: {
   line: number;
   row: ImportRow | null | undefined;
-  isUnread: boolean;
+  without: string;
 }) {
   const accounts = useReference().data?.accounts;
   if (row === undefined) return <span className="text-muted-foreground">Line {line}</span>;
   if (row === null) {
     return (
       <span className="text-muted-foreground">
-        Line {line}, {isUnread ? 'which does not read as a row' : 'which is left out'}
+        Line {line}, which {without}
       </span>
     );
   }

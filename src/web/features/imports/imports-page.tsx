@@ -15,8 +15,16 @@ import { Button } from '@/web/components/ui/button';
 import { focusPage } from '@/web/features/accounts/use-kept-focus';
 import { useReference } from '@/web/lib/reference';
 import { WatchedFolder } from './folder';
-import { describeCounts, describeDays, formatMoment, nameOf, statusLabels } from './labels';
+import {
+  describeCounts,
+  describeDays,
+  formatMoment,
+  formatTime,
+  nameOf,
+  statusLabels,
+} from './labels';
 import { batchesQuery, profilesQuery, useDeleteProfile, useUpload } from './queries';
+import { useThrowAway } from './throw-away';
 import { useUndo } from './undo';
 
 /** `accountId` is the account the owner came from. */
@@ -138,7 +146,12 @@ function Batches() {
   const accounts = useReference().data?.accounts;
   const rows = useMemo(() => data?.pages.flatMap(({ items }) => items) ?? [], [data]);
   const navigate = useNavigate();
+  const heading = useRef<HTMLHeadingElement>(null);
   const { ask, isAsking, dialog } = useUndo();
+  const throwAway = useThrowAway({ focus: () => heading.current });
+  const actionOf = (batch: ImportBatch) => (
+    <BatchAction batch={batch} disabled={isAsking} onUndo={ask} onThrowAway={throwAway.ask} />
+  );
 
   const scopeOf = useCallback(
     ({ source, accountIds, firstDate, lastDate }: ImportBatch) =>
@@ -151,7 +164,7 @@ function Batches() {
         .join(' · '),
     [accounts],
   );
-  // biome-ignore lint/correctness/useExhaustiveDependencies: `ask` does the same in every render
+  // biome-ignore lint/correctness/useExhaustiveDependencies: what the buttons do is the same in every render
   const columns = useMemo(
     (): DataColumn<ImportBatch>[] => [
       {
@@ -176,15 +189,20 @@ function Batches() {
         header: 'Read on',
         sortable: false,
         width: 130,
-        cell: ({ createdAt }) => formatMoment(createdAt),
+        cell: ({ createdAt }) => (
+          <>
+            <span className="block">{formatMoment(createdAt)}</span>
+            <span className="block text-xs text-muted-foreground">{formatTime(createdAt)}</span>
+          </>
+        ),
       },
       {
         id: 'actions',
         header: 'Actions',
         sortable: false,
         align: 'end',
-        width: 110,
-        cell: (batch) => <UndoButton batch={batch} disabled={isAsking} onAsk={ask} />,
+        width: 135,
+        cell: actionOf,
       },
     ],
     [scopeOf, isAsking],
@@ -192,7 +210,12 @@ function Batches() {
 
   return (
     <section aria-labelledby="imports-heading" className="space-y-3">
-      <h2 id="imports-heading" className="text-base">
+      <h2
+        id="imports-heading"
+        ref={heading}
+        tabIndex={-1}
+        className="text-base outline-none focus-visible:underline"
+      >
         Earlier imports
       </h2>
       <DataTable
@@ -232,13 +255,17 @@ function Batches() {
             <div className="min-w-0 flex-1 space-y-1">
               <BatchLink batch={batch} />
               <span className="block text-xs text-muted-foreground">{scopeOf(batch)}</span>
+              <span className="block text-xs text-muted-foreground">
+                {`Read on ${formatMoment(batch.createdAt)}, ${formatTime(batch.createdAt)}`}
+              </span>
               <Result batch={batch} />
             </div>
-            <UndoButton batch={batch} disabled={isAsking} onAsk={ask} />
+            {actionOf(batch)}
           </div>
         )}
       />
       {dialog}
+      {throwAway.dialog}
     </section>
   );
 }
@@ -264,15 +291,30 @@ const Result = ({ batch: { status, counts } }: { batch: ImportBatch }) => (
   </span>
 );
 
-function UndoButton({
+/** Undoes one that is in place, or throws away one that waits. */
+function BatchAction({
   batch,
   disabled,
-  onAsk,
+  onUndo,
+  onThrowAway,
 }: {
   batch: ImportBatch;
   disabled: boolean;
-  onAsk: (batch: ImportBatch) => void;
+  onUndo: (batch: ImportBatch) => void;
+  onThrowAway: (batch: ImportBatch) => void;
 }) {
+  if (batch.status === 'preview') {
+    return (
+      <Button
+        variant="outline"
+        className="max-md:h-10"
+        aria-label={`Throw away ${nameOf(batch)}`}
+        onClick={() => onThrowAway(batch)}
+      >
+        Throw away…
+      </Button>
+    );
+  }
   if (batch.status !== 'committed') return null;
   return (
     <Button
@@ -281,7 +323,7 @@ function UndoButton({
       disabled={disabled}
       focusableWhenDisabled
       aria-label={`Undo ${nameOf(batch)}`}
-      onClick={() => onAsk(batch)}
+      onClick={() => onUndo(batch)}
     >
       Undo…
     </Button>
@@ -295,8 +337,17 @@ function Profiles() {
   const remove = useDeleteProfile();
   const [asked, setAsked] = useState<ImportProfile>();
   const [isOpen, setIsOpen] = useState(false);
-  const scopeOf = ({ accountId, mapping }: ImportProfile) =>
-    `${accounts?.find(({ id }) => id === accountId)?.name ?? 'Any account'} · ${mapping.format.toUpperCase()}`;
+  /** One without a name has that of its account or its bank, which others can have too. */
+  const titleOf = ({ name, unnamed }: ImportProfile) => (unnamed ? nameOf(unnamed) : name);
+  const scopeOf = ({ name, accountId, mapping, unnamed }: ImportProfile) =>
+    [
+      unnamed && accountId === null && name !== unnamed.fileName && name,
+      accounts?.find(({ id }) => id === accountId)?.name ?? 'Any account',
+      mapping.format.toUpperCase(),
+      unnamed && `saved on ${formatMoment(unnamed.savedAt)}, ${formatTime(unnamed.savedAt)}`,
+    ]
+      .filter(Boolean)
+      .join(' · ');
   // The dialog is still open when the last one goes, and then the heading has the focus.
   if (data?.items.length === 0 && remove.isIdle) return null;
   return (
@@ -321,15 +372,15 @@ function Profiles() {
       <ul className="divide-y rounded-xl border bg-card empty:hidden">
         {data?.items.map((profile) => (
           <li key={profile.id} className="flex items-center gap-3 px-4 py-2">
-            <span className="min-w-0 flex-1 truncate">
-              {profile.name}
+            <span className={cn('min-w-0 flex-1', profile.unnamed ? 'wrap-anywhere' : 'truncate')}>
+              <span>{titleOf(profile)}</span>
               <span className="text-muted-foreground">{` · ${scopeOf(profile)}`}</span>
             </span>
             <Button
               variant="ghost"
               size="icon"
               className="max-md:size-10"
-              aria-label={`Forget ${profile.name}`}
+              aria-label={`Forget ${titleOf(profile)}${profile.unnamed ? ` · ${scopeOf(profile)}` : ''}`}
               onClick={() => {
                 remove.reset();
                 setAsked(profile);
@@ -345,7 +396,7 @@ function Profiles() {
         <ConfirmDialog
           open={isOpen}
           onOpenChange={setIsOpen}
-          title={`Forget “${asked.name}”?`}
+          title={`Forget “${titleOf(asked)}”?`}
           description={`${scopeOf(asked)}. You may be asked again how to read the next file like this. What you imported stays as it is.`}
           confirmLabel="Forget it"
           destructive

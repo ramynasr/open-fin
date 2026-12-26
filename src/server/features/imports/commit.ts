@@ -25,7 +25,6 @@ import {
   createTransactions,
   type NewTransaction,
   type OwnChanges,
-  type TransactionChanges,
   updateEach,
   updateTransactions,
 } from '../../lib/transactions.ts';
@@ -33,13 +32,16 @@ import { dropStaleLinks } from '../transactions/links.ts';
 import { keyOf, occurrenceOf, type Stored } from './dedupe.ts';
 import { routeKey } from './keys.ts';
 import { contentSource, hasContent, removedRow } from './known.ts';
+import { changesOf, clearedLater, withLedger } from './movements.ts';
 import { payeeFinder, splitPath } from './names.ts';
 import { ownSource } from './own.ts';
 import { linkSides } from './own-transfers.ts';
 import {
+  categorised,
   countRows,
   type DraftPart,
   type DraftRow,
+  isFarAhead,
   isRestored,
   newTags,
   ownerBalance,
@@ -79,6 +81,8 @@ export interface BatchChanges {
     accountId: string;
     date: string;
     balance: number;
+    /** See `ImportBalance`. Missing in an import from before it was kept. */
+    ledger?: number | null;
     before: { balance: number; source: 'import' | 'sync' } | null;
   }[];
   /** The last day of each account in the source. */
@@ -156,28 +160,15 @@ function save(db: Db, batchId: string, { check, profileName, isByHand = false }:
     return existing ? [{ ...reviewed, existing }] : [];
   });
   const [earlier, earlierTags] = [readRows(db, matches), readTags(db, matches)];
-  const canFill = ({ existing }: Match, field: 'payee' | 'category') => {
-    const row = earlier.get(existing.id);
-    const isFree = row && !row.manualFields.includes(field);
-    if (field === 'payee') return isFree && row.payeeId === null;
-    return isFree && row.categoryId === null && !existing.hasParts && !existing.isLinked;
-  };
-  const { created, payeeIdOf, categoryIdOf, tagIdsOf } = addRecords(
-    db,
-    [
-      ...rows
-        .filter(({ action }) => action === 'add')
-        .flatMap(({ row }) => [row, ...(row.parts ?? [])]),
-      ...matches.filter((match) => canFill(match, 'category')).map(({ row }) => row),
-    ],
-    rows,
-    { createdAt: committedAt, isOwn: state.idSource === ownSource },
-  );
+  const { created, payeeIdOf, categoryIdOf, tagIdsOf } = addRecords(db, rows, {
+    createdAt: committedAt,
+    isOwn: state.idSource === ownSource,
+  });
 
   const changes: BatchChanges = {
     ...{ matched: [], restored: [], externalIds: [], given: [], unburied: [], created },
     slowRuleIds: state.slowRuleIds,
-    balances: saveBalances(db, state, source),
+    balances: saveBalances(db, state, rows, source),
     reached: saveProgress(db, state),
     keys: saveKeys(db, state),
     profile: saveProfile(db, state, { name: profileName, fileName: batch.fileName }),
@@ -215,7 +206,8 @@ function save(db: Db, batchId: string, { check, profileName, isByHand = false }:
     const content = hasKey(existing, key) ? null : nextOccurrence(key);
     const details = {
       ...{ notes: row.draft?.notes, checkNumber: row.draft?.checkNumber },
-      payeeId: canFill(match, 'payee') ? payeeIdOf(row) : null,
+      payeeId:
+        before.payeeId === null && !before.manualFields.includes('payee') ? payeeIdOf(row) : null,
     };
     const facts = changesOf(row, before, existing, details);
     const print = isFirstKey && content && { fingerprint: content };
@@ -241,7 +233,7 @@ function save(db: Db, batchId: string, { check, profileName, isByHand = false }:
   const goneRows = new Map<number, string>();
   for (const reviewed of rows) {
     const { row, verdict, proposal, action } = reviewed;
-    const { draft, key, externalId, clearedAt } = row;
+    const { draft, key, externalId } = row;
     if (action !== 'add' || !draft || !key) continue;
     if (verdict?.existing && isRestored(proposal, verdict)) {
       back.add(verdict.existing.id);
@@ -269,9 +261,7 @@ function save(db: Db, batchId: string, { check, profileName, isByHand = false }:
         categoryId: categoryIdOf({ newCategory, categoryId }),
         tagIds: tagIdsOf({ tags }),
       })),
-      // The bank's balance only has it from this day on.
-      clearedAt:
-        draft.status === 'cleared' && clearedAt && clearedAt > draft.date ? clearedAt : null,
+      clearedAt: clearedLater(row),
       tagIds: [...tagIds, ...tagIdsOf(row)],
       ...{ fingerprint: nextOccurrence(key), importBatchId: batch.id },
       externalIds: externalId && isNewId(reviewed) ? [{ source: state.idSource, externalId }] : [],
@@ -316,7 +306,7 @@ function save(db: Db, batchId: string, { check, profileName, isByHand = false }:
       : [],
   );
   db.update(importBatches)
-    .set({ status: 'committed', committedAt, counts, changes, preview: null })
+    .set({ status: 'committed', committedAt, counts, changes, preview: null, ...daysOf(rows) })
     .where(eq(importBatches.id, batch.id))
     .run();
   const touched = [...addedRows, ...changes.matched, ...changes.restored].map(({ id }) => id);
@@ -324,6 +314,16 @@ function save(db: Db, batchId: string, { check, profileName, isByHand = false }:
 }
 
 type Match = ReviewedRow & { existing: Stored };
+
+/** The days of what was added. An import that added nothing has those of what it found here. */
+function daysOf(rows: ReviewedRow[]) {
+  const added = rows.filter(({ action }) => action === 'add');
+  const found = rows.filter(
+    ({ action, proposal }) => action === 'match' || proposal === 'duplicate',
+  );
+  const days = (added.length > 0 ? added : found).flatMap(({ row }) => row.date ?? []).sort();
+  return { firstDate: days[0] ?? null, lastDate: days.at(-1) ?? null };
+}
 
 const readRows = (db: Db, matches: Match[]) =>
   new Map(
@@ -399,39 +399,6 @@ function occurrences(db: Db, rows: ReviewedRow[]) {
   };
 }
 
-/**
- * What an existing transaction gets from the bank. What the owner entered stays; only what is
- * missing is filled in. The date moves when the bank had it earlier, because nothing can happen
- * after it posted, and the balance of the bank would not hold it otherwise.
- */
-function changesOf(
-  { draft, date, amount, clearedAt, pending }: DraftRow,
-  before: Row,
-  existing: Stored,
-  details: Partial<Pick<Row, 'payeeId' | 'notes' | 'checkNumber'>>,
-): TransactionChanges {
-  const wanted: TransactionChanges = {};
-  if (!draft || !date || amount === null) return wanted;
-  for (const [name, value] of Object.entries(details)) {
-    const field = name as keyof typeof details;
-    if (before[field] === null && value) wanted[field] = value;
-  }
-  if (!before.originalDescription || before.status === 'pending') {
-    wanted.originalDescription = draft.originalDescription ?? before.originalDescription;
-  }
-  if (!pending) {
-    if (date < before.date && !existing.isLinked) wanted.date = date;
-    if (before.status === 'pending') Object.assign(wanted, { status: 'cleared', clearedAt });
-    // Entered as cleared, but the bank's balance only has it from this day on.
-    else if (!before.clearedAt && clearedAt && clearedAt > before.date)
-      wanted.clearedAt = clearedAt;
-  }
-  // Otherwise the row that posts, often with another id, would not find it.
-  else if (existing.byHand && before.status === 'cleared') wanted.status = 'pending';
-  if (before.status === 'pending' && before.amount !== amount) wanted.amount = amount;
-  return wanted;
-}
-
 /** The tags of the matched transactions. */
 function readTags(db: Db, matches: Match[]) {
   const ids = matches.map(({ existing }) => existing.id);
@@ -470,7 +437,6 @@ function compare(
  */
 function addRecords(
   db: Db,
-  categorised: { newCategory: string | null; amount: number | null }[],
   rows: ReviewedRow[],
   { createdAt, isOwn }: { createdAt: string; isOwn: boolean },
 ) {
@@ -494,7 +460,7 @@ function addRecords(
   };
 
   const categoryIds = new Map<string | null, string>();
-  for (const [path, same] of Map.groupBy(categorised, ({ newCategory }) => newCategory)) {
+  for (const [path, same] of Map.groupBy(categorised(db, rows), ({ newCategory }) => newCategory)) {
     if (path === null) continue;
     const total = same.reduce((sum, { amount }) => sum + (amount ?? 0), 0);
     categoryIds.set(path, addCategory(db, path, total, createdAt, created.categories));
@@ -537,8 +503,14 @@ function addCategory(db: Db, path: string, total: number, createdAt: string, cre
 }
 
 /** Keeps the balances of the bank, except on a day the owner gave one for. */
-function saveBalances(db: Db, state: PreviewState, source: 'import' | 'sync') {
-  return state.balances.flatMap(({ accountId, date, balance }): BatchChanges['balances'] => {
+function saveBalances(
+  db: Db,
+  state: PreviewState,
+  rows: ReviewedRow[],
+  source: 'import' | 'sync',
+): BatchChanges['balances'] {
+  // Worked out before any is saved, as the records follow it then.
+  return withLedger(db, state.balances, rows).flatMap(({ accountId, date, balance, ledger }) => {
     if (ownerBalance(db, accountId, date)) return [];
     const isDay = and(eq(anchors.accountId, accountId), eq(anchors.date, date));
     const old = db.select().from(anchors).where(isDay).get();
@@ -547,7 +519,7 @@ function saveBalances(db: Db, state: PreviewState, source: 'import' | 'sync') {
       source: old.source === 'sync' ? ('sync' as const) : ('import' as const),
     };
     saveAnchor(db, { accountId, date, balance, source });
-    return [{ accountId, date, balance, before: before ?? null }];
+    return [{ accountId, date, balance, ledger, before: before ?? null }];
   });
 }
 
@@ -558,7 +530,10 @@ function saveBalances(db: Db, state: PreviewState, source: 'import' | 'sync') {
 function saveProgress(db: Db, state: PreviewState): BatchChanges['reached'] {
   if (state.idSource === ownSource) return [];
   const days = [
-    ...state.rows.flatMap(({ accountId, date }) => (date ? [{ accountId, date }] : [])),
+    // A day far ahead is a mistake, and says nothing about how far the file goes.
+    ...state.rows.flatMap(({ accountId, date }) =>
+      date && !isFarAhead(date) ? [{ accountId, date }] : [],
+    ),
     ...state.periods.map(({ accountId, to }) => ({ accountId, date: to })),
   ];
   const last = new Map<string, string>();

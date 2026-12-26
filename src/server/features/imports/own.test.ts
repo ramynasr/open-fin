@@ -1,4 +1,4 @@
-import { getTableName, type Table } from 'drizzle-orm';
+import { eq, getTableName, type Table } from 'drizzle-orm';
 import Papa from 'papaparse';
 import { beforeEach, describe, expect, it } from 'vitest';
 import {
@@ -608,4 +608,38 @@ describe('the file', () => {
     expect(other.status).toBe(413);
     expect(await other.json()).toMatchObject({ error: { code: 'file_too_large' } });
   });
+});
+
+it('says which of its categories are added, and that none is for rows that stay out', async () => {
+  const here = server();
+  const accountId = addAccount(here.db, { name: 'Plover' }).id;
+  const transfers = addCategory(here.db, 'Transfers', { kind: 'transfer' });
+  const payment = addCategory(here.db, 'Card payment', { parentId: transfers.id });
+  addTransaction(here.db, { accountId, amount: -500, categoryId: payment.id });
+  const file = await download(here);
+  const known = await send(here, file);
+  expect(known.categories).toMatchObject([
+    { path: 'Transfers > Card payment', categoryId: payment.id, create: false },
+  ]);
+  // It has another name by now, and the row is still here.
+  here.db.update(categories).set(named('Card bill')).where(eq(categories.id, payment.id)).run();
+  const renamed = await send(here, file);
+  expect(renamed.counts).toMatchObject({ added: 0, duplicate: 1 });
+  expect(renamed.categories).toMatchObject([{ categoryId: null, create: true, isUnused: true }]);
+
+  // A match that has a category keeps it, so the one in the file is not added.
+  const matching = server();
+  const own = addAccount(matching.db, { name: 'Plover' }).id;
+  const groceries = addCategory(matching.db, 'Groceries').id;
+  addTransaction(matching.db, { accountId: own, amount: -500, categoryId: groceries });
+  const matched = await send(matching, file);
+  expect(matched.counts).toMatchObject({ added: 0, matched: 1 });
+  expect(matched.categories).toMatchObject([{ create: true, isUnused: true }]);
+
+  const elsewhere = server();
+  addAccount(elsewhere.db, { name: 'Plover' });
+  const added = await send(elsewhere, file);
+  expect(added.counts).toMatchObject({ added: 1 });
+  expect(added.categories[0]).toMatchObject({ categoryId: null, create: true });
+  expect(added.categories[0]).not.toHaveProperty('isUnused');
 });

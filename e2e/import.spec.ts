@@ -499,6 +499,11 @@ test('a file of two accounts is asked about for each, and names what cannot be r
   await pick(page, to('00-11'), 'Dunlin Chequing');
   await pick(page, to('00-22'), 'Dunlin Savings');
 
+  const rowOf = (payee: string) => page.locator('[data-row]').filter({ hasText: payee });
+  await expect(rowOf('Lantern Books')).toContainText('Dunlin Chequing');
+  await expect(rowOf('Macareux Pay')).toContainText('Dunlin Savings');
+  expect(await overflowOf(page)).toBe(0);
+
   const card = (text: string) => page.getByRole('region', { name: text });
   await expect(card('Account 00-11: Nothing in this file')).toContainText('$12.50 came in');
   const second = card('Account 00-22: Nothing in this file');
@@ -513,6 +518,81 @@ test('a file of two accounts is asked about for each, and names what cannot be r
   await agreeToAll(page);
   await page.getByRole('button', { name: 'Import 2 transactions' }).click();
   await expect(page.getByText('2 added, 1 not readable.')).toBeVisible();
+});
+
+test('what does not fit is said before the import, and ways without a name can be told apart', async ({
+  page,
+  freshApp: { url },
+}) => {
+  const name = 'Avocet Chequing';
+  // The file starts from $1,000.00.
+  const data = { name, type: 'chequing', openingBalance: 120_000, openingDate: '2026-03-01' };
+  expect((await page.request.post(`${url}/api/accounts`, { data })).ok()).toBe(true);
+  await importInto(page, url, name, 'signed.csv');
+  await expect(
+    page.getByText(
+      /held \$5,078\.73 on Mar 16, 2026, says the file\. .* come to \$5,278\.73, a difference of \$200\.00\./,
+    ),
+  ).toBeVisible();
+
+  await page.getByRole('button', { name: 'Change this' }).click();
+  const skipped = page.getByRole('textbox', { name: 'Lines to skip at the top' });
+  await skipped.fill('99');
+  await skipped.blur();
+  await expect(page.getByText('A number from 0 to 7, as the file has 8 lines')).toBeVisible();
+  await skipped.fill('0');
+  await skipped.blur();
+  expect(await overflowOf(page)).toBe(0);
+  await agreeToAll(page);
+  await page.getByRole('button', { name: 'Import 7 transactions' }).click();
+  await expect(page.getByText('7 added.')).toBeVisible();
+  await expect(page.getByText(/your records came to \$5,278\.73, a difference of/)).toBeVisible();
+  expect(await overflowOf(page)).toBe(0);
+  await balanceIs(page, url, name, '$5,078.73');
+
+  // What the bank posted later that day explains all of its new balance.
+  const signed = await readFile('fixtures/imports/signed.csv', 'utf8');
+  const evening = `${signed.trimEnd()}\n2026-03-16,GRANITE GYM,-40.00,5038.73\n`;
+  await openAccount(page, name);
+  await page.getByRole('link', { name: 'Import' }).last().click();
+  await page.getByLabel('Statement file').setInputFiles({
+    ...{ name: 'evening.csv', mimeType: 'text/csv', buffer: Buffer.from(evening) },
+  });
+  await expect(
+    page.getByText(/held \$5,038\.73 on .* your records come to the same\./),
+  ).toBeVisible();
+
+  const lines = ['When,What,How much', '2026-04-03,LANTERN BOOKS,-12.50'];
+  lines.push(`${addDays(today(), 500)},GRANITE GYM,-45.00`);
+  await page.goto(`${url}/accounts`);
+  await openAccount(page, name);
+  await page.getByRole('link', { name: 'Import' }).last().click();
+  await page.getByLabel('Statement file').setInputFiles({
+    ...{ name: 'other.csv', mimeType: 'text/csv', buffer: Buffer.from(lines.join('\n')) },
+  });
+  await expect(page.getByText('1 row that comes in has a day more than a year')).toBeVisible();
+  await agreeToAll(page);
+  await page.getByRole('button', { name: 'Import 2 transactions' }).click();
+  await expect(page.getByText('2 added.')).toBeVisible();
+
+  await importInto(page, url, name, 'signed.csv');
+  await page.goto(`${url}/settings/import`);
+  await page.getByRole('button', { name: 'Throw away signed.csv' }).click();
+  const thrown = page.getByRole('alertdialog', { name: 'Throw away signed.csv?' });
+  await thrown.getByRole('button', { name: 'Throw away' }).click();
+  await expect(thrown).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'Throw away signed.csv' })).toHaveCount(0);
+  await expect(page.getByRole('heading', { name: 'Earlier imports' })).toBeFocused();
+
+  for (const file of ['signed.csv', 'other.csv']) {
+    const way = new RegExp(`^Forget ${file} · ${name} · CSV · saved on `);
+    await expect(page.getByRole('button', { name: way })).toBeVisible();
+  }
+  expect(await overflowOf(page)).toBe(0);
+  await page.getByRole('button', { name: 'Undo other.csv' }).click();
+  await expect(page.getByRole('alertdialog', { name: 'Undo other.csv?' })).toContainText(
+    '2 transactions will be removed. The saved way to read files like this one will be forgotten.',
+  );
 });
 
 test('the rows of a long file come as they are scrolled to, and follow a change', async ({
