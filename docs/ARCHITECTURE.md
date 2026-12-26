@@ -390,7 +390,8 @@ for `isUsed` in the list of payees. It counts as `readUsage` does, and also the 
 bin, which come back with their payee. A new place that keeps a payee's id has to be in both;
 `usage.test.ts` has one test for each. `POST /api/payees/delete` deletes several, and refuses when
 one of them has a transaction. With `onlyUnused`, which the page sends when it says that nothing
-uses them, it refuses when anything does by now.
+uses them, it refuses when anything does by now. Otherwise the page sends as `usedIds` the ones it
+showed as still used elsewhere, and it refuses when that goes for any other by now.
 
 **Periods.** "Prior period" always comes from `comparePeriod`, or `compareRange` for the dates of a
 filter, which compare finished periods whole and the one in progress with the same days of its counterpart; see "Comparing periods".

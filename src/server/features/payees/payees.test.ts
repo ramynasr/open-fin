@@ -106,6 +106,37 @@ it('deletes payees as unused only while nothing uses them', async () => {
   expect((await call('POST', '/delete', { ids: [ruled] })).status, 'when that was said').toBe(204);
 });
 
+it('deletes none when one that was not shown as used is in use by now', async () => {
+  const [ruled, binned, free] = ['Ruled', 'Binned', 'Free'].map((name) => addPayee(db, name).id);
+  const actions = { payeeName: 'Ruled' };
+  db.insert(rules).values({ name: 'R', conditions: {}, actions }).run();
+  const { id } = spend(binned as string);
+  db.update(transactions).set({ deletedAt: 'x' }).where(eq(transactions.id, id)).run();
+  const payeeOf = () => db.select().from(transactions).where(eq(transactions.id, id)).get()?.payeeId;
+  const ids = [ruled, free, binned];
+  expect(await call('POST', '/delete', { ids, usedIds: [ruled] })).toMatchObject({
+    status: 409,
+    body: { error: { code: 'in_use', message: '“Binned” is in use by now, so none is deleted' } },
+  });
+  expect(await list()).toHaveLength(3);
+  expect(payeeOf()).toBe(binned);
+  // Once the owner was told of both, they go.
+  expect((await call('POST', '/delete', { ids, usedIds: [ruled, binned] })).status).toBe(204);
+  expect(await list()).toEqual([]);
+  expect(payeeOf()).toBeNull();
+});
+
+it('deletes none that has a transaction, also when it was shown as used', async () => {
+  const { id } = addPayee(db, 'Used');
+  spend(id);
+  expect(await call('POST', '/delete', { ids: [id], usedIds: [id] })).toMatchObject({
+    status: 409,
+    body: {
+      error: { code: 'in_use', message: '“Used” has transactions by now, so none is deleted' },
+    },
+  });
+});
+
 it('renames a payee, also in the rules that give it', async () => {
   const { id } = addPayee(db, 'Café Lune');
   db.insert(rules)

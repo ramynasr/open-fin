@@ -50,10 +50,10 @@ interface RecordListProps<T extends ListedRecord> {
   usage: (id: string) => Promise<Usage>;
   remove: (id: string) => Promise<unknown>;
   /**
-   * Deletes records without transactions together, for lists that fill up by themselves. With
-   * `onlyUnused` it has to refuse when anything uses one of them by now.
+   * Deletes records without transactions together, for lists that fill up by themselves. The owner was
+   * told that something uses those of `usedIds`: it has to refuse when that goes for another by now.
    */
-  removeMany?: (ids: string[], onlyUnused: boolean) => Promise<unknown>;
+  removeMany?: (ids: string[], usedIds: string[]) => Promise<unknown>;
   merge: (fromIds: string[], toId: string) => Promise<unknown>;
   /** Offers the records it is given true for. */
   picker: (props: TargetPickerProps, offers: (record: { id: string }) => boolean) => ReactNode;

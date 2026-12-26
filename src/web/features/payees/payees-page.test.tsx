@@ -339,7 +339,7 @@ describe('deleting several', () => {
         {
           method: 'POST',
           path: '/api/payees/delete',
-          body: { ids: [kiosk, testId(43)], onlyUnused: false },
+          body: { ids: [kiosk, testId(43)], onlyUnused: false, usedIds: [testId(43)] },
         },
       ]),
     );
