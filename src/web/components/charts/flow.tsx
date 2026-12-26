@@ -1,4 +1,5 @@
 import { cn } from 'cn';
+import { type KeyboardEvent, useId, useRef, useState } from 'react';
 import { neutralColor, type SwatchKey, seriesColors } from '@/web/lib/chart-colors';
 import { OTHER_KEY } from '@/web/lib/chart-groups';
 import { type ChartProps, chartPlaceholder } from './chart-frame';
@@ -88,7 +89,8 @@ function bandPath({ y, middle, size }: PlacedEnd, x: number, center: number) {
 
 /**
  * What comes in on the left and where it goes on the right, as bands whose height is their share. The
- * labels are lists of buttons, so the drawing between them needs no table for screen readers.
+ * labels are lists of buttons, so the drawing between them needs no table for screen readers. Each list
+ * is one Tab stop, with the arrow keys between its buttons.
  */
 export function Flow({
   label,
@@ -121,48 +123,13 @@ export function Flow({
   const colorOf = (side: Side, { key }: FlowEnd) => colors[side].get(key) ?? neutralColor;
 
   const list = (side: Side) => (
-    <ul aria-label={headings[side]} className="relative">
-      {sides[side].map((end, index) => {
-        const { top, room } = layout[side][index] as PlacedEnd;
-        const text = (
-          <>
-            <span title={end.label} className="block truncate font-medium">
-              {end.label}
-            </span>{' '}
-            <span className="block text-xs whitespace-nowrap">
-              {formatValue(end.value)}
-              {note?.(end) && <span className="text-muted-foreground"> {note(end)}</span>}
-            </span>
-          </>
-        );
-        const look = cn(
-          'block w-full rounded-sm px-1',
-          side === 'from' ? 'text-right' : 'text-left',
-        );
-        return (
-          <li
-            key={end.key}
-            className="absolute inset-x-0 flex items-center"
-            style={{ top, height: room }}
-          >
-            {onSelect && !end.isRest ? (
-              <button
-                type="button"
-                className={cn(
-                  look,
-                  'outline-none hover:ring-1 hover:ring-input focus-visible:ring-2 focus-visible:ring-ring',
-                )}
-                onClick={() => onSelect(end, side)}
-              >
-                {text}
-              </button>
-            ) : (
-              <span className={look}>{text}</span>
-            )}
-          </li>
-        );
-      })}
-    </ul>
+    <FlowList
+      side={side}
+      heading={headings[side]}
+      ends={sides[side]}
+      places={layout[side]}
+      {...{ formatValue, note, onSelect }}
+    />
   );
 
   return (
@@ -219,5 +186,99 @@ export function Flow({
         {list('to')}
       </div>
     </figure>
+  );
+}
+
+interface FlowListProps extends Pick<FlowProps, 'formatValue' | 'note' | 'onSelect'> {
+  side: Side;
+  heading: string;
+  ends: readonly FlowEnd[];
+  places: readonly PlacedEnd[];
+}
+
+/** The labels of one side. */
+function FlowList({ side, heading, ends, places, formatValue, note, onSelect }: FlowListProps) {
+  const list = useRef<HTMLUListElement>(null);
+  const helpId = useId();
+  /** What Tab stops at. It stays the same one when others come in front of it. */
+  const [active, setActive] = useState('');
+  const buttons = onSelect ? ends.filter(({ isRest }) => !isRest) : [];
+  const place = Math.max(
+    buttons.findIndex(({ key }) => key === active),
+    0,
+  );
+
+  function handleKeyDown(event: KeyboardEvent) {
+    if (event.altKey || event.ctrlKey || event.metaKey) return;
+    const last = buttons.length - 1;
+    const moves: Record<string, number> = {
+      ArrowDown: Math.min(place + 1, last),
+      ArrowUp: Math.max(place - 1, 0),
+      Home: 0,
+      End: last,
+    };
+    const next = moves[event.key];
+    if (next === undefined) return;
+    event.preventDefault();
+    list.current?.querySelectorAll('button')[next]?.focus();
+  }
+
+  return (
+    <div className="relative">
+      {buttons.length > 1 && (
+        <p id={helpId} className="sr-only">
+          The up and down arrow keys move between these. Enter opens one.
+        </p>
+      )}
+      <ul
+        ref={list}
+        aria-label={heading}
+        aria-describedby={buttons.length > 1 ? helpId : undefined}
+        onKeyDown={handleKeyDown}
+      >
+        {ends.map((end, index) => {
+          const { top, room } = places[index] as PlacedEnd;
+          const text = (
+            <>
+              <span title={end.label} className="block truncate font-medium">
+                {end.label}
+              </span>{' '}
+              <span className="block text-xs whitespace-nowrap">
+                {formatValue(end.value)}
+                {note?.(end) && <span className="text-muted-foreground"> {note(end)}</span>}
+              </span>
+            </>
+          );
+          const look = cn(
+            'block w-full rounded-sm px-1',
+            side === 'from' ? 'text-right' : 'text-left',
+          );
+          return (
+            <li
+              key={end.key}
+              className="absolute inset-x-0 flex items-center"
+              style={{ top, height: room }}
+            >
+              {onSelect && !end.isRest ? (
+                <button
+                  type="button"
+                  tabIndex={end === buttons[place] ? 0 : -1}
+                  className={cn(
+                    look,
+                    'outline-none hover:ring-1 hover:ring-input focus-visible:ring-2 focus-visible:ring-ring',
+                  )}
+                  onFocus={() => setActive(end.key)}
+                  onClick={() => onSelect(end, side)}
+                >
+                  {text}
+                </button>
+              ) : (
+                <span className={look}>{text}</span>
+              )}
+            </li>
+          );
+        })}
+      </ul>
+    </div>
   );
 }
