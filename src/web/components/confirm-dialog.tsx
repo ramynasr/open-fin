@@ -73,7 +73,7 @@ function ConfirmForm({
   const locked = pending || (typeToConfirm !== undefined && typed.trim() !== typeToConfirm.trim());
   return (
     <form
-      className="grid gap-4"
+      className="grid grid-cols-1 gap-4"
       onSubmit={(event) => {
         event.preventDefault();
         event.stopPropagation();

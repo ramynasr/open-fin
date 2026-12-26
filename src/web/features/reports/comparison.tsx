@@ -156,6 +156,7 @@ export function ComparisonChart({ report, section, onDrill }: FigureProps) {
       label={`${what}, compared${report.currencies.length > 1 ? `, ${currency}` : ''}`}
       layout="grouped"
       heading={isNet ? 'Net income' : groupingLabels[report.by]}
+      named
       periods={places}
       groups={[{ key: nowKey, label: 'This period', color: 'blue', values: valuesAt(0) }]}
       comparison={{

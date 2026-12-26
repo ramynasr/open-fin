@@ -148,6 +148,11 @@
     @apply bg-background font-sans text-sm text-foreground antialiased;
     /* Every figure lines up in columns without each feature asking for it. */
     font-variant-numeric: tabular-nums;
+    /*
+     * A name of the owner's may have no space to break at. It breaks where its line ends, once its
+     * box is as narrow as the page: grid and flex items still need `min-w-0` for that.
+     */
+    overflow-wrap: break-word;
   }
 
   /* Headings use the same family set wide, so hierarchy comes from width, not size alone. */

@@ -7,6 +7,7 @@ import {
   Pie,
   PieChart,
   ReferenceLine,
+  usePlotArea,
   XAxis,
   YAxis,
 } from 'recharts';
@@ -83,19 +84,81 @@ function shortenTick(label: string): string {
     .trimEnd()}…`;
 }
 
-/** Axes and grid as a list, because Recharts wants them as direct children of the chart. */
-const axes = (formatTick: (value: number) => string) => [
+let pen: CanvasRenderingContext2D | null = null;
+
+/** How wide a text is on an axis, in pixels. */
+function widthOf(text: string): number {
+  pen ??= document.createElement('canvas').getContext('2d');
+  // Without a canvas, about as wide as letters are.
+  if (!pen) return text.length * 7;
+  pen.font = `12px ${getComputedStyle(document.body).fontFamily}`;
+  return pen.measureText(text).width;
+}
+
+/** Cuts a name down to a width in pixels. */
+function cutToWidth(label: string, width: number): string {
+  if (widthOf(label) <= width) return label;
+  const characters = [...label];
+  const cut = () => `${characters.join('').trimEnd()}…`;
+  while (characters.length > 1 && widthOf(cut()) > width) characters.pop();
+  return cut();
+}
+
+/** How a name stands under its bar where it has no room to lie level. */
+const SLANT = 60;
+const MAX_SLANTED_WIDTH = 90;
+const alongAxis = Math.cos((SLANT * Math.PI) / 180);
+const belowAxis = Math.sin((SLANT * Math.PI) / 180);
+
+/**
+ * The axis under bars that stand for names, such as payees. A name left out could not be guessed from
+ * those beside it, as a month can, so each bar keeps its own: level where all fit, or else at a slant.
+ */
+function NameAxis({ names }: { names: readonly string[] }) {
+  const area = usePlotArea();
+  const room = (area?.width ?? 0) / Math.max(names.length, 1);
+  const isLevel = names.every((name) => widthOf(shortenTick(name)) + 8 <= room);
+  // A slanted name reaches to the left, and the first one must not leave the chart.
+  const width = Math.min(MAX_SLANTED_WIDTH, ((area?.x ?? 0) + room / 2) / alongAxis);
+  const slanted = {
+    angle: -SLANT,
+    textAnchor: 'end',
+    height: Math.ceil(MAX_SLANTED_WIDTH * belowAxis) + 14,
+    tickFormatter: (name: string) => cutToWidth(name, width),
+  } as const;
+  return (
+    <XAxis
+      dataKey="label"
+      tick={tick}
+      tickFormatter={shortenTick}
+      tickLine={false}
+      axisLine={false}
+      interval={0}
+      {...(!isLevel && slanted)}
+    />
+  );
+}
+
+/**
+ * Axes and grid as a list, because Recharts wants them as direct children of the chart. With `names`,
+ * every bar has its own under it.
+ */
+const axes = (formatTick: (value: number) => string, names?: readonly string[]) => [
   <CartesianGrid key="grid" vertical={false} stroke="var(--border)" />,
-  <XAxis
-    key="x"
-    dataKey="label"
-    tick={tick}
-    tickFormatter={shortenTick}
-    tickLine={false}
-    axisLine={false}
-    interval="equidistantPreserveStart"
-    minTickGap={8}
-  />,
+  names ? (
+    <NameAxis key="x" names={names} />
+  ) : (
+    <XAxis
+      key="x"
+      dataKey="label"
+      tick={tick}
+      tickFormatter={shortenTick}
+      tickLine={false}
+      axisLine={false}
+      interval="equidistantPreserveStart"
+      minTickGap={8}
+    />
+  ),
   <YAxis
     key="y"
     width="auto"
@@ -125,6 +188,8 @@ export interface BarSeriesProps extends ChartProps {
   color?: SwatchKey;
   /** What the bars stand for: the first heading of the table. */
   heading?: string;
+  /** The bars stand for names and not for periods, so that none may go without its label. */
+  named?: boolean;
   /** A line to measure the bars against, for example a monthly target. */
   target?: { label: string; value: number };
   onSelect?: (period: ChartPeriod) => void;
@@ -137,6 +202,7 @@ export function BarSeries({
   data,
   color = 'blue',
   heading = 'Period',
+  named = false,
   target,
   onSelect,
   canSelect = () => true,
@@ -201,7 +267,7 @@ export function BarSeries({
             if (activeTooltipIndex != null) select?.(Number(activeTooltipIndex));
           }}
         >
-          {axes(formatTick)}
+          {axes(formatTick, named && !legend ? data.map((bar) => bar.label) : undefined)}
           <ChartTooltip cursor={cursor} content={tooltipContent(formatValue)} />
           <Bar
             dataKey="s0"
@@ -248,6 +314,8 @@ export interface StackedBarsProps extends ChartProps {
   comparison?: ChartGroup;
   /** What the periods are: the first heading of the table. */
   heading?: string;
+  /** The periods stand for names and not for periods, so that none may go without its label. */
+  named?: boolean;
   onSelect?: (selection: ChartSelection) => void;
   /** Leaves out the button of a figure in the table with nothing behind it. */
   canSelect?: (selection: ChartSelection) => boolean;
@@ -261,6 +329,7 @@ export function StackedBars({
   layout = 'stacked',
   comparison,
   heading = 'Period',
+  named = false,
   onSelect,
   canSelect,
   ...props
@@ -280,7 +349,7 @@ export function StackedBars({
       rows={toTable(periods, stacks, formatValue, onSelect, canSelect)}
       chart={
         <BarChart data={toChartData(periods, stacks)} stackOffset="sign" accessibilityLayer={false}>
-          {axes(formatTick)}
+          {axes(formatTick, named ? periods.map((period) => period.label) : undefined)}
           <ChartTooltip cursor={cursor} content={tooltipContent(formatValue)} />
           {stacks.map((group, index) => (
             <Bar

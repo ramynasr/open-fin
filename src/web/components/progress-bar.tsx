@@ -44,7 +44,7 @@ export function ProgressBar({
   return (
     <div className="space-y-1.5">
       <div className="flex flex-wrap justify-between gap-x-3">
-        <span className="font-medium">{label}</span>
+        <span className="min-w-0 font-medium">{label}</span>
         <span className="text-muted-foreground">
           {summary[0]}
           {over && (

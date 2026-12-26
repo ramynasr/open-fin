@@ -42,13 +42,13 @@ export function OverviewPage() {
           action={arrange}
         />
       ) : (
-        <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
+        <div className="grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-3">
           {shown.map((entry) => (
             // A grid, so that the card is as tall as the others in its row.
             <div
               key={entry.id}
               data-card={entry.id}
-              className={cn('grid min-w-0', entry.size === 'wide' && 'md:col-span-2')}
+              className={cn('grid min-w-0 grid-cols-1', entry.size === 'wide' && 'md:col-span-2')}
             >
               <CardBoundary {...entry} />
             </div>

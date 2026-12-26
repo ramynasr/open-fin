@@ -54,7 +54,7 @@ export function Choices({ label, source, choices, empty, value, onChange }: Choi
       label={label}
       value={value}
       onChange={onChange}
-      className="grid gap-1"
+      className="grid grid-cols-1 gap-1"
       tileClassName="flex rounded-lg border px-3 py-2 hover:bg-muted has-checked:border-primary has-checked:bg-primary/10 has-focus-visible:ring-inset"
       options={choices.map(({ value, label, title, detail, amount }) => ({
         value,

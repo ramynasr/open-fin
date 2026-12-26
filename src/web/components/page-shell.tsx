@@ -13,7 +13,7 @@ export function PageShell({ title, description, actions, children }: PageShellPr
     <div className="mx-auto w-full max-w-7xl px-4 py-5 md:px-8 md:py-7">
       <title>{`${title} – Open Fin`}</title>
       <header className="mb-6 flex flex-wrap items-start justify-between gap-x-6 gap-y-3">
-        <div className="space-y-1">
+        <div className="min-w-0 space-y-1">
           <h1 className="text-2xl leading-tight">{title}</h1>
           {description && <p className="max-w-prose text-muted-foreground">{description}</p>}
         </div>

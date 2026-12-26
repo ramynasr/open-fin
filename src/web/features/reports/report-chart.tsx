@@ -127,6 +127,7 @@ export function ReportChart({
       {...look}
       label={`${label}${suffix}`}
       heading={groupingLabels[report.by]}
+      named
       data={bars.map((bar) => ({ ...bar, value: bar.values[0] ?? null }))}
       onSelect={({ key }) => {
         const bar = bars.find((other) => other.key === key);
