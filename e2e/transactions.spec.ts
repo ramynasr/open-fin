@@ -4,7 +4,7 @@ import { accountBalance } from '../src/server/lib/ledger';
 import { addAccount, addPayee, addTransaction } from '../src/server/lib/testing';
 import { addMonths, today } from '../src/shared/dates';
 import { formatMoney } from '../src/shared/money';
-import { changeDatabase, withDatabase } from './register';
+import { changeDatabase, expectNoSidewaysScroll, withDatabase } from './register';
 import { expect, test } from './test';
 
 const rows = (page: Page) => page.locator('tr[data-row]');
@@ -122,6 +122,76 @@ test('a deleted transaction comes back with Undo', async ({ page, app }) => {
   await expect(page.getByText('Nothing matches')).toBeVisible();
   await page.getByRole('button', { name: 'Undo' }).click();
   await expect(row(page, payee)).toContainText('-$123.00');
+});
+
+test('what was deleted waits in the bin, to be restored or deleted for good', async ({
+  page,
+  freshApp,
+}) => {
+  const long = `Marigold${'Hardware'.repeat(18)}`;
+  const names = ['Marigold Books', 'Marigold Cinema', long];
+  changeDatabase(freshApp.databasePath, (db) => {
+    const accountId = addAccount(db, { name: 'Marigold Account' }).id;
+    for (const name of names) {
+      addTransaction(db, { accountId, amount: -12_300, payeeId: addPayee(db, name).id });
+    }
+  });
+  const stored = () =>
+    withDatabase(freshApp.databasePath, (db) =>
+      db.$client
+        .prepare(
+          `select p.name from transactions t join payees p on p.id = t.payee_id
+           where p.name like 'Marigold%' order by p.name`,
+        )
+        .pluck()
+        .all(),
+    );
+  await page.goto(`${freshApp.url}/transactions?q=marigold`);
+  await expect(totals(page)).toContainText('3 transactions');
+  await page.getByRole('checkbox', { name: 'Select all loaded rows' }).click();
+  await page.getByRole('button', { name: 'More' }).click();
+  await page.getByRole('menuitem', { name: 'Delete' }).click();
+  await page.getByRole('alertdialog').getByRole('button', { name: 'Delete' }).click();
+  await expect(page.getByText('You can also restore them later, under Deleted.')).toBeVisible();
+
+  await page.getByRole('link', { name: 'Deleted' }).click();
+  await expect(page).toHaveURL(`${freshApp.url}/transactions/deleted`);
+  // Long after the message with Undo.
+  await page.reload();
+  await expect(rows(page)).toHaveCount(3);
+  await expect(row(page, 'Marigold Books')).toContainText('-$123.00');
+  await expect(row(page, 'Marigold Books')).toContainText('Marigold Account');
+  const size = page.viewportSize() ?? { width: 1280, height: 800 };
+  for (const width of [size.width, 768]) {
+    await page.setViewportSize({ ...size, width });
+    await expect(rows(page)).toHaveCount(3);
+    await expectNoSidewaysScroll(page);
+  }
+  await page.setViewportSize(size);
+
+  // With the keyboard alone: the table keeps the focus when the row is gone.
+  await page.getByRole('grid', { name: 'Deleted transactions' }).focus();
+  while (!(await row(page, 'Marigold Books').getAttribute('data-active'))) {
+    await page.keyboard.press('ArrowDown');
+  }
+  await page.keyboard.press('m');
+  await page.getByRole('menuitem', { name: 'Restore' }).press('Enter');
+  await expect(page.getByText('Marigold Books is restored')).toBeVisible();
+  await expect(rows(page)).toHaveCount(2);
+  await expect(page.getByRole('grid', { name: 'Deleted transactions' })).toBeFocused();
+
+  await page.getByRole('button', { name: 'Empty the bin…' }).click();
+  const question = page.getByRole('alertdialog', { name: 'Empty the bin?' });
+  await expect(question).toContainText('This deletes 2 transactions for good.');
+  expect(stored()).toHaveLength(3);
+  await question.getByRole('button', { name: 'Empty the bin' }).click();
+  await expect(page.getByRole('heading', { name: 'The bin is empty' })).toBeVisible();
+  expect(stored()).toEqual(['Marigold Books']);
+
+  await page.getByRole('link', { name: 'All transactions' }).click();
+  await page.getByRole('combobox', { name: 'Search transactions' }).fill('marigold');
+  await expect(row(page, 'Marigold Books')).toContainText('-$123.00');
+  await expect(totals(page)).toContainText('1 transaction');
 });
 
 test('every row can be scrolled to, and few are drawn at once', async ({ page, app }) => {
@@ -253,7 +323,7 @@ test('messages below a bar stay where they are when the mouse is on them', async
   app,
 }) => {
   test.skip(isPhone(), 'there is no mouse to point with');
-  const others = Array.from({ length: 9 }, (_, index) => `Number ${index}`);
+  const others = Array.from({ length: 8 }, (_, index) => `Number ${index}`);
   const account = changeDatabase(app.databasePath, (db) => {
     const accountId = addAccount(db, { name: 'Hover Account' }).id;
     for (const name of ['Alder', 'Birch', 'Cedar', ...others]) {
@@ -263,7 +333,7 @@ test('messages below a bar stay where they are when the mouse is on them', async
     return accountId;
   });
   await page.goto(`/transactions?account=${account}`);
-  await expect(rows(page)).toHaveCount(12);
+  await expect(rows(page)).toHaveCount(11);
   for (const name of ['Alder', 'Birch']) {
     await row(page, name).getByRole('checkbox').click();
     await page.getByRole('button', { name: 'More' }).click();
@@ -308,7 +378,7 @@ test('messages below a bar stay where they are when the mouse is on them', async
     await page.mouse.up();
     await expect(messages).toHaveCount(left);
   }
-  await expect(rows(page)).toHaveCount(12);
+  await expect(rows(page)).toHaveCount(11);
 });
 
 test('three rows get another category and a tag in bulk', async ({ page, app }) => {

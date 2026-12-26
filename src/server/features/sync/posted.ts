@@ -29,6 +29,7 @@ import {
   HOLD_DAYS,
   inOneStep,
   noteLeftOut,
+  readConnections,
   stateOf,
 } from './store.ts';
 
@@ -213,6 +214,10 @@ export function holdPosted(
 
 const findTransaction = (db: Db, id: string) =>
   db.select().from(transactions).where(eq(transactions.id, id)).get();
+
+/** The deleted transactions that the owner is asked about, at any bank. */
+export const readAsked = (db: Db): Set<string> =>
+  new Set(readConnections(db).flatMap((connection) => Object.keys(stateOf(connection).posted)));
 
 /** Those of an account at the bank that the owner has to decide about. */
 export const readPosted = (db: Db, connection: Connection, linkId: string): PostedRow[] =>

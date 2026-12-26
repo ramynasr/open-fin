@@ -62,7 +62,7 @@ function describeDeletion({ partly, isLoaded }: Selected, transferSides: number)
     !isLoaded && 'This includes rows further down the list that are not loaded yet.',
     partly > 0 && `${splits} with all parts, also those that the filter does not show.`,
     describeLeftSides(transferSides),
-    'You can undo it right after.',
+    'You can undo it right after, or restore what you need from the bin later.',
   ];
   return sentences.filter(Boolean).join(' ');
 }

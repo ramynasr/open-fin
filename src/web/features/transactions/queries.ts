@@ -220,17 +220,20 @@ export function useEditRow() {
 }
 
 /** Names a transaction in a message. */
-export const nameOf = ({ payeeName, originalDescription }: Transaction): string =>
+export const nameOf = ({
+  payeeName,
+  originalDescription,
+}: Pick<Transaction, 'payeeName' | 'originalDescription'>): string =>
   payeeName ?? originalDescription ?? 'The transaction';
 
 /** How long a message with a way back stays, in milliseconds. */
 export const undoTime = 10_000;
 
 /**
- * Undoes a deletion. `restore` gives what the owner should know about it, if anything. Nothing else in
- * the app brings a deleted transaction back, so when it fails it can be tried again.
+ * Undoes a deletion. `restore` gives what the owner should know about it, if anything. When it fails
+ * it can be tried again, without a way through the bin.
  */
-async function undo(client: QueryClient, restore: () => Promise<string | false>) {
+async function undo(client: QueryClient, restore: () => Promise<string | false | undefined>) {
   try {
     const note = await restore();
     if (note) toast(note, { duration: undoTime });
@@ -242,6 +245,24 @@ async function undo(client: QueryClient, restore: () => Promise<string | false>)
   }
   await refresh(client);
 }
+
+/** Brings transactions back from the bin, and gives what the owner should know about it, if anything. */
+export async function restoreAll(ids: string[]) {
+  const { changed, unlinked } = await send(api.transactions.bulk.restore.$post({ json: { ids } }));
+  const note =
+    changed === 0
+      ? 'Nothing was left to restore'
+      : unlinked > 0
+        ? `${countRows(unlinked)} came back without the link to a transfer: one of its sides has changed since.`
+        : undefined;
+  return { changed, note };
+}
+
+/** What the message about a deletion says below its title. */
+const describeAfter = (isOne: boolean, note?: string) =>
+  [note, `You can also restore ${isOne ? 'it' : 'them'} later, under Deleted.`]
+    .filter(Boolean)
+    .join(' ');
 
 interface Deletion {
   transaction: Transaction;
@@ -256,9 +277,7 @@ export function useDeleteTransaction() {
 
   async function restore({ transaction, alsoIds = [] }: Deletion) {
     if (alsoIds.length > 0) {
-      const ids = [transaction.id, ...alsoIds];
-      await send(api.transactions.bulk.restore.$post({ json: { ids } }));
-      return false;
+      return (await restoreAll([transaction.id, ...alsoIds])).note;
     }
     const param = { id: transaction.id };
     const { unlinked } = await send(api.transactions[':id'].restore.$post({ param }));
@@ -282,7 +301,7 @@ export function useDeleteTransaction() {
       const { transaction, alsoIds = [], note } = deletion;
       const isAlone = alsoIds.length === 0;
       toast(isAlone ? `${nameOf(transaction)} is deleted` : 'The whole transfer is deleted', {
-        description: note,
+        description: describeAfter(isAlone, note),
         duration: undoTime,
         action: { label: 'Undo', onClick: () => void undo(client, () => restore(deletion)) },
       });
@@ -380,14 +399,6 @@ export const deletionCheckQuery = (target: BulkTarget) =>
 export function useBulkDelete() {
   const client = useQueryClient();
 
-  async function restore(ids: string[]) {
-    const { unlinked } = await send(api.transactions.bulk.restore.$post({ json: { ids } }));
-    return (
-      unlinked > 0 &&
-      `${countRows(unlinked)} came back without the link to a transfer: one of its sides has changed since.`
-    );
-  }
-
   return useMutation({
     mutationFn: ({ target }: BulkCallbacks & { target: BulkTarget }) =>
       send(api.transactions.bulk.delete.$post({ json: { target } })),
@@ -395,9 +406,12 @@ export function useBulkDelete() {
       if (ids.length === 0) toast('Nothing was left to delete');
       else {
         toast(`${countRows(ids.length)} deleted`, {
-          description: describeLeftSides(transferSides),
+          description: describeAfter(ids.length === 1, describeLeftSides(transferSides)),
           duration: undoTime,
-          action: { label: 'Undo', onClick: () => void undo(client, () => restore(ids)) },
+          action: {
+            label: 'Undo',
+            onClick: () => void undo(client, async () => (await restoreAll(ids)).note),
+          },
         });
         const gone = new Set(ids);
         updateRows(client, (rows) => rows.filter(({ id }) => !gone.has(id)));

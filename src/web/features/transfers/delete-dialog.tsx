@@ -34,7 +34,7 @@ export function DeleteTransferDialog({
           <DialogTitle>Delete {sides} too?</DialogTitle>
           <DialogDescription>
             This is linked to a transfer in {names}. If you delete only this, {sides} will stay and
-            no longer be linked. You can undo it right after.
+            no longer be linked. You can undo it right after, or restore it from the bin later.
           </DialogDescription>
         </DialogHeader>
         <DialogFooter data-bottom-bar>

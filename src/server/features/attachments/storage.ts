@@ -13,7 +13,7 @@ import {
 } from 'node:fs';
 import { join } from 'node:path';
 import SqliteDatabase from 'better-sqlite3';
-import { eq, sql } from 'drizzle-orm';
+import { eq, type SQL, sql } from 'drizzle-orm';
 import type { Db } from '../../../db/client.ts';
 import { attachments, transactions } from '../../../db/schema/index.ts';
 import { listReplaced } from '../data/files.ts';
@@ -60,14 +60,14 @@ const keysIn = (db: Db): string[] =>
 
 const contentsOf = (keys: string[]) => new Set(keys.flatMap((key) => contentOf(key) ?? []));
 
-/** The contents of what is attached to the transactions that an import added. */
-export const contentsOfBatch = (db: Db, batchId: string) =>
+/** The contents of what is attached to these transactions. Read it before they go for good. */
+export const contentsAttachedTo = (db: Db, isMeant: SQL) =>
   contentsOf(
     db
       .select({ key: attachments.storageKey })
       .from(attachments)
       .innerJoin(transactions, eq(transactions.id, attachments.transactionId))
-      .where(eq(transactions.importBatchId, batchId))
+      .where(isMeant)
       .all()
       .map(({ key }) => key),
   );
