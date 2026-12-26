@@ -8,6 +8,7 @@ import {
   DropdownMenuItem,
   DropdownMenuTrigger,
 } from '@/web/components/ui/dropdown-menu';
+import { useFinalFocus } from '@/web/lib/final-focus';
 import { payeeText } from './cells';
 
 interface TransactionMenuProps {
@@ -54,7 +55,7 @@ export function TransactionMenu({ row, onCreateRule, onLinkSeries }: Transaction
         align="end"
         // The table, whose arrow keys go on from this row. A dialog has the focus by the time the
         // menu is gone, and must keep it.
-        finalFocus={() => (opensDialog.current ? false : button.current?.closest('table'))}
+        {...useFinalFocus(() => (opensDialog.current ? false : button.current?.closest('table')))}
         className="w-64 max-md:[&_[role=menuitem]]:min-h-10"
       >
         {canHaveRule && (

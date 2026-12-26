@@ -11,7 +11,6 @@ import {
   SheetTrigger,
 } from '@/web/components/ui/sheet';
 import { useHasPassword, useSignOut } from '@/web/features/access/api';
-import { isFocusFree } from '@/web/features/records/parts';
 import { mainNav } from '@/web/lib/nav';
 import { useFocusAfterSignIn } from '@/web/lib/sign-in';
 import { readStored, writeStored } from '@/web/lib/storage';
@@ -119,11 +118,11 @@ function TopBar() {
         <SheetContent
           side="left"
           className="gap-0 bg-sidebar px-3 py-4"
-          // Back to the button, unless it was left for a page, which may have the focus by now.
+          // Back to the button, unless it was left for a page.
           finalFocus={() => {
             if (!isPageChosen.current) return true;
             // Not as the answer: that would be the first control in it.
-            if (isFocusFree()) document.getElementById('content')?.focus();
+            document.getElementById('content')?.focus();
             return false;
           }}
         >

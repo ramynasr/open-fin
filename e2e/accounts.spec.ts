@@ -1,10 +1,11 @@
-import type { Page } from '@playwright/test';
+import type { Locator, Page } from '@playwright/test';
 import { accountBalance } from '../src/server/lib/ledger';
 import { createTransaction } from '../src/server/lib/transactions';
 import type { AccountList } from '../src/shared/accounts';
 import { addDays, addMonths, today } from '../src/shared/dates';
 import { formatMoney } from '../src/shared/money';
 import type { Reference } from '../src/shared/reference';
+import { holdFades, letGo } from './fade';
 import { changeDatabase, withDatabase } from './register';
 import { expect, test } from './test';
 
@@ -492,41 +493,56 @@ test('a dialog that fades out leaves the focus to what was opened meanwhile', as
   freshApp,
 }) => {
   await page.goto(`${freshApp.url}/accounts`);
-  // Long enough for the next thing to be open before the dialog is gone.
-  const content =
-    '[data-slot=dialog-content][data-closed] { animation-duration: 1s !important; transition-duration: 1s !important }';
-  await page.addStyleTag({ content });
-  const [dialog, menu] = [page.locator('[role$=dialog]'), page.getByRole('menu')];
+  await holdFades(page);
+  // By their text, as those that are closing are hidden from the names.
+  const dialog = page.locator('[role$=dialog]');
+  const menu = page.locator('[role=menu]');
+  const add = page.getByRole('button', { name: 'Add account' });
   const actions = page.getByRole('button', { name: 'Actions for Everyday Chequing' });
+  const choose = async (name: string, action: string) => {
+    await page.getByRole('button', { name: `Actions for ${name}` }).press('Enter');
+    await page.getByRole('menuitem', { name: action, exact: true }).press('Enter');
+    await expect(dialog.locator(':focus')).toHaveCount(1);
+    await letGo(menu);
+  };
   const openers = {
-    'Add account': () => page.getByRole('button', { name: 'Add account' }).click(),
-    'Edit…': () => act(page, 'Travel Card', 'Edit…'),
-    'Delete…': () => act(page, 'Travel Card', 'Delete…'),
+    'Add account': () => add.click(),
+    'Edit…': () => choose('Travel Card', 'Edit…'),
+    'Delete…': () => choose('Travel Card', 'Delete…'),
   };
   for (const [name, open] of Object.entries(openers)) {
     await open();
-    await expect(menu).toHaveCount(0);
     await dialog.getByRole('button', { name: 'Cancel' }).click();
     await actions.press('Enter');
     await expect(menu.locator(':focus')).toBeVisible();
     await expect(dialog, `${name} is still there`).toHaveCount(1);
+    await letGo(dialog);
     await expect(dialog).toHaveCount(0);
     await expect(menu.locator(':focus'), name).toBeVisible();
     await page.keyboard.press('Escape');
+    await letGo(menu);
     await expect(menu).toHaveCount(0);
   }
 
-  // The next one can be a dialog as well.
-  await openers['Add account']();
-  await dialog.getByRole('button', { name: 'Cancel' }).click();
-  await actions.press('Enter');
-  await page.getByRole('menuitem', { name: 'Edit…' }).press('Enter');
-  const next = page.getByRole('dialog', { name: 'Edit account' });
-  await expect(next.locator(':focus')).toHaveCount(1);
-  await expect(dialog).toHaveCount(2);
-  await expect(dialog).toHaveCount(1);
-  await expect(next.locator(':focus')).toHaveCount(1);
-  await next.getByRole('button', { name: 'Cancel' }).click();
-  await expect(dialog).toHaveCount(0);
-  await expect(actions).toBeFocused();
+  // The next one can be a dialog as well, which may be closing too by the time the first is gone.
+  const [first, next] = ['Add an account', 'Edit account'].map((text) =>
+    dialog.filter({ hasText: text }),
+  ) as [Locator, Locator];
+  for (const closesFirst of [false, true]) {
+    await add.click();
+    await first.getByRole('button', { name: 'Cancel' }).click();
+    await choose('Everyday Chequing', 'Edit…');
+    await expect(next.locator(':focus')).toHaveCount(1);
+    if (closesFirst) await next.getByRole('button', { name: 'Cancel' }).click();
+    await expect(dialog).toHaveCount(2);
+    await letGo(first);
+    await expect(dialog).toHaveCount(1);
+    if (!closesFirst) {
+      await expect(next.locator(':focus')).toHaveCount(1);
+      await next.getByRole('button', { name: 'Cancel' }).click();
+    }
+    await letGo(next);
+    await expect(dialog).toHaveCount(0);
+    await expect(actions).toBeFocused();
+  }
 });

@@ -10,6 +10,7 @@ import {
   DropdownMenuContent,
   DropdownMenuTrigger,
 } from '@/web/components/ui/dropdown-menu';
+import { useFinalFocus } from '@/web/lib/final-focus';
 import {
   CategoryCell,
   type CellProps,
@@ -183,7 +184,7 @@ export function EditableFlag({ row, onEdit }: Omit<EditableProps, 'lookup'>) {
         align="end"
         className="w-56"
         // The table, whose keys go on from this row.
-        finalFocus={() => button.current?.closest('table')}
+        {...useFinalFocus(() => button.current?.closest('table'))}
       >
         <FlagItems
           onChoose={(flag) => {

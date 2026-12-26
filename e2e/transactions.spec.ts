@@ -4,6 +4,7 @@ import { accountBalance } from '../src/server/lib/ledger';
 import { addAccount, addPayee, addTransaction } from '../src/server/lib/testing';
 import { addDays, addMonths, today } from '../src/shared/dates';
 import { formatMoney } from '../src/shared/money';
+import { holdFades, letGo } from './fade';
 import { changeDatabase, expectNoSidewaysScroll, tabTo, withDatabase } from './register';
 import { expect, test } from './test';
 
@@ -952,4 +953,41 @@ test('a flag is set in the form, and taken off in the table with the keyboard', 
   await page.getByRole('menuitem', { name: 'No flag' }).click();
   await expect.poll(flags).toEqual({ none: 1 });
   await expect(grid).toBeFocused();
+});
+
+test('the menus of a row leave the focus to the menu that was opened meanwhile', async ({
+  page,
+  app,
+}) => {
+  test.skip(isPhone(), 'The table with its keys is for wider windows.');
+  const account = addRows(app.databasePath, 'Thistle Books', 2);
+  await page.goto(`/transactions?account=${account}`);
+  await page.getByRole('button', { name: 'Columns' }).click();
+  await page.getByRole('checkbox', { name: 'Flag', exact: true }).click();
+  await page.keyboard.press('Escape');
+  await holdFades(page);
+  const grid = page.getByRole('treegrid', { name: 'Transactions' });
+  const menu = page.locator('[role=menu]');
+  const button = (index: number, name: RegExp) =>
+    rows(page).nth(index).getByRole('button', { name });
+  for (const [name, other] of [
+    [/^Change the flag/, /^Actions for/],
+    [/^Actions for/, /^Change the flag/],
+  ] as const) {
+    await button(0, name).click();
+    await expect(page.locator('[role=menu]:focus-within')).toHaveCount(1);
+    await page.keyboard.press('Escape');
+    await button(1, other).click();
+    // A menu opened with the mouse has the focus itself, and none of its items.
+    const next = page.locator('[role=menu][data-open]:focus-within');
+    await expect(next).toHaveCount(1);
+    await expect(menu, 'both are there').toHaveCount(2);
+    await letGo(page.locator('[role=menu][data-closed]'));
+    await expect(menu).toHaveCount(1);
+    await expect(next).toHaveCount(1);
+    // With nothing else opened, the keys of the table go on.
+    await page.keyboard.press('Escape');
+    await letGo(menu);
+    await expect(grid).toBeFocused();
+  }
 });

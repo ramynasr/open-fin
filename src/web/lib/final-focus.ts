@@ -22,23 +22,28 @@ export function focusInstead(target: HTMLElement | null | undefined, options?: F
   );
 }
 
-/** Whether the owner has gone on to something outside a dialog that is closing. */
+/** Whether the owner has gone on to something outside a dialog or a menu that is closing. */
 function isTaken(own: Element | null) {
   const { activeElement } = document;
+  if (own?.contains(activeElement)) return false;
   const dialog = activeElement?.closest('[role$=dialog]');
-  // Not in the question that a form asked, which fades out along with it.
-  if (dialog) return dialog !== own && dialog.hasAttribute('data-open');
+  // The question that a form asked fades out along with it. Any other dialog that is closing was
+  // opened later, and gives the focus back itself.
+  if (dialog) return dialog.hasAttribute('data-open') || !dialog.hasAttribute('data-nested');
   return activeElement !== document.body && activeElement !== standIn;
 }
 
 /**
- * Where the focus goes when a dialog closes, unless something else has it by then. The dialog fades
+ * Where the focus goes when a dialog or a menu closes, unless something else has it by then. It fades
  * out first, and a menu that was opened meanwhile would close without the focus.
  */
 export function useFinalFocus(finalFocus: FinalFocus) {
-  const popup = useRef<HTMLDivElement>(null);
+  const popup = useRef<Element>(null);
   return {
-    ref: popup,
+    // Kept once it is gone, as that is when it is asked for.
+    ref: (element: Element | null) => {
+      if (element) popup.current = element;
+    },
     finalFocus:
       typeof finalFocus === 'function'
         ? (...how: Parameters<typeof finalFocus>) =>
