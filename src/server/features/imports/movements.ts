@@ -1,7 +1,7 @@
 import type { Db } from '../../../db/client.ts';
 import { transactions } from '../../../db/schema/index.ts';
 import { inIds } from '../../lib/in-ids.ts';
-import { type Coming, postedBalance } from '../../lib/ledger.ts';
+import { type Coming, postedBalance, postedDay } from '../../lib/ledger.ts';
 import type { TransactionChanges } from '../../lib/transactions.ts';
 import type { Stored } from './dedupe.ts';
 import { type DraftRow, isRestored, type ReviewedRow } from './pipeline.ts';
@@ -93,9 +93,8 @@ function balanceBefore(
 ) {
   const own = rows.flatMap(({ row }) => {
     if (row.accountId !== accountId || row.pending || !row.date) return [];
-    const { amount, clearedAt } = row;
-    const posted = clearedAt && clearedAt > row.date ? clearedAt : row.date;
-    return posted <= date ? [{ posted, amount: amount ?? 0 }] : [];
+    const posted = postedDay({ date: row.date, clearedAt: row.clearedAt });
+    return posted <= date ? [{ posted, amount: row.amount ?? 0 }] : [];
   });
   return (day: string) =>
     own.reduce((sum, { posted, amount }) => (posted > day ? sum - amount : sum), balance);

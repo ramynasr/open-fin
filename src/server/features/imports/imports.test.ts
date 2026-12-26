@@ -710,6 +710,31 @@ describe('what the page says before the import', () => {
       const { id: other } = await upload(statement(rows, { balance: '45.00' }));
       expect(await balanceOf(other)).toEqual([[4500, 5000]]);
     });
+
+    it('leaves out the rows of another account in the same file', async () => {
+      const other = addAccount(db, { name: 'Other' }).id;
+      const mine: Parameters<typeof statement>[0] = [
+        ['K1', '2026-03-05', '-40.00', 'BETA CAFE'],
+        ['K2', '2026-03-07', '-10.00', 'GAMMA GYM'],
+      ];
+      const theirs = statement([['K3', '2026-03-07', '-3.00', 'DELTA DELI']], { account: '00-2' });
+      const both = `${statement(mine, { balance: '90.00' })}${theirs}`.replace('</OFX><OFX>', '');
+      const { id, routes } = await upload(both, null);
+      const chosen = routes.map(({ key, currency }, index) => ({
+        ...{ key, currency, accountId: index === 0 ? accountId : other },
+      }));
+      await setUp(id, { routes: chosen });
+      expect(await balanceOf(id)).toEqual([[9000, 9000]]);
+    });
+
+    it('leaves out a row that is still pending', async () => {
+      const rows = [...first, '2026-03-07,GAMMA GYM,-10.00,90.00'].map((row) => `${row},Posted`);
+      const pending = '2026-03-07,DELTA DELI,-3.00,,Pending';
+      const names = 'Date,Description,Amount,Balance,Status';
+      const { id } = await upload([names, ...rows, pending, ''].join('\n'));
+      expect((await rowsOf(id)).map(({ pending }) => pending)).toEqual([false, false, false, true]);
+      expect(await balanceOf(id)).toEqual([[9000, 9000]]);
+    });
   });
 
   describe('when a balance of the bank is known for the last day', () => {

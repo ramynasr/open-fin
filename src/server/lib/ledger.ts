@@ -361,6 +361,10 @@ export type Movement = Pick<
   'date' | 'amount' | 'status' | 'clearedAt'
 >;
 
+/** The day from which the balance of the bank has it. */
+export const postedDay = ({ date, clearedAt }: Pick<Movement, 'date' | 'clearedAt'>) =>
+  clearedAt && clearedAt > date ? clearedAt : date;
+
 /** One that is not saved yet. */
 export interface Coming extends Movement {
   /**
@@ -408,7 +412,7 @@ export function postedBalance(
     if (!last || one.status === 'pending' || !one.isNew) return false;
     if (last.source !== 'import' && last.source !== 'sync') return false;
     if (isWholeDay) return false;
-    const posted = one.clearedAt && one.clearedAt > one.date ? one.clearedAt : one.date;
+    const posted = postedDay(one);
     return one.isNew === 'any' ? posted <= last.date : posted === last.date;
   };
   const onTop = coming.filter(isOnTop).reduce((sum, one) => sum + one.amount, 0);

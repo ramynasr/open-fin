@@ -147,8 +147,8 @@ export function spendingRange(
 }
 
 /**
- * Puts beside each group what it is compared with: the average over the same group in `before`. Without
- * `isShared` no group has a share, as of a total that is zero or less.
+ * Puts beside each group what it is compared with: the average over the same group in `before`. With
+ * `isShared` false no group has a share, as of a total that is zero or less.
  */
 export const compareGroups = (
   now: ReportGroup[],
