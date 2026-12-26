@@ -161,8 +161,13 @@ Requests for any other host name are refused, and so are changes sent by another
   `formatMoney()`. It writes no currency when that is not known; never guess one.
 - `GET` and `HEAD` handlers never change state. The check that refuses other sites' requests does
   not cover them, so a link or image on any page could trigger the change.
-- Never add permissive CORS headers to the API. The browser's refusal to let other sites read
-  responses or send JSON is part of what protects the records.
+- **What goes with every answer** is in `src/server/lib/serving.ts`. Text is compressed, unless it is sent as a file to
+  save (`Content-Disposition`). Answers of the API are `no-store`. The files under `/assets/` have a hash in their name
+  and are kept for good; the page and the rest are asked for each time, and answered with a 304 when they are the same.
+- **The Content-Security-Policy** lets the page run only its own files and the script within `index.html`, which is
+  known by its hash as the server starts. So nothing may use `eval` or come from another address. Zod would, and
+  `lib/zod-setup.ts` stops it before any schema is made. Every e2e test fails when the policy refuses something. A
+  handler that sends a policy of its own, as for an attached file, keeps it.
 - Feature routers are written as chained Hono calls so the typed client (`hc<AppType>`) works.
 
 ## Working with the data

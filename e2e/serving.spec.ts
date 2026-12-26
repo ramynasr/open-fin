@@ -2,6 +2,7 @@ import { once } from 'node:events';
 import { createServer } from 'node:net';
 import { resolve } from 'node:path';
 import { newId } from '../src/shared/ids';
+import { settle } from './pages';
 import { freePort, run, stop } from './server';
 import { expect, test } from './test';
 
@@ -14,6 +15,38 @@ test('the built app serves its pages and the API from one port', async ({ page, 
     await page.goto(path);
     await expect(page.getByRole('heading', { level: 1, name: title })).toBeVisible();
   }
+});
+
+// Anything the policy refuses is a console error as well, which fails every test (see e2e/test.ts).
+test('the page runs its own scripts under a policy, and in no frame', async ({ page }) => {
+  await page.emulateMedia({ colorScheme: 'dark' });
+  const answer = await page.goto('/');
+  const policy = await answer?.headerValue('content-security-policy');
+  expect(policy).toContain("frame-ancestors 'none'");
+  expect(policy).not.toContain('unsafe-eval');
+  await expect(page.getByRole('heading', { level: 1, name: 'Overview' })).toBeVisible();
+  await expect(page.locator('html'), 'the script within the page ran').toHaveClass(/dark/);
+});
+
+test('the files of the app come compressed, and only once', async ({ page }) => {
+  const sizes = () =>
+    page.evaluate(() =>
+      (performance.getEntriesByType('resource') as PerformanceResourceTiming[])
+        .filter(({ name }) => /\/assets\/.*\.(js|css)$/.test(name))
+        .map(({ transferSize, encodedBodySize, decodedBodySize }) => ({
+          ...{ transferSize, encodedBodySize, decodedBodySize },
+        })),
+    );
+  await page.goto('/');
+  await settle(page);
+  const total = (all: Awaited<ReturnType<typeof sizes>>, key: keyof (typeof all)[number]) =>
+    all.reduce((sum, one) => sum + one[key], 0);
+  const first = await sizes();
+  expect(total(first, 'encodedBodySize')).toBeLessThan(total(first, 'decodedBodySize') / 2);
+  await page.goto('/transactions');
+  await settle(page);
+  // The code of this page alone is new.
+  expect(total(await sizes(), 'transferSize')).toBeLessThan(total(first, 'transferSize') / 4);
 });
 
 test('a filter with far too many records gets an answer that says so', async ({ request }) => {

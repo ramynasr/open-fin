@@ -79,6 +79,13 @@ export const test = base.extend<TestFixtures, WorkerFixtures>({
         if (message.type() === 'error') errors.push(message.text());
       });
       page.on('pageerror', (error) => errors.push(error.message));
+      // A script that copes with a refusal says nothing of it.
+      await page.addInitScript(() => {
+        document.addEventListener('securitypolicyviolation', (refused) => {
+          const { effectiveDirective, blockedURI, sourceFile } = refused;
+          console.error(`The policy refused ${effectiveDirective} ${blockedURI} of ${sourceFile}`);
+        });
+      });
       await use(errors);
       expect(errors, 'console errors').toEqual([]);
     },

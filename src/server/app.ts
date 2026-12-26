@@ -1,5 +1,3 @@
-import { extname } from 'node:path';
-import { serveStatic } from '@hono/node-server/serve-static';
 import { Hono } from 'hono';
 import type { Database } from '../db/client.ts';
 import { today, todayHeader } from '../shared/dates.ts';
@@ -32,6 +30,7 @@ import { onlyCurrentData } from './lib/data-version.ts';
 import { handleError } from './lib/errors.ts';
 import { LiveDatabase } from './lib/live-db.ts';
 import { onlyHosts, onlySameOrigin } from './lib/same-site.ts';
+import { compressed, secured, webFiles } from './lib/serving.ts';
 
 declare module 'hono' {
   interface ContextVariableMap {
@@ -87,22 +86,16 @@ export interface AppOptions {
   allowedHosts?: string[];
 }
 
-const isApi = (path: string) => path === '/api' || path.startsWith('/api/');
-
 export function createApp({ db, webRoot, access, allowedHosts = [] }: AppOptions) {
   const live = db instanceof LiveDatabase ? db : new LiveDatabase(db);
   const { guard } = access ?? new Access(live.path);
-  const app = new Hono().use(onlyHosts(allowedHosts), onlySameOrigin);
+  const app = new Hono().use(secured(webRoot), compressed, onlyHosts(allowedHosts), onlySameOrigin);
 
   // The files of the web app are for everyone, and hold no records. All that is not one of them, or its
   // page, comes after `guard`, wherever its address is.
   if (webRoot) {
-    const file = serveStatic({ root: webRoot });
-    const page = serveStatic({ root: webRoot, path: 'index.html' });
-    app.use((c, next) => (isApi(c.req.path) ? next() : file(c, next)));
-    app.get('*', (c, next) =>
-      isApi(c.req.path) || extname(c.req.path) !== '' ? next() : page(c, next),
-    );
+    const { files, page } = webFiles(webRoot);
+    app.use(files).get('*', page);
   }
 
   app
