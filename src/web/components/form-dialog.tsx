@@ -223,8 +223,15 @@ function useLeaveGuard(isOn: boolean) {
     let stay = () => {};
     const release = history.block({
       enableBeforeUnload: false,
-      blockerFn({ action }) {
+      blockerFn({ action, currentLocation, nextLocation }) {
         if (action === 'PUSH' || action === 'REPLACE') return false;
+        // Forward after Back, or the other way round, is here again, so there is nothing left to ask.
+        // The first of the two stays without an answer: to hold it now would load the page again.
+        if (currentLocation.state.__TSR_index === nextLocation.state.__TSR_index) {
+          stay = () => {};
+          setAnswer(null);
+          return false;
+        }
         return new Promise<boolean>((resolve) => {
           stay = () => resolve(true);
           setAnswer(() => resolve);

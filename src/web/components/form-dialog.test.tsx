@@ -8,8 +8,15 @@ import {
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { type ReactNode, useState } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { renderWithReference, testId } from '@/web/lib/testing';
+import { AccountPicker } from './account-picker';
 import { ConfirmDialog } from './confirm-dialog';
+import { EditButton } from './edit-button';
 import { FormDialog, type FormDialogProps } from './form-dialog';
+import { PayeeInput } from './payee-input';
+import { SegmentedControl } from './segmented-control';
+import { TagPicker } from './tag-picker';
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from './ui/select';
 
 afterEach(cleanup);
 
@@ -22,6 +29,33 @@ const submit = () =>
 
 type NavigationBlocker = Parameters<RouterHistory['block']>[0];
 type BlockerFnArgs = Parameters<NavigationBlocker['blockerFn']>[0];
+
+/** A router whose history only holds what blocks it. The page that is shown is the one at `here`. */
+function fakeHistory() {
+  const blockers = new Set<NavigationBlocker>();
+  const history = {
+    block: (blocker: NavigationBlocker) => {
+      blockers.add(blocker);
+      return () => blockers.delete(blocker);
+    },
+  };
+  const router = createRouter({ routeTree: createRootRoute() });
+  Object.assign(router, { history });
+  const here = 5;
+  const at = (index: number) => ({ state: { __TSR_index: index } });
+  return {
+    blockers,
+    inRouter: (children: ReactNode) => (
+      <RouterContextProvider router={router}>{children}</RouterContextProvider>
+    ),
+    /** What the one that blocks says to going `by` this many pages. */
+    ask(action: BlockerFnArgs['action'], by = -1) {
+      const [blocker] = blockers;
+      const args = { action, currentLocation: at(here), nextLocation: at(here + by) };
+      return blocker?.blockerFn(args as BlockerFnArgs);
+    },
+  };
+}
 
 type SavedFormProps = Pick<FormDialogProps, 'variant'> & { save: () => Promise<void> };
 function SavedForm({ variant, save }: SavedFormProps) {
@@ -144,35 +178,22 @@ describe.each(['dialog', 'sheet'] as const)('FormDialog as a %s', (variant) => {
   });
 
   it('asks before Back in the browser drops unsaved changes, and only then', async () => {
-    const blockers = new Set<NavigationBlocker>();
-    const history = {
-      block: (blocker: NavigationBlocker) => {
-        blockers.add(blocker);
-        return () => blockers.delete(blocker);
-      },
-    };
-    const router = createRouter({ routeTree: createRootRoute() });
-    Object.assign(router, { history });
+    const { blockers, inRouter, ask } = fakeHistory();
     const onOpenChange = vi.fn();
-    const dialog = (props: Partial<FormDialogProps>) => (
-      <RouterContextProvider router={router}>
+    const dialog = (props: Partial<FormDialogProps>) =>
+      inRouter(
         <FormDialog open title="Edit" {...{ variant, onOpenChange }} onSubmit={vi.fn()} {...props}>
           <input aria-label="Name" />
-        </FormDialog>
-      </RouterContextProvider>
-    );
-    const isStopped = (action: BlockerFnArgs['action']) => {
-      const [blocker] = blockers;
-      return blocker?.blockerFn({ action } as BlockerFnArgs);
-    };
+        </FormDialog>,
+      );
     const { rerender } = render(dialog({}));
     expect(blockers.size).toBe(0);
     rerender(dialog({ dirty: true }));
     // The app itself goes on, for example to the page of what was saved.
-    expect(isStopped('PUSH')).toBe(false);
+    expect(ask('PUSH', 1)).toBe(false);
     let answer: unknown;
     await act(async () => {
-      answer = isStopped('BACK');
+      answer = ask('BACK');
     });
     await screen.findByRole('alertdialog', { name: 'Discard your changes?' });
     press('Keep editing');
@@ -181,7 +202,7 @@ describe.each(['dialog', 'sheet'] as const)('FormDialog as a %s', (variant) => {
     await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull());
 
     await act(async () => {
-      answer = isStopped('BACK');
+      answer = ask('BACK');
     });
     press('Discard changes');
     expect(await answer).toBe(false);
@@ -313,6 +334,146 @@ describe.each(['dialog', 'sheet'] as const)('FormDialog as a %s', (variant) => {
   it('lists what has to be put right', () => {
     open({ errors: ['Enter a name.', 'Choose a colour.'] });
     expect(screen.getByRole('alert').textContent).toContain('Enter a name.Choose a colour.');
+  });
+});
+
+describe('while Back waits for an answer', () => {
+  async function goBack() {
+    const { blockers, inRouter, ask } = fakeHistory();
+    const dialog = (props: Partial<FormDialogProps> = {}) =>
+      inRouter(
+        <FormDialog open dirty title="Edit" onOpenChange={vi.fn()} onSubmit={vi.fn()} {...props}>
+          <input aria-label="Name" />
+        </FormDialog>,
+      );
+    const { rerender, unmount } = render(dialog());
+    const answered = vi.fn();
+    const back = async () => {
+      await act(async () => {
+        void Promise.resolve(ask('BACK')).then(answered);
+      });
+      await screen.findByRole('alertdialog');
+    };
+    await back();
+    expect(answered).not.toHaveBeenCalled();
+    return { blockers, ask, back, answered, unmount, change: (p: object) => rerender(dialog(p)) };
+  }
+  const isGone = () => waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull());
+
+  it('takes the question back when Forward has undone it, and asks again after that', async () => {
+    const { ask, back, answered } = await goBack();
+    let answer: unknown;
+    await act(async () => {
+      answer = ask('GO', 0);
+    });
+    // To hold this one would load the page again, and so would an answer to the first.
+    expect(answer).toBe(false);
+    expect(answered).not.toHaveBeenCalled();
+    await isGone();
+    await back();
+    press('Keep editing');
+    await waitFor(() => expect(answered.mock.calls).toEqual([[true]]));
+  });
+
+  it.each([
+    ['the form closes', { open: false }],
+    ['there is nothing left to lose', { dirty: false }],
+  ])('stays on the page once %s', async (_, props) => {
+    const { blockers, answered, change } = await goBack();
+    await act(async () => change(props));
+    expect(answered.mock.calls).toEqual([[true]]);
+    expect(blockers.size).toBe(0);
+    await isGone();
+  });
+
+  it('stays on the page, and holds it no longer, once the form is gone', async () => {
+    const { blockers, answered, unmount } = await goBack();
+    await act(async () => unmount());
+    expect(answered.mock.calls).toEqual([[true]]);
+    expect(blockers.size).toBe(0);
+  });
+});
+
+describe('forgets what the server refused after a change', () => {
+  const choices = [
+    { value: 'a', label: 'First' },
+    { value: 'b', label: 'Second' },
+  ];
+  /** A form with one control, right after the server refused what was in it. */
+  async function refused(control: ReactNode) {
+    const dialog = (pending: boolean) => (
+      <FormDialog
+        open
+        title="Edit"
+        pending={pending}
+        errors={pending ? [] : ['Not on that day']}
+        onOpenChange={vi.fn()}
+        onSubmit={vi.fn()}
+      >
+        {control}
+      </FormDialog>
+    );
+    const { rerender } = renderWithReference(dialog(true));
+    rerender(dialog(false));
+    expect(screen.getByRole('alert').textContent).toBe('Not on that day');
+  }
+  const isForgotten = () => waitFor(() => expect(screen.queryByRole('alert')).toBeNull());
+
+  it('through a picker', async () => {
+    await refused(<AccountPicker label="Account" value={null} onChange={vi.fn()} />);
+    fireEvent.click(screen.getByRole('combobox'));
+    fireEvent.click(await screen.findByRole('option', { name: 'Everyday' }));
+    await isForgotten();
+  });
+
+  it('through a list', async () => {
+    await refused(
+      <Select items={choices} value="a" onValueChange={vi.fn()}>
+        <SelectTrigger aria-label="Kind">
+          <SelectValue />
+        </SelectTrigger>
+        <SelectContent>
+          {choices.map(({ value, label }) => (
+            <SelectItem key={value} value={value}>
+              {label}
+            </SelectItem>
+          ))}
+        </SelectContent>
+      </Select>,
+    );
+    fireEvent.click(screen.getByRole('combobox'));
+    const option = await screen.findByRole('option', { name: 'Second' });
+    fireEvent.pointerDown(option);
+    fireEvent.click(option);
+    await isForgotten();
+  });
+
+  it('through a few choices side by side', async () => {
+    await refused(<SegmentedControl label="Kind" options={choices} value="a" onChange={vi.fn()} />);
+    fireEvent.click(screen.getByRole('radio', { name: 'Second' }));
+    await isForgotten();
+  });
+
+  it('through a tag that is taken off', async () => {
+    await refused(<TagPicker label="Tags" value={[testId(30)]} onChange={vi.fn()} />);
+    fireEvent.click(await screen.findByRole('button', { name: /^Remove / }));
+    await isForgotten();
+  });
+
+  it('through the name of a payee from the list', async () => {
+    await refused(<PayeeInput aria-label="Payee" value="" onChange={vi.fn()} />);
+    fireEvent.click(screen.getByRole('combobox'));
+    fireEvent.keyDown(screen.getByRole('combobox'), { key: 'ArrowDown' });
+    fireEvent.click((await screen.findAllByRole('option'))[0] as HTMLElement);
+    await isForgotten();
+  });
+
+  it('through a button that changes a value', async () => {
+    const onClick = vi.fn();
+    await refused(<EditButton onClick={onClick}>No colour</EditButton>);
+    press('No colour');
+    expect(onClick).toHaveBeenCalledOnce();
+    await isForgotten();
   });
 });
 

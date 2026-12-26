@@ -204,6 +204,14 @@ for (const [path, opener, title] of [
     await expect(name).toHaveValue('Half done');
     await expect(page).toHaveURL(new RegExp(`${path}$`));
 
+    // Forward is an answer too: it stays.
+    await page.goBack();
+    await expect(question).toBeVisible();
+    await page.goForward();
+    await expect(question).toHaveCount(0);
+    await expect(name).toHaveValue('Half done');
+    await expect(page).toHaveURL(new RegExp(`${path}$`));
+
     await page.goBack();
     await question.getByRole('button', { name: 'Discard changes' }).click();
     await expect(form).toHaveCount(0);

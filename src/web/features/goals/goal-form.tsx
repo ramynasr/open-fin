@@ -11,12 +11,12 @@ import {
 } from '@/shared/goals';
 import { AccountPicker } from '@/web/components/account-picker';
 import { DatePicker } from '@/web/components/date-picker';
+import { EditButton } from '@/web/components/edit-button';
 import { Field } from '@/web/components/field';
 import { FormDialog, type FormDialogProps } from '@/web/components/form-dialog';
 import { Money } from '@/web/components/money';
 import { MoneyInput } from '@/web/components/money-input';
 import { SegmentedControl } from '@/web/components/segmented-control';
-import { Button } from '@/web/components/ui/button';
 import { Input } from '@/web/components/ui/input';
 import { Switch } from '@/web/components/ui/switch';
 import { Textarea } from '@/web/components/ui/textarea';
@@ -123,14 +123,14 @@ export function GoalForm({ goal, ...dialog }: DialogState & { goal?: Goal }) {
               }
             />
             {goal && field.value !== null && (
-              <Button
+              <EditButton
                 variant="ghost"
                 size="sm"
                 className="self-start"
                 onClick={() => field.onChange(null)}
               >
                 Use no usual account
-              </Button>
+              </EditButton>
             )}
           </Field>
         )}

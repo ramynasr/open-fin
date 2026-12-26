@@ -14,6 +14,7 @@ import type { Currency } from '@/shared/money';
 import { restOf, shareRest, withRest } from '@/shared/splits';
 import { mostParts, type TransferLink } from '@/shared/transactions';
 import { CategoryPicker } from '@/web/components/category-picker';
+import { EditButton } from '@/web/components/edit-button';
 import { Field } from '@/web/components/field';
 import { Money } from '@/web/components/money';
 import { type Direction, MoneyInput } from '@/web/components/money-input';
@@ -111,7 +112,7 @@ export function SplitEditor({
         <span id={headingId} className="font-medium">
           Parts
         </span>
-        <Button
+        <EditButton
           variant="ghost"
           size="sm"
           disabled={isLinked}
@@ -120,7 +121,7 @@ export function SplitEditor({
         >
           <Undo2 aria-hidden />
           Remove the split
-        </Button>
+        </EditButton>
       </div>
       {isLinked && (
         <p id={`${headingId}linked`} className="text-xs text-muted-foreground">
@@ -160,7 +161,7 @@ export function SplitEditor({
         <div className="space-y-2 rounded-b-lg border-t bg-muted/40 px-3 py-2.5">
           <Rest amount={amount} amounts={amounts} currency={currency} isRefused={isRefused} />
           <div className="flex flex-wrap gap-2">
-            <Button
+            <EditButton
               variant="outline"
               size="sm"
               disabled={isLargest}
@@ -170,7 +171,7 @@ export function SplitEditor({
             >
               <Plus aria-hidden />
               Add a part
-            </Button>
+            </EditButton>
             <RestActions
               amount={amount}
               amounts={amounts}
@@ -262,10 +263,10 @@ function RestActions({
   if (empty > 0) {
     return (
       amount !== null && (
-        <Button variant="outline" size="sm" onClick={onShare}>
+        <EditButton variant="outline" size="sm" onClick={onShare}>
           <Equal aria-hidden />
           {empty === 1 ? 'Put the rest in the empty part' : `Share the rest among ${empty} parts`}
-        </Button>
+        </EditButton>
       )
     );
   }
@@ -273,7 +274,7 @@ function RestActions({
   const isTurned = sum !== 0 && turnsTo !== direction;
   return (
     <>
-      <Button
+      <EditButton
         variant="outline"
         size="sm"
         aria-describedby={isTurned ? warningId : undefined}
@@ -282,7 +283,7 @@ function RestActions({
         <span>
           Make the amount <Money amount={sum} currency={currency} />
         </span>
-      </Button>
+      </EditButton>
       {isTurned && (
         <p id={warningId} className="basis-full">
           This turns money {direction} into money {turnsTo}.
@@ -421,7 +422,7 @@ function Part({
           />
         </div>
         <div className="flex">
-          <Button
+          <EditButton
             variant="ghost"
             size="icon"
             disabled={rest === null || isFixed}
@@ -430,7 +431,7 @@ function Part({
             onClick={() => rest !== null && onTakeRest(rest)}
           >
             <Equal aria-hidden />
-          </Button>
+          </EditButton>
           <Button
             variant="ghost"
             size="icon"
@@ -442,7 +443,7 @@ function Part({
           >
             <SlidersHorizontal aria-hidden />
           </Button>
-          <Button
+          <EditButton
             variant="ghost"
             size="icon"
             disabled={!onRemove || !!link}
@@ -451,7 +452,7 @@ function Part({
             onClick={onRemove}
           >
             <Trash2 aria-hidden />
-          </Button>
+          </EditButton>
         </div>
       </div>
       {link && accountId && (

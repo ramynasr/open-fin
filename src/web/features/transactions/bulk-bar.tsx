@@ -253,7 +253,8 @@ function BulkForm({
   const [draft, setDraft] = useState<BulkChanges>({});
   const [isMissing, setMissing] = useState(false);
   const createTag = useCreateTag();
-  const { title, submit, missing } = forms[name];
+  const { title, submit, ...form } = forms[name];
+  const missing = isMissing && form.missing;
   const hint = hintFor(name, isEverything, isPartly);
   const { categoryId, addTagIds = [], removeTagIds = [], payeeName, notes } = draft;
 
@@ -272,7 +273,7 @@ function BulkForm({
       size="sm"
       pending={pending}
       submitDisabled={useIsCreatingTag()}
-      errors={[isMissing ? missing : error].flatMap((message) => message ?? [])}
+      errors={error ? [error] : []}
       onSubmit={() => {
         const changes = readyChanges(name, draft);
         if (changes) onSubmit(changes, isHere);
@@ -280,7 +281,7 @@ function BulkForm({
       }}
     >
       {name === 'category' && (
-        <Field label="Category" hint={hint}>
+        <Field label="Category" hint={hint} error={missing}>
           <CategoryPicker
             label="Category"
             allowNone
@@ -292,7 +293,7 @@ function BulkForm({
       )}
       {name === 'tags' && (
         <>
-          <Field label="Add">
+          <Field label="Add" error={missing}>
             <TagPicker
               label="Tags to add"
               value={addTagIds}
@@ -313,7 +314,7 @@ function BulkForm({
         </>
       )}
       {name === 'payee' && (
-        <Field label="Payee">
+        <Field label="Payee" error={missing}>
           {(props) => (
             <PayeeInput
               {...props}

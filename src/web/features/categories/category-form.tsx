@@ -8,13 +8,12 @@ import { categoryKinds } from '@/shared/lists';
 import { recordColour, recordName } from '@/shared/records';
 import { ColorSwatchPicker, IconPicker } from '@/web/components/appearance-pickers';
 import { CategoryPicker } from '@/web/components/category-picker';
+import { EditButton } from '@/web/components/edit-button';
 import { Field } from '@/web/components/field';
 import { FormDialog } from '@/web/components/form-dialog';
 import { SegmentedControl } from '@/web/components/segmented-control';
-import { Button } from '@/web/components/ui/button';
 import { Input } from '@/web/components/ui/input';
 import { api, send } from '@/web/lib/api';
-import { useFormEdited } from '@/web/lib/form-edited';
 import { kindLabels } from '@/web/lib/kind-labels';
 import { clashIn, type DialogProps, useRecordChange } from '../records/changes';
 import { formErrors, NameField } from '../records/dialogs';
@@ -162,9 +161,9 @@ export function CategoryForm(props: CategoryFormProps) {
             <div className="flex flex-wrap items-center gap-2">
               <ColorSwatchPicker label="Colour" value={value} onChange={onChange} />
               {value !== null && (
-                <Button variant="ghost" size="sm" onClick={() => onChange(null)}>
+                <EditButton variant="ghost" size="sm" onClick={() => onChange(null)}>
                   {parent ? `Same as ${parent.name}` : 'No colour'}
-                </Button>
+                </EditButton>
               )}
             </div>
           </Field>
@@ -178,9 +177,9 @@ export function CategoryForm(props: CategoryFormProps) {
             <div className="space-y-2">
               <IconPicker label="Icon" value={value} onChange={onChange} />
               {value !== null && (
-                <Button variant="ghost" size="sm" onClick={() => onChange(null)}>
+                <EditButton variant="ghost" size="sm" onClick={() => onChange(null)}>
                   No icon
-                </Button>
+                </EditButton>
               )}
             </div>
           </Field>
@@ -199,7 +198,6 @@ interface ParentFieldProps {
 
 /** The category it goes under, or none for the top level. */
 function ParentField({ value, onChange, offers, emptyText }: ParentFieldProps) {
-  const onEdit = useFormEdited();
   return (
     <Field label="Under">
       <div className="flex flex-wrap items-center gap-2 sm:flex-nowrap">
@@ -214,15 +212,9 @@ function ParentField({ value, onChange, offers, emptyText }: ParentFieldProps) {
           emptyText={emptyText}
         />
         {value !== null && (
-          <Button
-            variant="ghost"
-            onClick={() => {
-              onEdit();
-              onChange(null);
-            }}
-          >
+          <EditButton variant="ghost" onClick={() => onChange(null)}>
             Top level
-          </Button>
+          </EditButton>
         )}
       </div>
     </Field>

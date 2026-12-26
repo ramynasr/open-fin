@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { none } from '@/shared/filters';
 import type { TagRef } from '@/shared/reference';
 import { seriesColor } from '@/web/lib/chart-colors';
+import { useFormEdited } from '@/web/lib/form-edited';
 import { useReference } from '@/web/lib/reference';
 import { ChipRow } from './chip-row';
 import {
@@ -97,7 +98,9 @@ export function TagPicker({
     return { key: id, label: option?.label ?? 'Unknown tag', icon: option?.icon };
   });
 
+  const onEdit = useFormEdited();
   function change(next: string[]) {
+    onEdit();
     // The next change may come before the owner has given this one back.
     latest.current.value = next;
     latest.current.onChange(next);
