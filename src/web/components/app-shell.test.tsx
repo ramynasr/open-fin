@@ -152,6 +152,26 @@ describe('app shell', () => {
     expect(screen.queryByRole('button', { name: 'Sign out' })).toBeNull();
   });
 
+  it('leads from the menu of a phone to installing the app, but not in the installed app', async () => {
+    open('/plan');
+    fireEvent.click(await screen.findByRole('button', { name: 'Open menu' }));
+    const link = within(await screen.findByRole('dialog', { name: 'Menu' })).getByRole('link', {
+      name: 'Install Open Fin',
+    });
+    expect(link.getAttribute('href')).toBe('/settings/install');
+    cleanup();
+
+    vi.stubGlobal('matchMedia', (query: string) => ({
+      matches: query === '(display-mode: standalone)',
+      addEventListener: () => {},
+      removeEventListener: () => {},
+    }));
+    open('/plan');
+    fireEvent.click(await screen.findByRole('button', { name: 'Open menu' }));
+    const menu = await screen.findByRole('dialog', { name: 'Menu' });
+    expect(within(menu).queryByRole('link', { name: 'Install Open Fin' })).toBeNull();
+  });
+
   describe('the bell', () => {
     /** Opens a page while the server answers the count with this. Gives the paths it was asked for. */
     function openWith(answer: () => Response) {
