@@ -120,6 +120,27 @@ gets in until that is put right. Your records are not in this file, so run the s
 The password is not kept anywhere. A hash of it is in `openfin.db.access.json` beside the database, and not in
 backups: a restore keeps the password that is set now. It does not encrypt your records.
 
+## Install on your phone
+
+Open Fin can sit on the home screen of your phone and open like an app, with its own icon and without the bars of the
+browser. Open the menu and tap **Install Open Fin**, or go to Settings → Install. That page says what to do on the
+device you are on:
+
+- **Android, in Chrome:** tap the button **Install Open Fin** and say yes when Chrome asks. The button is there after
+  about half a minute of use. Until then there is also Install in the menu of Chrome.
+- **iPhone or iPad, in Safari:** tap the menu button beside the address, then Share, then **Add to Home Screen**. Leave
+  **Open as Web App** on and tap **Add**. This is how iOS 27 has it.
+- **A computer, in Chrome or Edge:** the same button as on Android.
+- **Another browser:** it may have Install or Add to Home screen in its own menu. Safari on a Mac has File, then Add to
+  Dock.
+
+It needs an address that starts with `https`: see [Password](#password) for how to reach the app from other devices. The
+only other address that will do is `localhost` or `127.0.0.1`, on the machine itself. You may have to sign in once more
+in the installed app.
+
+The installed app is the same web app in a window of its own. It keeps no records on the phone, so it does not work when
+it cannot reach the machine that Open Fin runs on.
+
 ## Develop
 
 Read [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) first. Before the first `pnpm e2e`, run

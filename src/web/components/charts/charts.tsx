@@ -294,7 +294,8 @@ export function BarSeries({
       }),
     (index) => {
       const bar = data[index];
-      return bar !== undefined && canSelect(bar);
+      // A period without a value has no button in the table either.
+      return bar !== undefined && bar.value !== null && canSelect(bar);
     },
   );
   // Bars that stand for categories are told apart by colour, stored or not. They also get a legend,
@@ -311,6 +312,7 @@ export function BarSeries({
   return (
     <ChartFrame
       {...props}
+      opens={onSelect !== undefined}
       // With a target, months of nothing still say how far it is.
       isEmpty={isBlank([group]) || (isZero([group]) && !target?.value)}
       legend={legend}
@@ -408,6 +410,7 @@ export function StackedBars({
   return (
     <ChartFrame
       {...props}
+      opens={onSelect !== undefined}
       isEmpty={isZero(stacks)}
       legend={stacks.map(({ key, label }) => ({ key, label, color: colors.get(key) ?? '' }))}
       headings={[heading, ...stacks.map(({ label }) => label)]}
@@ -502,6 +505,7 @@ export function LineSeries({
   return (
     <ChartFrame
       {...props}
+      opens={onSelect !== undefined}
       isEmpty={isZeroEmpty ? isZero(all) : isBlank(all)}
       legend={all.length > 1 ? looks : []}
       headings={['Period', ...all.map(({ label }) => label)]}
@@ -575,6 +579,7 @@ export function Donut({
   return (
     <ChartFrame
       {...props}
+      opens={onSelect !== undefined}
       isEmpty={ring.length === 0}
       legend={ring.map(({ group: { key, label }, value, fill }) => ({
         key,

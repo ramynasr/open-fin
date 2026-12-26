@@ -698,7 +698,7 @@ export function DataTable<T extends object>({
                     aria-selected={selection && row.depth === 0 ? selected : undefined}
                     className={cn(
                       // Clear of the top bar, which stays in place on narrow screens.
-                      'group/row max-md:scroll-mt-14 hover:bg-muted/50 aria-selected:bg-accent/60',
+                      'group/row max-md:scroll-mt-[calc(3.5rem+var(--safe-top))] hover:bg-muted/50 aria-selected:bg-accent/60',
                       row.depth > 0 && !tree && 'bg-muted/30 text-muted-foreground',
                       onRowActivate && 'cursor-pointer',
                     )}
@@ -1013,7 +1013,7 @@ function SelectionBar({
   return (
     <div
       data-bottom-bar
-      className="sticky bottom-0 z-10 flex flex-wrap items-center gap-2 border-t bg-secondary px-3 py-2 text-secondary-foreground"
+      className="sticky bottom-0 z-10 flex flex-wrap items-center gap-2 border-t bg-secondary px-3 pt-2 pb-[max(0.5rem,var(--safe-bottom))] text-secondary-foreground"
     >
       <span role="status" className="font-medium">
         {describeSelection(value, loadedIds, total)}

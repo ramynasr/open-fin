@@ -132,6 +132,22 @@ describe('with a password', () => {
     expect(await (await app.request('/main.js')).text()).toBe('the script');
   });
 
+  it('gives the browser what it needs to install the app, which it asks for without a cookie', async () => {
+    const { app } = testApp({ webRoot: 'src/web/public' });
+    await setPassword(browser(app));
+    for (const [path, type] of [
+      ['/manifest.webmanifest', 'application/manifest+json'],
+      ['/icon-192.png', 'image/png'],
+      ['/icon-512.png', 'image/png'],
+      ['/icon-maskable-512.png', 'image/png'],
+      ['/apple-touch-icon.png', 'image/png'],
+    ] as const) {
+      const { status, headers } = await app.request(path);
+      expect([status, headers.get('content-type')], path).toEqual([200, type]);
+      expect(headers.get('cache-control'), path).toBe('no-cache');
+    }
+  });
+
   it('lets in whoever knows it, until they sign out', async () => {
     const { app } = testApp();
     await setPassword(browser(app));

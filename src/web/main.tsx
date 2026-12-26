@@ -1,4 +1,6 @@
 import '@/web/lib/zod-setup';
+// Early, as the browser may offer to install the app before any page is there.
+import '@/web/features/install/install';
 import '@/web/styles/app.css';
 import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';

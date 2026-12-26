@@ -14,6 +14,7 @@ import {
   ListTree,
   LockKeyhole,
   type LucideIcon,
+  MonitorSmartphone,
   ReceiptText,
   Scale,
   Settings,
@@ -168,6 +169,12 @@ export const settingsNav = [
     label: 'Password',
     icon: LockKeyhole,
     summary: 'Ask for a password before anything is shown.',
+  },
+  {
+    to: '/settings/install',
+    label: 'Install',
+    icon: MonitorSmartphone,
+    summary: 'Open Fin as an app on your phone or computer.',
   },
 ] as const satisfies readonly NavItem[];
 

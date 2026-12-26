@@ -133,7 +133,7 @@ export function Flow({
   );
 
   return (
-    <figure aria-label={label} className="min-w-0">
+    <figure aria-label={label} data-opens={onSelect && ''} className="min-w-0">
       <div
         aria-hidden
         className="mb-2 flex justify-between px-1 text-xs font-medium text-muted-foreground"

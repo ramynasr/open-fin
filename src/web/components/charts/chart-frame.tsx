@@ -39,6 +39,8 @@ interface ChartFrameProps extends ChartProps {
   }[];
   headings: readonly string[];
   rows: readonly ChartTableRow[];
+  /** Whether a press on the drawing can open something. A test finds the chart by it, and its buttons. */
+  opens: boolean;
 }
 
 /** What stands in for a chart that is loading, failed or has nothing to show. */
@@ -97,11 +99,16 @@ export function ChartFrame({
   legend = [],
   headings,
   rows,
+  opens,
 }: ChartFrameProps) {
   const placeholder = chartPlaceholder({ label, status, onRetry, emptyText, className, isEmpty });
   if (placeholder) return placeholder;
   return (
-    <figure aria-label={label} className="relative flex min-w-0 flex-col gap-3">
+    <figure
+      aria-label={label}
+      data-opens={opens ? '' : undefined}
+      className="relative flex min-w-0 flex-col gap-3"
+    >
       <div aria-hidden className={cn('relative', className)}>
         <ChartContainer config={{}} className="aspect-auto size-full">
           {chart}

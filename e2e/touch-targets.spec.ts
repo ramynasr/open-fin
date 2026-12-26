@@ -143,13 +143,11 @@ async function tooSmall(page: Page, area?: string) {
 
 /** The charts whose drawing opens something, and whether a button does as well: a mark can be too small. */
 const chartsThatOpen = (page: Page) =>
-  page.locator('figure').evaluateAll((figures) =>
-    figures
-      .filter((figure) => figure.querySelector('[aria-hidden] [class*=cursor-pointer]'))
-      .map((figure) => ({
-        name: figure.ariaLabel,
-        hasButton: figure.querySelector('table button, ul button') !== null,
-      })),
+  page.locator('figure[data-opens]').evaluateAll((figures) =>
+    figures.map((figure) => ({
+      name: figure.ariaLabel,
+      hasButton: figure.querySelector('table button, ul button') !== null,
+    })),
   );
 
 const isPhone = () => test.info().project.name === 'phone';

@@ -162,7 +162,7 @@ export function RowMenu({
             variant="ghost"
             size="icon"
             // Clear of the top bar, which stays in place on narrow screens.
-            className="max-md:size-10 max-md:scroll-mt-14"
+            className="max-md:size-10 max-md:scroll-mt-[calc(3.5rem+var(--safe-top))]"
             aria-label={`Actions for ${name}`}
             {...(shortcut && {
               onClick: noteOpener,

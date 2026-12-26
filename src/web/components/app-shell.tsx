@@ -1,8 +1,8 @@
 import { Link } from '@tanstack/react-router';
 import { cn } from 'cn';
-import { LogOut, Menu, PanelLeftClose, PanelLeftOpen } from 'lucide-react';
+import { LogOut, Menu, MonitorSmartphone, PanelLeftClose, PanelLeftOpen } from 'lucide-react';
 import { type ReactNode, useRef, useState } from 'react';
-import { Button } from '@/web/components/ui/button';
+import { Button, buttonVariants } from '@/web/components/ui/button';
 import {
   Sheet,
   SheetContent,
@@ -11,6 +11,7 @@ import {
   SheetTrigger,
 } from '@/web/components/ui/sheet';
 import { useHasPassword, useSignOut } from '@/web/features/access/api';
+import { useInstallState } from '@/web/features/install/install';
 import { mainNav } from '@/web/lib/nav';
 import { useFocusAfterSignIn } from '@/web/lib/sign-in';
 import { readStored, writeStored } from '@/web/lib/storage';
@@ -41,13 +42,17 @@ export function AppShell({ children }: { children: ReactNode }) {
           event.preventDefault();
           document.getElementById('content')?.focus();
         }}
-        className="sr-only z-50 rounded-md bg-primary px-3 py-2 text-primary-foreground focus:not-sr-only focus:fixed focus:top-3 focus:left-3"
+        className="sr-only z-50 rounded-md bg-primary px-3 py-2 text-primary-foreground focus:not-sr-only focus:fixed focus:top-[calc(0.75rem+var(--safe-top))] focus:left-[calc(0.75rem+var(--safe-left))]"
       >
         Skip to content
       </a>
       <Sidebar />
       <TopBar />
-      <main id="content" tabIndex={-1} className="min-w-0 flex-1 outline-none">
+      <main
+        id="content"
+        tabIndex={-1}
+        className="min-w-0 flex-1 pr-(--safe-right) pb-(--safe-bottom) outline-none max-md:pl-(--safe-left) md:not-print:pt-(--safe-top)"
+      >
         {children}
       </main>
       <PageChange />
@@ -75,8 +80,8 @@ function Sidebar() {
   return (
     <div
       className={cn(
-        'sticky top-0 hidden h-dvh shrink-0 flex-col bg-sidebar px-3 py-4 transition-[width] duration-200 md:flex print:hidden',
-        collapsed ? 'w-16' : 'w-56',
+        'sticky top-0 hidden h-dvh shrink-0 flex-col bg-sidebar pt-[calc(1rem+var(--safe-top))] pr-3 pb-[calc(1rem+var(--safe-bottom))] pl-[calc(0.75rem+var(--safe-left))] transition-[width] duration-200 md:flex print:hidden',
+        collapsed ? 'w-[calc(4rem+var(--safe-left))]' : 'w-[calc(14rem+var(--safe-left))]',
       )}
     >
       <Brand collapsed={collapsed} />
@@ -107,8 +112,15 @@ function TopBar() {
     isPageChosen.current = false;
     setOpen(next);
   };
+  const leaveForPage = () => {
+    isPageChosen.current = true;
+    setOpen(false);
+  };
+  const isOpenedAsApp = useInstallState() === 'opened';
+  const menuItem =
+    'mt-0.5 h-11 shrink-0 justify-start gap-3 px-2.5 font-normal text-muted-foreground';
   return (
-    <header className="sticky top-0 z-30 flex h-14 items-center gap-2 border-b bg-sidebar px-2 md:hidden print:hidden">
+    <header className="sticky top-0 z-30 flex h-[calc(3.5rem+var(--safe-top))] items-center gap-2 border-b bg-sidebar pt-(--safe-top) pr-[max(0.5rem,var(--safe-right))] pl-[max(0.5rem,var(--safe-left))] md:hidden print:hidden">
       <Sheet open={open} onOpenChange={handleOpenChange}>
         <SheetTrigger
           render={<Button variant="ghost" className="size-11" aria-label="Open menu" />}
@@ -117,7 +129,7 @@ function TopBar() {
         </SheetTrigger>
         <SheetContent
           side="left"
-          className="gap-0 bg-sidebar px-3 py-4"
+          className="gap-0 bg-sidebar pt-[calc(1rem+var(--safe-top))] pr-3 pb-[calc(1rem+var(--safe-bottom))] pl-[calc(0.75rem+var(--safe-left))]"
           // Back to the button, unless it was left for a page.
           finalFocus={() => {
             if (!isPageChosen.current) return true;
@@ -129,19 +141,19 @@ function TopBar() {
           <SheetTitle className="sr-only">Menu</SheetTitle>
           <SheetDescription className="sr-only">Sections of Open Fin</SheetDescription>
           <Brand />
-          <MainNav
-            onNavigate={() => {
-              isPageChosen.current = true;
-              setOpen(false);
-            }}
-          />
-          {hasPassword && (
-            <Button
-              variant="ghost"
-              className="mt-0.5 h-11 shrink-0 justify-start gap-3 px-2.5 font-normal text-muted-foreground"
-              disabled={isPending}
-              onClick={signOut}
+          <MainNav onNavigate={leaveForPage} />
+          {!isOpenedAsApp && (
+            <Link
+              to="/settings/install"
+              onClick={leaveForPage}
+              className={cn(buttonVariants({ variant: 'ghost' }), menuItem)}
             >
+              <MonitorSmartphone aria-hidden className="size-4.5" strokeWidth={1.75} />
+              Install Open Fin
+            </Link>
+          )}
+          {hasPassword && (
+            <Button variant="ghost" className={menuItem} disabled={isPending} onClick={signOut}>
               <LogOut className="size-4.5" strokeWidth={1.75} />
               Sign out
             </Button>
