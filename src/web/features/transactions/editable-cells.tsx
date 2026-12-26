@@ -184,7 +184,7 @@ export function EditableFlag({ row, onEdit }: Omit<EditableProps, 'lookup'>) {
         align="end"
         className="w-56"
         // The table, whose keys go on from this row.
-        {...useFinalFocus(() => button.current?.closest('table'))}
+        {...useFinalFocus(() => button.current?.closest('table'), button)}
       >
         <FlagItems
           onChoose={(flag) => {

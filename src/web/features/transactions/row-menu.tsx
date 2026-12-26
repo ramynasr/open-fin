@@ -55,7 +55,10 @@ export function TransactionMenu({ row, onCreateRule, onLinkSeries }: Transaction
         align="end"
         // The table, whose arrow keys go on from this row. A dialog has the focus by the time the
         // menu is gone, and must keep it.
-        {...useFinalFocus(() => (opensDialog.current ? false : button.current?.closest('table')))}
+        {...useFinalFocus(
+          () => (opensDialog.current ? false : button.current?.closest('table')),
+          button,
+        )}
         className="w-64 max-md:[&_[role=menuitem]]:min-h-10"
       >
         {canHaveRule && (

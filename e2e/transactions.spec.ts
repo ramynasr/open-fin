@@ -1019,3 +1019,27 @@ test('the menus of a row leave the focus to the menu that was opened meanwhile',
     await expect(grid).toBeFocused();
   }
 });
+
+test('the button of a menu in a row closes it too, and the keys go on from the row', async ({
+  page,
+  app,
+}) => {
+  test.skip(isPhone(), 'The table with its keys is for wider windows.');
+  const account = addRows(app.databasePath, 'Bramble Books', 2);
+  await page.goto(`/transactions?account=${account}`);
+  await page.getByRole('button', { name: 'Columns' }).click();
+  await page.getByRole('checkbox', { name: 'Flag', exact: true }).click();
+  await page.keyboard.press('Escape');
+  const menu = page.locator('[role=menu]');
+  for (const name of [/^Change the flag/, /^Actions for/]) {
+    const button = rows(page).first().getByRole('button', { name });
+    await button.click();
+    await expect(page.locator('[role=menu]:focus-within')).toHaveCount(1);
+    await button.click();
+    await expect(menu).toHaveCount(0);
+    await expect(page.getByRole('treegrid', { name: 'Transactions' })).toBeFocused();
+    await page.keyboard.press('ArrowDown');
+    await expect(rows(page).nth(1)).toHaveAttribute('data-active');
+    await expect(menu).toHaveCount(0);
+  }
+});
