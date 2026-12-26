@@ -370,6 +370,24 @@ describe('order and shares', () => {
   it('gives no share of a total that is zero or less', () => {
     expect(only(build([line('food', 10)])).groups[0]?.share).toBeNull();
   });
+
+  it('gives no group a share when more came back than was spent in one of them', () => {
+    const lines = [line('food', -140), line('home', -20), line('home', 50)];
+    expect(only(build(lines)).groups.map(({ amount, share }) => [amount, share])).toEqual([
+      [140, null],
+      [-30, null],
+    ]);
+  });
+
+  it('gives the parts of a category no share when one of them is below zero', () => {
+    const lines = [line('groceries', -90), line('dining', 10), line('home', -20)];
+    const [food, home] = only(build(lines)).groups;
+    expect([food?.share, home?.share]).toEqual([8000, 2000]);
+    expect(food?.children.map(({ amount, share }) => [amount, share])).toEqual([
+      [90, null],
+      [-10, null],
+    ]);
+  });
 });
 
 describe('periods', () => {

@@ -167,7 +167,10 @@ export interface ReportGroup extends Figure {
   name: string;
   /** The record's own colour. A category that takes it from the one above has none. */
   colour: Colour | null;
-  /** What it is of the total, as `shareOf` gives it. Null when the total is zero or less. */
+  /**
+   * What it is of the total, as `shareOf` gives it. Null when the total is zero or less, and when it or
+   * a group beside it is below zero: the others would then add up to more than the whole.
+   */
   share: number | null;
   /** One for each of the report's periods. Null when the group has no lines in it. */
   periods: (Figure | null)[];
@@ -428,25 +431,28 @@ export function buildReport<Bucket extends ReportBucket>(
       const tally = tallies.get(currency);
       if (!tally) return [];
       const total = tally.figure;
-      const groupsIn = ({ children }: Tally): ReportGroup[] =>
-        [...children]
+      const groupsIn = ({ children }: Tally, isShared: boolean): ReportGroup[] => {
+        const hasShares =
+          isShared && [...children.values()].every(({ figure }) => figure.amount >= 0);
+        return [...children]
           .map(([key, child]) => ({
             key,
             ...label(key),
             ...child.figure,
-            share: total.amount > 0 ? shareOf(child.figure.amount, total.amount) : null,
+            share: hasShares ? shareOf(child.figure.amount, total.amount) : null,
             periods: periods.map((period) => child.periods.get(period) ?? null),
             // Lines directly in a category are only worth a row beside its sub-categories.
             children: [...child.children.keys()].every((id) => id.startsWith(ownPrefix))
               ? []
-              : groupsIn(child),
+              : groupsIn(child, hasShares),
           }))
           .sort((a, b) => b.amount - a.amount || compare(a.name, b.name));
+      };
       return {
         currency,
         total,
         periods: periods.map((period) => tally.periods.get(period) ?? newFigure()),
-        groups: groupsIn(tally),
+        groups: groupsIn(tally, total.amount > 0),
       };
     }),
   };

@@ -171,6 +171,13 @@ describe('the comparison', () => {
     ]);
   });
 
+  it('gives a group with nothing now no share either, when the others have none', () => {
+    const refund = spent('2026-05-03', -50, ['home']);
+    const { groups } = cad(build([...lines, refund]));
+    expect(groups.map(({ name }) => name)).toContain('Trips');
+    expect(groups.every(({ share }) => share === null)).toBe(true);
+  });
+
   describe('of a category with lines of its own', () => {
     /** Each part with its amount and what it is compared with. */
     const partsOf = (lines: LedgerLine[], query: Partial<SpendingQuery> = {}) =>

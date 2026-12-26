@@ -147,35 +147,35 @@ function TopCategories({ spending }: { spending: Spending }) {
   if (!section) return null;
   const { currency, groups } = section;
   const state = readSearch(noSettings, spending.today);
+  const shown = spentIn(groups);
+  // Without the groups that more came back for, which would make the bars of the others too long.
+  const whole = shown.reduce((sum, { amount }) => sum + Math.max(amount, 0), 0);
   return (
     <>
       <ul className="space-y-3">
-        {spentIn(groups)
-          .slice(0, shownCategories)
-          .map(({ key, name, amount, share, colour }) => (
-            <li key={key} className="space-y-1">
-              <div className="flex items-baseline gap-2">
-                <Link
-                  {...detailLink(groupTarget(state, key, spending.today))}
-                  className={`min-w-0 truncate ${cardLink}`}
-                >
-                  {name}
-                </Link>
-                <span className="ml-auto text-xs text-muted-foreground">{shareText(share)}</span>
-                <Money amount={amount} currency={currency} className="font-medium" />
-              </div>
-              <div aria-hidden className="h-1.5 overflow-hidden rounded-full bg-muted">
-                <div
-                  className="h-full rounded-full"
-                  style={{
-                    // More came back than was spent, or it is of a total made smaller by such a one.
-                    width: `${Math.min(Math.max(share ?? 0, 0), 10_000) / 100}%`,
-                    backgroundColor: key === none ? neutralColor : seriesColor(colour ?? key),
-                  }}
-                />
-              </div>
-            </li>
-          ))}
+        {shown.slice(0, shownCategories).map(({ key, name, amount, share, colour }) => (
+          <li key={key} className="space-y-1">
+            <div className="flex items-baseline gap-2">
+              <Link
+                {...detailLink(groupTarget(state, key, spending.today))}
+                className={`min-w-0 truncate ${cardLink}`}
+              >
+                {name}
+              </Link>
+              <span className="ml-auto text-xs text-muted-foreground">{shareText(share)}</span>
+              <Money amount={amount} currency={currency} className="font-medium" />
+            </div>
+            <div aria-hidden className="h-1.5 overflow-hidden rounded-full bg-muted">
+              <div
+                className="h-full rounded-full"
+                style={{
+                  width: `${whole > 0 ? (Math.max(amount, 0) / whole) * 100 : 0}%`,
+                  backgroundColor: key === none ? neutralColor : seriesColor(colour ?? key),
+                }}
+              />
+            </div>
+          </li>
+        ))}
       </ul>
       <OtherCurrencies amounts={othersIn(spending)} />
     </>
