@@ -264,6 +264,43 @@ describe('one that was deleted for good and added again, twice', () => {
   });
 });
 
+it('stays away by the id of the bank too, when files without ids added it again since', async () => {
+  const { commit, decide } = importCalls(() => ({ app, accountId }));
+  const first = statement([['K1', '2026-03-03', '-5.00', 'CAFE LUNA']]);
+  const other = 'Date,Description,Amount\n2026-03-03,Cafe Luna Toronto,-5.00\n';
+  const purgeIt = async () => {
+    const id = all()[0]?.id ?? '';
+    await remove(id);
+    await purge(id);
+  };
+  const addAgain = async () => {
+    const { id, proposed } = await upload(other);
+    expect(proposed).toMatchObject({ deleted: 1, new: 0 });
+    await decide(id, { action: 'add', rows: { proposal: 'deleted', except: [] } });
+    await commit(id);
+    return id;
+  };
+  await importFile(first);
+  await importFile(other);
+  expect(all()).toHaveLength(1);
+  await purgeIt();
+  const between = await addAgain();
+  await purgeIt();
+  const last = await addAgain();
+
+  await undo(between);
+  // While the last one is here, nothing hides another purchase.
+  expect(db.select().from(importTombstones).all()).toEqual([]);
+  await undo(last);
+  expect(all()).toEqual([]);
+  for (const file of [first, other]) {
+    expect((await upload(file)).proposed).toMatchObject({ deleted: 1, new: 0 });
+  }
+  // All of it is about one purchase.
+  const facts = db.select().from(importTombstones).all();
+  expect(new Set(facts.map(({ rowId }) => rowId)).size).toBe(1);
+});
+
 it('stays away from an own export too, when it was entered by hand', async () => {
   const id = add({ payeeId: addPayee(db, 'Harbour Bakery').id });
   const file = await (await app.request('/api/transactions/export')).text();
