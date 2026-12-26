@@ -131,6 +131,8 @@ device you are on:
 - **iPhone or iPad, in Safari:** tap the menu button beside the address, then Share, then **Add to Home Screen**. Leave
   **Open as Web App** on and tap **Add**. This is how iOS 27 has it.
 - **A computer, in Chrome or Edge:** the same button as on Android.
+- **Another browser:** it may have Install or Add to Home screen in its own menu. Safari on a Mac has File, then Add to
+  Dock.
 
 It needs an address that starts with `https`: see [Password](#password) for how to reach the app from other devices. The
 only other address that will do is `localhost` or `127.0.0.1`, on the machine itself. You may have to sign in once more

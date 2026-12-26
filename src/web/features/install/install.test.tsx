@@ -5,7 +5,7 @@ import { chooseState, isAppleTouch } from './install';
 
 describe('what the page says about installing', () => {
   const nothing = {
-    ...{ isStandalone: false, isSecure: true, isInstalled: false },
+    ...{ isStandalone: false, isSecure: true, isInstalled: false, isRefused: false },
     ...{ hasQuestion: false, isApple: false, canAsk: false },
   };
   it.each([
@@ -15,6 +15,7 @@ describe('what the page says about installing', () => {
     ['ask', { hasQuestion: true, canAsk: true }],
     ['by-hand', { isApple: true }],
     ['not-yet', { canAsk: true }],
+    ['not-now', { canAsk: true, isRefused: true }],
     ['unable', {}],
   ] as const)('is %s', (state, facts) => {
     expect(chooseState({ ...nothing, ...facts })).toBe(state);
@@ -37,33 +38,36 @@ describe('the page', () => {
   });
   afterEach(() => {
     cleanup();
+    Reflect.deleteProperty(navigator, 'standalone');
     vi.unstubAllGlobals();
   });
 
-  const offer = (outcome: 'accepted' | 'dismissed') => {
-    const prompt = vi.fn(async () => {});
+  const open = async () => {
+    openPage('/settings/install', () => null);
+    return within(await screen.findByRole('region', { name: 'On this device' })).getByRole(
+      'status',
+    );
+  };
+  /** The browser lets the page ask. `answer` is what comes of it. */
+  const offer = (answer: 'accepted' | 'dismissed' | 'an error') => {
+    const prompt = vi.fn(async () => {
+      if (answer === 'an error') throw new Error('Not now');
+    });
     const event = new Event('beforeinstallprompt', { cancelable: true });
-    Object.assign(event, { prompt, userChoice: Promise.resolve({ outcome }) });
+    Object.assign(event, { prompt, userChoice: Promise.resolve({ outcome: answer }) });
     act(() => void window.dispatchEvent(event));
     return { prompt, event };
   };
   const button = () => screen.queryByRole('button', { name: 'Install Open Fin' });
 
   it('has a button while the browser lets it ask, and says what came of it', async () => {
-    openPage('/settings/install', () => null);
-    const section = await screen.findByRole('region', { name: 'On this device' });
-    expect(within(section).getByRole('status').textContent).toContain('has not offered');
+    const said = await open();
+    expect(said.textContent).toContain('has not offered');
     expect(button()).toBeNull();
 
-    const refused = offer('dismissed');
-    expect(refused.event.defaultPrevented, 'no bar of the browser').toBe(true);
-    expect(refused.prompt).not.toHaveBeenCalled();
-    fireEvent.click(button() as HTMLElement);
-    await waitFor(() => expect(button()).toBeNull());
-    expect(refused.prompt).toHaveBeenCalledOnce();
-    expect(within(section).getByRole('status').textContent).toContain('has not offered');
-
     const taken = offer('accepted');
+    expect(taken.event.defaultPrevented, 'no bar of the browser').toBe(true);
+    expect(taken.prompt).not.toHaveBeenCalled();
     // Two presses in one moment ask once.
     const pressed = button() as HTMLElement;
     pressed.focus();
@@ -71,7 +75,42 @@ describe('the page', () => {
     fireEvent.click(pressed);
     await waitFor(() => expect(button()).toBeNull());
     expect(taken.prompt).toHaveBeenCalledOnce();
-    expect(within(section).getByRole('status').textContent).toContain('Open Fin is installed');
+    expect(said.textContent).toContain('Open Fin is installed');
     expect(document.activeElement?.textContent).toBe('On this device');
+  });
+
+  it.each(['dismissed', 'an error'] as const)(
+    'takes the button away after %s, until the browser offers it again',
+    async (answer) => {
+      const said = await open();
+      const { prompt } = offer(answer);
+      fireEvent.click(button() as HTMLElement);
+      await waitFor(() => expect(button()).toBeNull());
+      expect(prompt).toHaveBeenCalledOnce();
+      expect(said.textContent).toContain('does not offer to install Open Fin right now');
+      offer('accepted');
+      expect(button()).toBeTruthy();
+    },
+  );
+
+  it('has the button at once when the browser offered it before the page was opened', async () => {
+    offer('accepted');
+    await open();
+    expect(button()).toBeTruthy();
+  });
+
+  it('says that the app is installed when that was done from the menu of the browser', async () => {
+    offer('accepted');
+    const said = await open();
+    act(() => void window.dispatchEvent(new Event('appinstalled')));
+    expect(said.textContent).toContain('Open Fin is installed');
+    expect(button()).toBeNull();
+  });
+
+  it('offers nothing in the app on an iPhone, which says so in its own way', async () => {
+    Object.defineProperty(navigator, 'standalone', { value: true, configurable: true });
+    offer('accepted');
+    expect((await open()).textContent).toContain('You are using the installed app');
+    expect(button()).toBeNull();
   });
 });

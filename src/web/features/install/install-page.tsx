@@ -14,10 +14,12 @@ const texts: Record<InstallState, ReactNode> = {
     'An iPhone or iPad does not let a page do this for you. In Safari it takes three steps:',
   'not-yet':
     'Your browser has not offered to install Open Fin yet. It does so after about half a minute of use, unless the app is installed already. You can also look for “Install” in the menu of the browser.',
+  'not-now':
+    'Your browser does not offer to install Open Fin right now. It may do so again later. You can also look for “Install” in the menu of the browser.',
   insecure:
     'Open Fin can only be installed from an address that starts with https, and this one does not. The README says how to set one up.',
   unable:
-    'This browser cannot install Open Fin. Open this page in Chrome on an Android phone, in Safari on an iPhone or iPad, or in Chrome or Edge on a computer.',
+    'This browser does not let a page install Open Fin. Look for “Install” or “Add to Home screen” in its menu. In Safari on a Mac, choose File, then Add to Dock. If there is nothing like that, open this page in Chrome.',
 };
 
 export function InstallPage() {

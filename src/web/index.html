@@ -10,7 +10,12 @@
     <link rel="manifest" href="/manifest.webmanifest" />
     <!-- iOS prefers this one to the icons of the manifest, and rounds its corners itself. -->
     <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
-    <!-- For when iOS cannot have the manifest: the title above changes with the page. -->
+    <!--
+      For when iOS cannot have the manifest: before version 26 the app would have the bars of the browser,
+      and the title above changes with the page. Chrome warns about the first without the second.
+    -->
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-title" content="Open Fin" />
     <!-- What is around the page has the colour of the bar at its top, --sidebar in app.css. -->
     <meta name="theme-color" content="#dde7e8" data-light="#dde7e8" data-dark="#0b1a21" />

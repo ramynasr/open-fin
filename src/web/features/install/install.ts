@@ -11,10 +11,12 @@ interface Facts {
   isStandalone: boolean;
   isSecure: boolean;
   isInstalled: boolean;
+  /** The question was shown, and nothing was installed. */
+  isRefused: boolean;
   hasQuestion: boolean;
   /** An iPhone or iPad, where no browser lets a page ask. */
   isApple: boolean;
-  /** Whether this browser ever sends the question. */
+  /** Whether this browser ever sends the question. Others may still install it from their menu. */
   canAsk: boolean;
 }
 
@@ -29,6 +31,8 @@ export type InstallState =
   | 'by-hand'
   /** The browser may still let the page ask. */
   | 'not-yet'
+  /** It did, and may again. */
+  | 'not-now'
   | 'insecure'
   | 'unable';
 
@@ -38,6 +42,7 @@ export function chooseState(facts: Facts): InstallState {
   if (facts.isInstalled) return 'installed';
   if (facts.hasQuestion) return 'ask';
   if (facts.isApple) return 'by-hand';
+  if (facts.isRefused) return 'not-now';
   return facts.canAsk ? 'not-yet' : 'unable';
 }
 
@@ -49,29 +54,35 @@ export const isAppleTouch = ({
   /iPhone|iPad|iPod/.test(userAgent) || (/Macintosh/.test(userAgent) && maxTouchPoints > 1);
 
 let question: InstallQuestion | null = null;
-let isInstalled = false;
+let result: 'installed' | 'refused' | null = null;
 const listeners = new Set<() => void>();
 
-function learn(next: { question: InstallQuestion | null; isInstalled: boolean }) {
-  ({ question, isInstalled } = next);
+function learn(nextQuestion: typeof question, nextResult: typeof result) {
+  question = nextQuestion;
+  result = nextResult;
   for (const listener of listeners) listener();
 }
 
 window.addEventListener('beforeinstallprompt', (event) => {
   // Kept for the button. Chrome on Android would otherwise show a bar of its own.
   event.preventDefault();
-  learn({ question: event as InstallQuestion, isInstalled: false });
+  learn(event as InstallQuestion, null);
 });
-window.addEventListener('appinstalled', () => learn({ question: null, isInstalled: true }));
+window.addEventListener('appinstalled', () => learn(null, 'installed'));
 
 /** Shows the question of the browser. It can be shown once; after a no, the browser may send another. */
 export async function askToInstall() {
   const asked = question;
   if (!asked) return;
-  await asked.prompt();
-  const { outcome } = await asked.userChoice;
-  if (outcome === 'accepted') learn({ question: null, isInstalled: true });
-  else if (question === asked) learn({ question: null, isInstalled });
+  let isAccepted = false;
+  try {
+    await asked.prompt();
+    isAccepted = (await asked.userChoice).outcome === 'accepted';
+  } catch {
+    // The browser would not show it, and will not show this one later either.
+  }
+  if (isAccepted) learn(null, 'installed');
+  else if (question === asked) learn(null, 'refused');
 }
 
 function subscribe(listener: () => void) {
@@ -85,7 +96,8 @@ export function useInstallState(): InstallState {
     chooseState({
       isStandalone: isStandalone || ('standalone' in navigator && navigator.standalone === true),
       isSecure: window.isSecureContext,
-      isInstalled,
+      isInstalled: result === 'installed',
+      isRefused: result === 'refused',
       hasQuestion: question !== null,
       isApple: isAppleTouch(navigator),
       canAsk: 'onbeforeinstallprompt' in window,
