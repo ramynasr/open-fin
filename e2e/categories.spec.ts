@@ -201,7 +201,8 @@ test('names that differ only by case or accents are one, and can be merged', asy
     .getByRole('alertdialog', { name: 'Merge Delivery into Dining?' })
     .getByRole('button', { name: 'Merge' })
     .click();
-  await expect(edit).toHaveCount(0);
+  // A dialog can still move the focus as the last thing it does before it is gone.
+  await expect(page.locator('[role$=dialog]')).toHaveCount(0);
   await expect(actions(page, 'Delivery')).toHaveCount(0);
   await expect(actions(page, 'Dining')).toBeFocused();
   await expect(usage(page, 'Dining')).toHaveText(total.toLocaleString('en-CA'));
