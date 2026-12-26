@@ -75,17 +75,54 @@ describe('the tree', () => {
   });
 
   it('moves a category to either end of its list at once', async () => {
-    const changes = open();
-    await act('Crêperies', 'Move to top');
-    await act('Food', 'Move to bottom');
+    const tea = { ...(list[2] as CategoryItem), id: testId(19), name: 'Tea', parentId: food };
+    // Groceries, Crêperies and Tea are under Food, so an end is more than one step away.
+    const changes = openPage('/settings/categories', ({ method }) =>
+      method === 'GET' ? [...list, tea as CategoryItem] : null,
+    );
+    await act('Tea', 'Move to top');
+    await act('Groceries', 'Move to bottom');
     await waitFor(() => expect(changes).toHaveLength(2));
-    expect(changes.map(({ body }) => body)).toEqual([
-      { parentId: food, beforeId: groceries },
-      { parentId: null, beforeId: null },
+    expect(changes.map(({ path, body }) => [path, body])).toEqual([
+      [`/api/categories/${tea.id}/place`, { parentId: food, beforeId: groceries }],
+      [`/api/categories/${groceries}/place`, { parentId: food, beforeId: null }],
     ]);
     fireEvent.click(screen.getByRole('button', { name: 'Actions for Groceries' }));
     const top = await screen.findByRole('menuitem', { name: 'Move to top' });
     expect(top.getAttribute('aria-disabled')).toBe('true');
+  });
+
+  it('forgets a move that was refused, and takes no focus for it later', async () => {
+    let release = () => {};
+    let rows: CategoryItem[] | Promise<CategoryItem[]> = list;
+    openPage('/settings/categories', ({ method, path }) => {
+      if (method === 'GET') return rows;
+      if (path.endsWith('/place')) return refusal(422, 'broken', 'It cannot go there');
+      // By then the order is another one, as if from another tab.
+      const [first, second, third, fourth, ...rest] = list as [
+        ...[CategoryItem, CategoryItem, CategoryItem, CategoryItem],
+        ...CategoryItem[],
+      ];
+      rows = new Promise((resolve) => {
+        release = () => resolve([first, fourth, second, third, ...rest]);
+      });
+      return null;
+    });
+    const isCrepesFirst = () =>
+      Boolean(
+        screen.getByText('Crêperies').compareDocumentPosition(screen.getByText('Groceries')) &
+          Node.DOCUMENT_POSITION_FOLLOWING,
+      );
+    await act('Crêperies', 'Move to top');
+    expect(await screen.findByText('It cannot go there')).toBeTruthy();
+    expect(isCrepesFirst()).toBe(false);
+    await act('Winter', 'Stop hiding');
+    await waitFor(() => expect(rows).toBeInstanceOf(Promise));
+    await waitFor(() => expect(screen.queryByRole('menu')).toBeNull());
+    (document.activeElement as HTMLElement).blur();
+    release();
+    await waitFor(() => expect(isCrepesFirst()).toBe(true));
+    expect(document.activeElement).toBe(document.body);
   });
 
   it('names the saved filters that find nothing after a move', async () => {

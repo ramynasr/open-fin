@@ -211,11 +211,8 @@ export function CategoriesPage() {
             <NoMatches
               noun="category"
               search={search}
-              onClear={() => {
-                handleSearch('');
-                // The button goes away, and the focus would go with it.
-                searchField.current?.focus();
-              }}
+              onClear={() => handleSearch('')}
+              field={searchField}
             />
           )}
           {categoryKinds.map((kind) => (

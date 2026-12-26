@@ -1,11 +1,11 @@
 import { Search } from 'lucide-react';
-import type { Ref } from 'react';
+import type { RefObject } from 'react';
 import { EmptyState } from '@/web/components/states';
 import { Button } from '@/web/components/ui/button';
 import { InputGroup, InputGroupAddon, InputGroupInput } from '@/web/components/ui/input-group';
 
 interface ListSearchProps {
-  ref?: Ref<HTMLInputElement>;
+  ref: RefObject<HTMLInputElement | null>;
   /** What the list has, in small letters: "payees". */
   what: string;
   value: string;
@@ -40,14 +40,29 @@ export const SearchNote = ({ found, of }: { found: number | null; of: string }) 
   </output>
 );
 
+interface NoMatchesProps {
+  /** One of what the list has: "payee". */
+  noun: string;
+  search: string;
+  onClear: () => void;
+  /** The search field, which takes the focus from the button that goes away. */
+  field: RefObject<HTMLInputElement | null>;
+}
+
 /** In place of the list when nothing fits. */
-export const NoMatches = (props: { noun: string; search: string; onClear: () => void }) => (
+export const NoMatches = ({ noun, search, onClear, field }: NoMatchesProps) => (
   <EmptyState
     icon={Search}
-    title={`No ${props.noun} matches “${props.search.trim()}”`}
+    title={`No ${noun} matches “${search.trim()}”`}
     description="Try fewer letters."
     action={
-      <Button variant="outline" onClick={props.onClear}>
+      <Button
+        variant="outline"
+        onClick={() => {
+          onClear();
+          field.current?.focus();
+        }}
+      >
         Clear the search
       </Button>
     }

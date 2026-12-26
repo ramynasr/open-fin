@@ -19,7 +19,7 @@ import { noRows, pruneSelection, type RowSelection } from '@/web/lib/row-selecti
 import { type RecordFeature, type RecordFormProps, useDialogs } from './changes';
 import { DeleteDialog, MergeDialog, nouns, type TargetPickerProps } from './dialogs';
 import { ListSearch, NoMatches } from './list-search';
-import { RowMenu, UsageLink } from './parts';
+import { isFocusFree, RowMenu, UsageLink } from './parts';
 
 interface ListedRecord {
   id: string;
@@ -74,6 +74,7 @@ export function RecordList<T extends ListedRecord>(props: RecordListProps<T>) {
   const { shown, key, open: openDialog, props: dialogProps } = useDialogs<Shown<T>>();
   const list = useRef<HTMLDivElement>(null);
   const table = useRef<DataTableHandle>(null);
+  const searchField = useRef<HTMLInputElement>(null);
   const landing = useRef<Landing | null>(null);
   const noun = nouns[feature];
   const label = feature === 'tags' ? 'Tags' : 'Payees';
@@ -144,10 +145,9 @@ export function RecordList<T extends ListedRecord>(props: RecordListProps<T>) {
     const grid = list.current?.querySelector<HTMLElement>('[role=grid]');
     const row = grid?.querySelector<HTMLElement>(`[data-row="${id}"]`);
     const { activeElement } = document;
-    const isLost = activeElement === document.body || activeElement?.closest('[role$=dialog]');
     const activeId = grid?.querySelector<HTMLElement>('[data-active]')?.dataset.row ?? id;
     const isHere = row?.contains(activeElement) || (activeElement === grid && activeId === id);
-    if (!isLost && !isHere) return;
+    if (!isFocusFree() && !isHere) return;
     if (!grid) return takeFocus(id);
     const target = [id, ...near].find((other) => rows.some((record) => record.id === other));
     if (target) table.current?.showRow(target);
@@ -215,13 +215,19 @@ export function RecordList<T extends ListedRecord>(props: RecordListProps<T>) {
         }
         empty={
           data?.length ? (
-            <NoMatches noun={noun} search={search} onClear={() => setSearch('')} />
+            <NoMatches
+              noun={noun}
+              search={search}
+              onClear={() => setSearch('')}
+              field={searchField}
+            />
           ) : (
             props.empty
           )
         }
         toolbar={
           <ListSearch
+            ref={searchField}
             what={feature}
             value={search}
             onChange={(text) => {
