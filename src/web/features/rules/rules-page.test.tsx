@@ -210,8 +210,8 @@ describe('the list', () => {
     });
     const switches = () =>
       screen.getAllByRole('switch').map((one) => one.getAttribute('aria-checked'));
-    fireEvent.click(await screen.findByRole('switch', { name: 'Late is on' }));
-    fireEvent.click(screen.getByRole('switch', { name: 'Bread is on' }));
+    fireEvent.click(await screen.findByRole('switch', { name: 'Use Late' }));
+    fireEvent.click(screen.getByRole('switch', { name: 'Use Bread' }));
     await waitFor(() => expect(switches()).toEqual(['false', 'true', 'true']));
     for (const count of [1, 2]) {
       await waitFor(() => expect(answers).toHaveLength(count));
@@ -223,7 +223,7 @@ describe('the list', () => {
 
   it('shows the old state of a switch when it is refused', async () => {
     await open({ [`PATCH ${theRule(62)}`]: () => refusal(404, 'not_found', 'No such rule') });
-    fireEvent.click(await screen.findByRole('switch', { name: 'Late is on' }));
+    fireEvent.click(await screen.findByRole('switch', { name: 'Use Late' }));
     expect(await screen.findByText('No such rule')).toBeTruthy();
     expect(row('Late').getByRole('switch').getAttribute('aria-checked')).toBe('false');
   });
@@ -333,11 +333,11 @@ describe('the list', () => {
       return saved;
     });
     const late = () =>
-      screen.getByRole('switch', { name: 'Late is on' }).getAttribute('aria-checked');
+      screen.getByRole('switch', { name: 'Use Late' }).getAttribute('aria-checked');
     fireEvent.keyDown(await screen.findByRole('button', { name: 'Move Bread' }), {
       key: 'ArrowDown',
     });
-    fireEvent.click(screen.getByRole('switch', { name: 'Late is on' }));
+    fireEvent.click(screen.getByRole('switch', { name: 'Use Late' }));
     await waitFor(() => expect(late()).toBe('true'));
     const before = loads;
     for (const count of [1, 2]) {
@@ -351,7 +351,10 @@ describe('the list', () => {
 
   it('turns a rule on, and deletes one', async () => {
     const { changes } = await open();
-    fireEvent.click(await screen.findByRole('switch', { name: 'Late is on' }));
+    // The name says what the switch does, and the state alone whether it is on.
+    expect(await screen.findByRole('switch', { name: 'Use Late', checked: false })).toBeTruthy();
+    expect(screen.getByRole('switch', { name: 'Use Bread', checked: true })).toBeTruthy();
+    fireEvent.click(screen.getByRole('switch', { name: 'Use Late' }));
     await waitFor(() =>
       expect(changes()).toEqual([
         { method: 'PATCH', path: theRule(62), body: { enabled: true, version: 'v62' } },
