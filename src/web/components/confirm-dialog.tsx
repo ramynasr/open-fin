@@ -30,6 +30,8 @@ interface ConfirmFormProps {
   destructive?: boolean;
   /** Locks the button until this name is typed, for actions that cannot be undone. */
   typeToConfirm?: string;
+  /** For when that is a word of the app's and not a name: capitals make no difference. */
+  anyCase?: boolean;
   pending?: boolean;
   onConfirm: () => void;
 }
@@ -64,13 +66,15 @@ function ConfirmForm({
   cancelLabel = 'Cancel',
   destructive = false,
   typeToConfirm,
+  anyCase = false,
   pending = false,
   onConfirm,
   onCancel,
 }: ConfirmFormProps & { open: boolean; onCancel: () => void }) {
   const fieldId = useId();
   const [typed, setTyped] = useState('');
-  const locked = pending || (typeToConfirm !== undefined && typed.trim() !== typeToConfirm.trim());
+  const plain = (text: string) => (anyCase ? text.trim().toLowerCase() : text.trim());
+  const locked = pending || (typeToConfirm !== undefined && plain(typed) !== plain(typeToConfirm));
   return (
     <form
       className="grid grid-cols-1 gap-4"
@@ -94,6 +98,8 @@ function ConfirmForm({
           <Input
             id={fieldId}
             autoComplete="off"
+            autoCapitalize="none"
+            spellCheck={false}
             value={typed}
             onChange={(event) => setTyped(event.target.value)}
           />

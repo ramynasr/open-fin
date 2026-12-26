@@ -54,12 +54,24 @@ export const useCheckBackup = () =>
     },
   });
 
+/** When a restore was done from this page, for as long as it is open. Never asked for: `useRestore` says it. */
+export const restoredQuery = featureQuery({
+  queryKey: ['data', 'restored'],
+  dependsOn: [],
+  queryFn: (): Date | null => null,
+  enabled: false,
+  gcTime: Number.POSITIVE_INFINITY,
+});
+
 /** The answer comes from the restored records, on which `useReplacements` loads every page anew. */
-export const useRestore = () =>
-  useMutation({
+export function useRestore() {
+  const client = useQueryClient();
+  return useMutation({
     mutationFn: (id: string) => send(api.data.restore[':id'].$post({ param: { id } })),
+    onSuccess: () => void client.setQueryData(restoredQuery.queryKey, new Date()),
     onError: (error) => toast.error(error.message),
   });
+}
 
 /** Has the server delete the copy it checked. It would do so by itself before the next one. */
 export const giveUpRestore = () => void send(api.data.restore.$delete()).catch(() => {});

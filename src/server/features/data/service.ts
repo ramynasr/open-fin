@@ -173,7 +173,7 @@ async function check(
 export async function restoreChecked(live: LiveDatabase, id: string) {
   const checked = waiting.get(live);
   if (checked?.id !== id) {
-    return fail(404, 'That backup is no longer ready to be restored. Choose the file again.');
+    return fail(404, 'What you chose is no longer ready to be restored. Choose it again.');
   }
   await live.replaceWith(checked.file, nameForReplaced(live.path), {
     bringAlong: () => bringFiles(live.path, checked.file, filesIn(checked.folder)),
