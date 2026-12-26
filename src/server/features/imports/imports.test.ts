@@ -640,6 +640,66 @@ describe('what the page says before the import', () => {
     expect(accountBalance(db, accountId, '2026-03-05')).toBe(7500);
   });
 
+  describe('when a balance of the bank is known for the last day', () => {
+    const lines = (...rows: string[]) =>
+      ['Date,Description,Amount,Balance', ...rows, ''].join('\n');
+    const alpha = '2026-03-05,ALPHA MART,-5.00,100.00';
+    const later = lines(alpha, '2026-03-05,BETA CAFE,-40.00,60.00');
+    const before = '2026-03-02,DELTA DELI,-1.00,105.00';
+    beforeEach(async () => void (await importFile(lines(before, alpha))));
+
+    it('counts the new rows of that day on top of it', async () => {
+      const { id } = await upload(later);
+      expect(await balanceOf(id)).toEqual([[6000, 6000]]);
+      await decide(id, { action: 'skip', rows: { lines: [3] } });
+      expect(await balanceOf(id)).toEqual([[6000, 10_000]]);
+      const further = later.replace(/\n$/, '\n2026-03-07,GAMMA GYM,-10.00,50.00\n');
+      expect(await balanceOf((await upload(further)).id)).toEqual([[5000, 5000]]);
+    });
+
+    it('counts one that was pending then, whatever its day is', async () => {
+      add({ date: '2026-03-03', amount: -1000, status: 'pending' });
+      const posted = lines('2026-03-04,BETA CAFE,-10.00,95.00', alpha.replace('100.00', '90.00'));
+      const { id, proposed } = await upload(posted);
+      expect(proposed).toMatchObject({ match: 1, duplicate: 1 });
+      expect(await balanceOf(id)).toEqual([[9000, 9000]]);
+    });
+
+    it('counts one that the owner had entered and the bank has only now', async () => {
+      add({ date: '2026-03-05', amount: -4000 });
+      const { id, proposed } = await upload(later);
+      expect(proposed).toMatchObject({ match: 1, duplicate: 1 });
+      expect(await balanceOf(id)).toEqual([[6000, 6000]]);
+    });
+
+    it('does not count one again that is brought back, as the bank had it', async () => {
+      updateTransactions(db, [all()[1]?.id ?? ''], { deletedAt: '2026-04-01T00:00:00Z' }, 'manual');
+      const { id } = await upload(later);
+      await decide(id, { action: 'add', rows: { lines: [2] } });
+      expect((await call<ImportPreview>('GET', `/${id}`)).counts).toMatchObject({ restored: 1 });
+      expect(await balanceOf(id)).toEqual([[6000, 6000]]);
+    });
+
+    it('leaves one that the owner entered as it is', async () => {
+      saveAnchor(db, { accountId, date: '2026-03-05', balance: 10_000, source: 'manual' });
+      expect(await balanceOf((await upload(later)).id)).toEqual([[6000, 10_000]]);
+    });
+
+    it('keeps the difference to show it after the import too', async () => {
+      const { id } = await upload(
+        lines('2026-03-07,BETA CAFE,-40.00,50.00', '2026-03-08,GAMMA GYM,-10.00,40.00'),
+      );
+      const gap = { accountId, date: '2026-03-08', balance: 4000, ledger: 5000 };
+      expect(await commit(id)).toMatchObject({ gaps: [gap] });
+      expect(await call('GET', `/${id}`)).toMatchObject({ gaps: [gap] });
+      const { id: next } = await upload(
+        lines('2026-03-09,DELTA DELI,-1.00,39.00', '2026-03-10,ALPHA MART,-1.00,38.00'),
+      );
+      expect(await commit(next)).toMatchObject({ gaps: [] });
+      expect(await undo(id).then(() => call('GET', `/${id}`))).toMatchObject({ gaps: [] });
+    });
+  });
+
   it('says how many lines the file has, and refuses to skip them all', async () => {
     const { id, fileLines, mapping } = await upload('signed.csv');
     expect(fileLines).toBe(8);
@@ -661,6 +721,12 @@ describe('what the page says before the import', () => {
     const settled = await setUp(id, { answers: [about] });
     expect(openIn(settled)).not.toContain('rows unread');
     expect(settled.linesLeftOut).toBe(2);
+
+    // The question is about the first of these, and nothing else tells of the total.
+    const both = `${header}2026-03-02,ALPHA MART,-5.00\nsoon 5,BETA CAFE,-6.00\n,Total,-11.00\n2026-03-04,GAMMA GYM,-7.00\n`;
+    const mixed = await upload(both);
+    expect(mixed.blockers).toContainEqual({ ...about, lines: [3], rows: 1, waitsFor: [] });
+    expect(mixed.linesLeftOut).toBe(1);
 
     const undated = await setUp(id, { mapping: { ...mapping, date: null } });
     expect(openIn(undated)).toContain('date missing');

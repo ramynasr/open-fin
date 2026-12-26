@@ -255,6 +255,9 @@ function Batches() {
             <div className="min-w-0 flex-1 space-y-1">
               <BatchLink batch={batch} />
               <span className="block text-xs text-muted-foreground">{scopeOf(batch)}</span>
+              <span className="block text-xs text-muted-foreground">
+                {`Read on ${formatMoment(batch.createdAt)}, ${formatTime(batch.createdAt)}`}
+              </span>
               <Result batch={batch} />
             </div>
             {actionOf(batch)}

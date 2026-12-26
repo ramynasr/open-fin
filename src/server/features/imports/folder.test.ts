@@ -22,6 +22,7 @@ import {
   settings,
   transactions,
 } from '../../../db/schema/index.ts';
+import { addDays, addMonths, today } from '../../../shared/dates.ts';
 import type {
   ImportBatch,
   ImportBlocker,
@@ -584,6 +585,30 @@ describe('saving by itself', () => {
       await watch({ autoSave: true });
       expect(await arrive('other.ofx', withBalance('b', '09', '50.01'))).toBe('preview');
       expect(await arrive('same.ofx', withBalance('c', '16', '50.00'))).toBe('committed');
+    });
+
+    it('happens although the records come to something else, which the import then says', async () => {
+      await byHand();
+      await watch({ autoSave: true });
+      const text = file('b', '09').replace(
+        '</STMTRS>',
+        '<LEDGERBAL><BALAMT>50.00<DTASOF>20260309</LEDGERBAL></STMTRS>',
+      );
+      expect(await arrive('lags.ofx', text)).toBe('committed');
+      const [last] = await imports();
+      expect(await call('GET', `/${last?.id}`)).toMatchObject({
+        gaps: [{ accountId: own['0001'], balance: 5000, ledger: -1800 }],
+      });
+    });
+
+    it('does not happen when a row is far ahead', async () => {
+      await byHand();
+      await watch({ autoSave: true });
+      const far = addDays(addMonths(today(), 12), 1);
+      const text = month([['b', far, '-9.00', 'COPPER KITE b']]);
+      expect(await arrive('far.ofx', text)).toBe('preview');
+      const [last] = await imports();
+      expect(await call('GET', `/${last?.id}`)).toMatchObject({ rowsFarAhead: 1 });
     });
 
     it('happens only to a file that is read as that one was', async () => {

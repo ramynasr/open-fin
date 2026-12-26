@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { and, desc, eq } from 'drizzle-orm';
+import { and, desc, eq, isNull } from 'drizzle-orm';
 import type { Db } from '../../../db/client.ts';
 import {
   accounts,
@@ -563,6 +563,31 @@ const readBalances = (db: Db, { balances }: PreviewState): Omit<ImportBalance, '
   balances.map(({ accountId, date, balance }) => ({
     ...{ accountId, date, balance, kept: ownerBalance(db, accountId, date) },
   }));
+
+/** The rows and parts that get the category of the file or of a rule when all is saved. */
+export function categorised(db: Db, rows: ReviewedRow[]): (DraftRow | DraftPart)[] {
+  const matched = rows.flatMap(({ action, verdict }) =>
+    action === 'match' && verdict?.existing ? verdict.existing.id : [],
+  );
+  const isFree = and(isNull(transactions.categoryId), inIds(transactions.id, matched));
+  const free = new Set(
+    db
+      .select()
+      .from(transactions)
+      .where(isFree)
+      .all()
+      .flatMap(({ id, manualFields }) => (manualFields.includes('category') ? [] : id)),
+  );
+  return rows.flatMap(({ row, action, proposal, verdict }) => {
+    const existing = verdict?.existing;
+    if (action === 'match') {
+      const takesIt = existing && free.has(existing.id) && !existing.hasParts && !existing.isLinked;
+      return takesIt ? row : [];
+    }
+    // One that is brought back stays as it was.
+    return action === 'add' && !isRestored(proposal, verdict) ? [row, ...(row.parts ?? [])] : [];
+  });
+}
 
 /** Tags that are to be added: rows that are saved name them, and there are none yet. Each once. */
 export function newTags(db: Db, rows: ReviewedRow[]): string[] {

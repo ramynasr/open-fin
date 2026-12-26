@@ -442,7 +442,7 @@ export function Categories({ changes: { shown, setUp } }: { changes: Changes }) 
               </span>
               <CategoryPicker
                 label={`Category for ${path}`}
-                placeholder={isUnused ? 'Its rows stay out' : 'Will be added'}
+                placeholder={isUnused ? 'Not needed' : 'Will be added'}
                 includeTransfers
                 allowNone
                 value={create ? null : (categoryId ?? none)}

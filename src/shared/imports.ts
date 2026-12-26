@@ -251,7 +251,7 @@ export interface ImportCategory {
   create: boolean;
   /** The path could be added: it has at most three levels. */
   canCreate: boolean;
-  /** It would be added, but all its rows stay out, so it is not. */
+  /** It would be added, but no row takes it, so it is not. */
   isUnused?: true;
 }
 
@@ -497,9 +497,14 @@ export interface UndoPlan {
   /**
    * What becomes of the saved way to read a file that this import taught something. Null when it stays
    * as it is. `name` is null when the owner gave it none, and `nameBefore` is the one it gets back,
-   * when that is another.
+   * when that is another. `losesName` when it has none then.
    */
-  way: { name: string | null; isForgotten: boolean; nameBefore: string | null } | null;
+  way: {
+    name: string | null;
+    isForgotten: boolean;
+    nameBefore: string | null;
+    losesName: boolean;
+  } | null;
   /** Later imports that build on this one, and have to be undone first. */
   blockedBy: { id: string; fileName: string | null; committedAt: string | null }[];
 }
@@ -513,6 +518,8 @@ export interface SavedImport extends ImportBatch {
    * wanted that. 0 while it is in place.
    */
   kept: number;
+  /** Balances of the file that the records did not come to with its rows, while it is in place. */
+  gaps: { accountId: string; date: string; balance: number; ledger: number }[];
 }
 
 export interface ImportProfile {

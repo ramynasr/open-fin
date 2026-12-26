@@ -45,7 +45,6 @@ import {
 } from '../../../shared/imports.ts';
 import { fail } from '../../lib/errors.ts';
 import { inIds } from '../../lib/in-ids.ts';
-import { postedBalance } from '../../lib/ledger.ts';
 import {
   type AccountKinds,
   type Answer,
@@ -66,11 +65,12 @@ import { decode } from './decode.ts';
 import { detectCsv } from './detect.ts';
 import { type Examined, examine, isAboutLeftOut, type Kinds } from './examine.ts';
 import { hideNumbers, routeKey } from './keys.ts';
-import { movementsOf } from './movements.ts';
+import { withLedger } from './movements.ts';
 import { parseOfx } from './ofx.ts';
 import { isOwnExport, ownSource, parseOwn, refuseChangedExport } from './own.ts';
 import type { ParsedSource } from './parsed.ts';
 import {
+  categorised,
   type PreviewState,
   planOf,
   prepare,
@@ -718,8 +718,17 @@ export function viewBatch(db: Db, batch: Listed): ImportBatch {
 
 /** An import that is saved, with what is only of interest when looking at that one. */
 export function viewSaved(db: Db, batch: Batch): SavedImport {
-  const { slowRuleIds = [], kept = 0 } = (batch.changes ?? {}) as Partial<BatchChanges>;
-  return { ...viewBatch(db, batch), slowRuleIds, kept };
+  const {
+    slowRuleIds = [],
+    kept = 0,
+    balances = [],
+  } = (batch.changes ?? {}) as Partial<BatchChanges>;
+  const gaps = balances.flatMap(({ accountId, date, balance, ledger = null }) =>
+    batch.status === 'committed' && ledger !== null && ledger !== balance
+      ? [{ accountId, date, balance, ledger }]
+      : [],
+  );
+  return { ...viewBatch(db, batch), slowRuleIds, kept, gaps };
 }
 
 export function viewPreview(db: Db, batch: Batch): ImportPreview {
@@ -733,13 +742,7 @@ export function viewPreview(db: Db, batch: Batch): ImportPreview {
   const before = db.select().from(importBatches).where(isSameFile).get();
   const rows = review(db, state);
   const { balances, ...summary } = summarise(db, state, rows);
-  const coming = balances.length > 0 ? movementsOf(db, rows) : new Map<string, never>();
-  // A category is only added for rows that come in.
-  const wanted = new Set(
-    rows
-      .filter(({ action }) => action !== 'skip')
-      .flatMap(({ row }) => [row, ...(row.parts ?? [])].map(({ newCategory }) => newCategory)),
-  );
+  const wanted = new Set(categorised(db, rows).map(({ newCategory }) => newCategory));
   const startsAt = eq(accounts.id, state.startAccountId ?? '');
   return {
     ...viewBatch(db, batch),
@@ -754,10 +757,7 @@ export function viewPreview(db: Db, batch: Batch): ImportPreview {
     bank: bank && isReadAs(bank, mapping) ? { name: bank.bank, isVerified: bank.isVerified } : null,
     ...{ linesLeftOut, hasInvestments, balanceDisagrees, slowRuleIds },
     ...summary,
-    balances: balances.map((balance) => {
-      const { accountId, date } = balance;
-      return { ...balance, ledger: postedBalance(db, accountId, date, coming.get(accountId)) };
-    }),
+    balances: withLedger(db, balances, rows),
     importedBefore: before?.committedAt ?? null,
   };
 }
@@ -900,11 +900,12 @@ export function planRelearning(db: Db, profileId: string, batchId: string): Undo
   const others = taught.filter((one) => one.batchId !== batchId);
   const next = learn(others.map(({ lesson }) => lesson));
   const name = nameIn(taught);
-  if (!next) return { name, isForgotten: true, nameBefore: null };
+  if (!next) return { name, isForgotten: true, nameBefore: null, losesName: false };
   const { mapping, answers } = saved;
   if (isDeepStrictEqual(next, { name: saved.name, mapping, answers })) return null;
-  const nameBefore = nameIn(others);
-  return { name, isForgotten: false, nameBefore: nameBefore === name ? null : nameBefore };
+  const left = nameIn(others);
+  const nameBefore = left === name ? null : left;
+  return { name, isForgotten: false, nameBefore, losesName: name !== null && left === null };
 }
 
 /**

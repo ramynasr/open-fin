@@ -3,7 +3,12 @@ import { Link, useNavigate } from '@tanstack/react-router';
 import { ArrowLeft, ArrowRight, SearchX } from 'lucide-react';
 import { type FormEvent, type ReactNode, useId, useRef, useState } from 'react';
 import { filterToParams } from '@/shared/filters';
-import { type ImportPreview, importCommit, type SavedImport } from '@/shared/imports';
+import {
+  type ImportBalance,
+  type ImportPreview,
+  importCommit,
+  type SavedImport,
+} from '@/shared/imports';
 import { Field } from '@/web/components/field';
 import { Money } from '@/web/components/money';
 import { PageShell } from '@/web/components/page-shell';
@@ -213,7 +218,6 @@ function Commit({
   error: Error | null;
 }) {
   const { id, plan, counts, sums, balances, blockers, routes, mapping, mappingFrom } = preview;
-  const accounts = useReference().data?.accounts;
   const [isKept, setIsKept] = useState(false);
   const [name, setName] = useState('');
   const [nameError, setNameError] = useState<string>();
@@ -274,30 +278,13 @@ function Commit({
           </Total>
         )}
       </dl>
-      {balances.map(({ accountId, date, balance, kept, ledger }) => {
-        const account = accounts?.find((item) => item.id === accountId);
-        if (!account) return null;
-        return (
-          <p key={`${accountId} ${date}`}>
-            {account.name} held <Money amount={balance} currency={account.currency} /> on{' '}
-            {formatDate(date)}, says the file.{' '}
-            {ledger === balance && 'With these rows your records come to the same. '}
-            {ledger !== null && ledger !== balance && (
-              <>
-                With these rows your records come to{' '}
-                <Money amount={ledger} currency={account.currency} />, a difference of{' '}
-                <Money
-                  amount={Math.abs(balance - ledger)}
-                  currency={account.currency}
-                  className="font-medium"
-                />
-                .{' '}
-              </>
-            )}
-            {kept ? 'Your own balance for that day stays.' : 'Its balance will follow the file.'}
-          </p>
-        );
-      })}
+      {balances.map((balance) => (
+        <BalanceText key={`${balance.accountId} ${balance.date}`} {...balance} verb="come">
+          {balance.kept
+            ? 'Your own balance for that day stays.'
+            : 'Its balance will follow the file.'}
+        </BalanceText>
+      ))}
       <form className="space-y-3" noValidate onSubmit={submit}>
         {mapping && mapping.format !== 'open-fin' && mappingFrom !== 'profile' && (
           <div className="space-y-2">
@@ -388,6 +375,34 @@ function Commit({
   );
 }
 
+/** A balance in the file, next to what the records come to on that day. */
+function BalanceText({
+  accountId,
+  date,
+  balance,
+  ledger,
+  verb,
+  children,
+}: Omit<ImportBalance, 'kept'> & { verb: 'come' | 'came'; children?: ReactNode }) {
+  const account = useReference().data?.accounts.find(({ id }) => id === accountId);
+  if (!account) return null;
+  const { currency } = account;
+  return (
+    <p>
+      {account.name} held <Money amount={balance} currency={currency} /> on {formatDate(date)}, says
+      the file. {ledger === balance && `With these rows your records ${verb} to the same. `}
+      {ledger !== null && ledger !== balance && (
+        <>
+          With these rows your records {verb} to <Money amount={ledger} currency={currency} />, a
+          difference of{' '}
+          <Money amount={Math.abs(balance - ledger)} currency={currency} className="font-medium" />.{' '}
+        </>
+      )}
+      {children}
+    </p>
+  );
+}
+
 const Total = ({
   label,
   count,
@@ -438,6 +453,9 @@ function Finished({ batch }: { batch: SavedImport }) {
               : `What it added is gone${kept > 0 ? `, apart from ${plural(kept, 'transaction')} you had changed and chose to keep` : ''}. You can import the file again.`}
         </p>
         {isIn && slow && <p>{slow}</p>}
+        {batch.gaps.map((gap) => (
+          <BalanceText key={`${gap.accountId} ${gap.date}`} {...gap} verb="came" />
+        ))}
         <div className="flex flex-wrap gap-2">
           {isIn &&
             accounts

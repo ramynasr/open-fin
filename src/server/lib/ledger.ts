@@ -361,16 +361,26 @@ export type Movement = Pick<
   'date' | 'amount' | 'status' | 'clearedAt'
 >;
 
+/** One that is not saved yet. */
+export interface Coming extends Movement {
+  /**
+   * The bank had not posted it at its last balance before: `sameDay` when that can only be so if they are
+   * of one day, as an older row is probably in that balance, and `any` when it is so whatever the day.
+   */
+  isNew?: 'sameDay' | 'any';
+}
+
 /**
  * What an account held at the end of a day without what was pending then, which is how a bank counts.
- * `coming` are movements that are not saved yet. Null for an account without any records, and for a day
- * before the first.
+ * `coming` counts too. A balance of the bank is of some moment in its day, so what the bank posted later
+ * goes on top; one of the owner holds the whole day. Null for an account without any records, and for a
+ * day before the first.
  */
 export function postedBalance(
   db: Db,
   account: string,
   day: string,
-  coming: Movement[] = [],
+  coming: Coming[] = [],
 ): number | null {
   const isOwn = and(
     eq(transactions.accountId, account),
@@ -389,7 +399,16 @@ export function postedBalance(
   const all = [...saved, ...coming];
   const pending = runningTotal(all.flatMap(whilePending));
   const held = follow(known, runningTotal(all), pending).on(day);
-  return held === null ? null : held - totalOn(pending, day);
+  if (held === null) return null;
+  const last = latest(known, day);
+  const isOnTop = (one: Coming) => {
+    if (!last || one.status === 'pending' || !one.isNew) return false;
+    if (last.source !== 'import' && last.source !== 'sync') return false;
+    const posted = one.clearedAt && one.clearedAt > one.date ? one.clearedAt : one.date;
+    return one.isNew === 'any' ? posted <= last.date : posted === last.date;
+  };
+  const onTop = coming.filter(isOnTop).reduce((sum, one) => sum + one.amount, 0);
+  return held - totalOn(pending, day) + onTop;
 }
 
 /** The balance of one account at the end of each day given; see `readBalances`. */

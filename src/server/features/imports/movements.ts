@@ -1,7 +1,7 @@
 import type { Db } from '../../../db/client.ts';
 import { transactions } from '../../../db/schema/index.ts';
 import { inIds } from '../../lib/in-ids.ts';
-import type { Movement } from '../../lib/ledger.ts';
+import { type Coming, postedBalance } from '../../lib/ledger.ts';
 import type { TransactionChanges } from '../../lib/transactions.ts';
 import type { Stored } from './dedupe.ts';
 import { type DraftRow, isRestored, type ReviewedRow } from './pipeline.ts';
@@ -46,7 +46,7 @@ export const clearedLater = ({ draft, clearedAt }: DraftRow): string | null =>
   draft?.status === 'cleared' && clearedAt && clearedAt > draft.date ? clearedAt : null;
 
 /** What saving these rows does to the balance of each account. */
-export function movementsOf(db: Db, rows: ReviewedRow[]): Map<string, Movement[]> {
+function movementsOf(db: Db, rows: ReviewedRow[]): Map<string, Coming[]> {
   const taken = rows.filter(({ action }) => action !== 'skip');
   const ids = taken.flatMap(({ verdict }) => verdict?.existing?.id ?? []);
   const isOne = inIds(transactions.id, ids);
@@ -60,10 +60,12 @@ export function movementsOf(db: Db, rows: ReviewedRow[]): Map<string, Movement[]
   );
   const moved = taken.flatMap(({ row, action, proposal, verdict }) => {
     const before = stored.get(verdict?.existing?.id ?? '');
-    const of = (accountId: string, ...own: Movement[]) => own.map((one) => ({ accountId, one }));
+    const of = (accountId: string, ...own: Coming[]) => own.map((one) => ({ accountId, one }));
     if (action === 'match') {
       if (!before || !verdict?.existing) return [];
-      const after = { ...before, ...changesOf(row, before, verdict.existing, {}) };
+      const after: Coming = { ...before, ...changesOf(row, before, verdict.existing, {}) };
+      if (before.status === 'pending') after.isNew = 'any';
+      else if (verdict.existing.byHand) after.isNew = 'sameDay';
       // It counts as it was already, so that is taken off.
       return of(before.accountId, { ...before, amount: -before.amount }, after);
     }
@@ -71,7 +73,10 @@ export function movementsOf(db: Db, rows: ReviewedRow[]): Map<string, Movement[]
     const { draft } = row;
     if (!draft) return [];
     const { date, amount, status } = draft;
-    return of(row.accountId, { date, amount, status, clearedAt: clearedLater(row) });
+    const one: Coming = { date, amount, status, clearedAt: clearedLater(row) };
+    // The bank had one that was deleted for good.
+    const isBack = verdict?.tombstone && !verdict.notes.includes('id_reused');
+    return of(row.accountId, isBack ? one : { ...one, isNew: 'sameDay' });
   });
   return new Map(
     [...Map.groupBy(moved, ({ accountId }) => accountId)].map(([id, own]) => [
@@ -79,4 +84,18 @@ export function movementsOf(db: Db, rows: ReviewedRow[]): Map<string, Movement[]
       own.map(({ one }) => one),
     ]),
   );
+}
+
+/** These balances of a file, each with what the records come to on its day once the rows are saved. */
+export function withLedger<T extends { accountId: string; date: string }>(
+  db: Db,
+  balances: T[],
+  rows: ReviewedRow[],
+): (T & { ledger: number | null })[] {
+  if (balances.length === 0) return [];
+  const coming = movementsOf(db, rows);
+  return balances.map((balance) => {
+    const { accountId, date } = balance;
+    return { ...balance, ledger: postedBalance(db, accountId, date, coming.get(accountId)) };
+  });
 }

@@ -30,7 +30,7 @@ const batch: SavedImport = {
   ...{ id: testId(90), status: 'committed', source: 'file', fileName: 'march.csv', counts },
   ...{ accountIds: [testId(1)], firstDate: '2026-03-02', lastDate: '2026-03-16' },
   ...{ createdAt: '2026-03-20T15:00:00.000Z', committedAt: '2026-03-20T15:01:00.000Z' },
-  ...{ undoneAt: null, slowRuleIds: [], kept: 0 },
+  ...{ undoneAt: null, slowRuleIds: [], kept: 0, gaps: [] },
 };
 const mapping: CsvMapping = {
   ...{ format: 'csv', delimiter: ',', skipRows: 0, hasHeader: true, date: 0, dateOrder: 'YMD' },
@@ -297,7 +297,7 @@ describe('a waiting import', () => {
     const kites = await screen.findByRole('combobox', { name: /^Category for Kites/ });
     expect(kites.textContent).toContain('Will be added');
     const boats = screen.getByRole('combobox', { name: /^Category for Boats/ });
-    expect(boats.textContent).toContain('Its rows stay out');
+    expect(boats.textContent).toContain('Not needed');
   });
 
   it('of an export of this app has nothing to set up, and says which rows are split', async () => {
@@ -1158,6 +1158,17 @@ describe('undoing', () => {
     await waitFor(() => expect(body(changes)).toEqual({ edited: 'remove', expect: 'edited 0' }));
   });
 
+  it('still says what the records did not come to, which nobody may have seen before', async () => {
+    const gap = { accountId: testId(1), date: '2026-03-16', balance: 507_873, ledger: 607_873 };
+    open({ ...batch, source: 'folder', gaps: [gap] });
+    const panel = await screen.findByRole('region', { name: 'Imported on Mar 20, 2026' });
+    await waitFor(() =>
+      expect(panel.textContent).toContain(
+        'Everyday held $5,078.73 on Mar 16, 2026, says the file. With these rows your records came to $6,078.73, a difference of $1,000.00.',
+      ),
+    );
+  });
+
   it('names the entries of goals that would lose their link', async () => {
     let goalEntries = { withdrawals: 1, contributions: 0 };
     open(batch, ({ path, method }) =>
@@ -1175,19 +1186,23 @@ describe('undoing', () => {
 
   it.each([
     [
-      { name: 'Wrong', isForgotten: false, nameBefore: 'Right' },
+      { name: 'Wrong', isForgotten: false, nameBefore: 'Right', losesName: false },
       'The saved way “Wrong” to read a file will lose what this import taught it, and be called “Right” again.',
     ],
     [
-      { name: 'Right', isForgotten: false, nameBefore: null },
+      { name: 'Mine', isForgotten: false, nameBefore: null, losesName: true },
+      'The saved way “Mine” to read a file will lose its name and what this import taught it.',
+    ],
+    [
+      { name: 'Right', isForgotten: false, nameBefore: null, losesName: false },
       'The saved way “Right” to read a file will lose what this import taught it.',
     ],
     [
-      { name: 'Right', isForgotten: true, nameBefore: null },
+      { name: 'Right', isForgotten: true, nameBefore: null, losesName: false },
       'The saved way “Right” to read a file will be forgotten.',
     ],
     [
-      { name: null, isForgotten: true, nameBefore: null },
+      { name: null, isForgotten: true, nameBefore: null, losesName: false },
       'The saved way to read files like this one will be forgotten.',
     ],
   ])('says what becomes of the saved way to read a file: %o', async (way, text) => {
@@ -1317,6 +1332,17 @@ describe('the list of imports', () => {
     expect((await screen.findByText('Mar 20, 2026')).parentElement?.textContent).toMatch(
       /^Mar 20, 2026\s*3:05\sp\.m\.$/,
     );
+  });
+
+  it('shows the day and time on a phone too', async () => {
+    vi.stubGlobal('matchMedia', () => ({
+      matches: true,
+      addEventListener: () => {},
+      removeEventListener: () => {},
+    }));
+    const createdAt = new Date(2026, 2, 20, 15, 5).toISOString();
+    openList({ items: [{ ...batch, createdAt }], nextCursor: null });
+    expect(await screen.findByText(/^Read on Mar 20, 2026, 3:05\sp\.m\.$/)).toBeTruthy();
   });
 
   it('shows the day it is for the owner, not the one in the time', async () => {

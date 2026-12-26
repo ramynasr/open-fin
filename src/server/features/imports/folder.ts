@@ -501,7 +501,10 @@ function readByHand(db: Db) {
  * Whether nothing is left to ask or to look at: the owner agreed to the way it is read before, or it
  * was checked with real files, or it is an OFX file of the same bank and read as the last one that the
  * owner saved for the account; every account is known by its number; and there is nothing that the
- * page of the import would point out.
+ * page of the import would point out, with one exception. A gap between the balance of the file and
+ * what the records come to does not hold a file, or records that lag behind the bank would hold every
+ * later one too. The saved import still shows it. Of balances, only these hold a file: one that is not
+ * the owner's own for that day, one that is not used, and ones that disagree with the amounts.
  */
 export function isClear(db: Db, preview: ImportPreview): boolean {
   const { mapping, mappingFrom, bank, routes, categories, proposed } = preview;

@@ -546,7 +546,21 @@ test('what does not fit is said before the import, and ways without a name can b
   await agreeToAll(page);
   await page.getByRole('button', { name: 'Import 7 transactions' }).click();
   await expect(page.getByText('7 added.')).toBeVisible();
+  await expect(page.getByText(/your records came to \$5,278\.73, a difference of/)).toBeVisible();
+  expect(await overflowOf(page)).toBe(0);
   await balanceIs(page, url, name, '$5,078.73');
+
+  // What the bank posted later that day explains all of its new balance.
+  const signed = await readFile('fixtures/imports/signed.csv', 'utf8');
+  const evening = `${signed.trimEnd()}\n2026-03-16,GRANITE GYM,-40.00,5038.73\n`;
+  await openAccount(page, name);
+  await page.getByRole('link', { name: 'Import' }).last().click();
+  await page.getByLabel('Statement file').setInputFiles({
+    ...{ name: 'evening.csv', mimeType: 'text/csv', buffer: Buffer.from(evening) },
+  });
+  await expect(
+    page.getByText(/held \$5,038\.73 on .* your records come to the same\./),
+  ).toBeVisible();
 
   const lines = ['When,What,How much', '2026-04-03,LANTERN BOOKS,-12.50'];
   lines.push(`${addDays(today(), 500)},GRANITE GYM,-45.00`);

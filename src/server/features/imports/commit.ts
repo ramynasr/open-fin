@@ -32,11 +32,12 @@ import { dropStaleLinks } from '../transactions/links.ts';
 import { keyOf, occurrenceOf, type Stored } from './dedupe.ts';
 import { routeKey } from './keys.ts';
 import { contentSource, hasContent, removedRow } from './known.ts';
-import { changesOf, clearedLater } from './movements.ts';
+import { changesOf, clearedLater, withLedger } from './movements.ts';
 import { payeeFinder, splitPath } from './names.ts';
 import { ownSource } from './own.ts';
 import { linkSides } from './own-transfers.ts';
 import {
+  categorised,
   countRows,
   type DraftPart,
   type DraftRow,
@@ -80,6 +81,8 @@ export interface BatchChanges {
     accountId: string;
     date: string;
     balance: number;
+    /** See `ImportBalance`. Missing in an import from before it was kept. */
+    ledger?: number | null;
     before: { balance: number; source: 'import' | 'sync' } | null;
   }[];
   /** The last day of each account in the source. */
@@ -157,28 +160,15 @@ function save(db: Db, batchId: string, { check, profileName, isByHand = false }:
     return existing ? [{ ...reviewed, existing }] : [];
   });
   const [earlier, earlierTags] = [readRows(db, matches), readTags(db, matches)];
-  const canFill = ({ existing }: Match, field: 'payee' | 'category') => {
-    const row = earlier.get(existing.id);
-    const isFree = row && !row.manualFields.includes(field);
-    if (field === 'payee') return isFree && row.payeeId === null;
-    return isFree && row.categoryId === null && !existing.hasParts && !existing.isLinked;
-  };
-  const { created, payeeIdOf, categoryIdOf, tagIdsOf } = addRecords(
-    db,
-    [
-      ...rows
-        .filter(({ action }) => action === 'add')
-        .flatMap(({ row }) => [row, ...(row.parts ?? [])]),
-      ...matches.filter((match) => canFill(match, 'category')).map(({ row }) => row),
-    ],
-    rows,
-    { createdAt: committedAt, isOwn: state.idSource === ownSource },
-  );
+  const { created, payeeIdOf, categoryIdOf, tagIdsOf } = addRecords(db, rows, {
+    createdAt: committedAt,
+    isOwn: state.idSource === ownSource,
+  });
 
   const changes: BatchChanges = {
     ...{ matched: [], restored: [], externalIds: [], given: [], unburied: [], created },
     slowRuleIds: state.slowRuleIds,
-    balances: saveBalances(db, state, source),
+    balances: saveBalances(db, state, rows, source),
     reached: saveProgress(db, state),
     keys: saveKeys(db, state),
     profile: saveProfile(db, state, { name: profileName, fileName: batch.fileName }),
@@ -216,7 +206,8 @@ function save(db: Db, batchId: string, { check, profileName, isByHand = false }:
     const content = hasKey(existing, key) ? null : nextOccurrence(key);
     const details = {
       ...{ notes: row.draft?.notes, checkNumber: row.draft?.checkNumber },
-      payeeId: canFill(match, 'payee') ? payeeIdOf(row) : null,
+      payeeId:
+        before.payeeId === null && !before.manualFields.includes('payee') ? payeeIdOf(row) : null,
     };
     const facts = changesOf(row, before, existing, details);
     const print = isFirstKey && content && { fingerprint: content };
@@ -446,7 +437,6 @@ function compare(
  */
 function addRecords(
   db: Db,
-  categorised: { newCategory: string | null; amount: number | null }[],
   rows: ReviewedRow[],
   { createdAt, isOwn }: { createdAt: string; isOwn: boolean },
 ) {
@@ -470,7 +460,7 @@ function addRecords(
   };
 
   const categoryIds = new Map<string | null, string>();
-  for (const [path, same] of Map.groupBy(categorised, ({ newCategory }) => newCategory)) {
+  for (const [path, same] of Map.groupBy(categorised(db, rows), ({ newCategory }) => newCategory)) {
     if (path === null) continue;
     const total = same.reduce((sum, { amount }) => sum + (amount ?? 0), 0);
     categoryIds.set(path, addCategory(db, path, total, createdAt, created.categories));
@@ -513,8 +503,14 @@ function addCategory(db: Db, path: string, total: number, createdAt: string, cre
 }
 
 /** Keeps the balances of the bank, except on a day the owner gave one for. */
-function saveBalances(db: Db, state: PreviewState, source: 'import' | 'sync') {
-  return state.balances.flatMap(({ accountId, date, balance }): BatchChanges['balances'] => {
+function saveBalances(
+  db: Db,
+  state: PreviewState,
+  rows: ReviewedRow[],
+  source: 'import' | 'sync',
+): BatchChanges['balances'] {
+  // Worked out before any is saved, as the records follow it then.
+  return withLedger(db, state.balances, rows).flatMap(({ accountId, date, balance, ledger }) => {
     if (ownerBalance(db, accountId, date)) return [];
     const isDay = and(eq(anchors.accountId, accountId), eq(anchors.date, date));
     const old = db.select().from(anchors).where(isDay).get();
@@ -523,7 +519,7 @@ function saveBalances(db: Db, state: PreviewState, source: 'import' | 'sync') {
       source: old.source === 'sync' ? ('sync' as const) : ('import' as const),
     };
     saveAnchor(db, { accountId, date, balance, source });
-    return [{ accountId, date, balance, before: before ?? null }];
+    return [{ accountId, date, balance, ledger, before: before ?? null }];
   });
 }
 

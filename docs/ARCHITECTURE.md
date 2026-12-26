@@ -1105,8 +1105,13 @@ one to `createFromFile`. It looks rather than wait to be told, because a network
   the file gives every account by a number that is known for it, as two banks can both have an account
   called "Chequing"; a CSV file ends with a whole line, as a copy can stop within an amount; and there
   is nothing that the page would point out, such as a row that cannot be read, a match, a balance that is
-  not the owner's own for that day, a remark on a row, or a category or tag that is not here. A match only says that two rows are probably the same, so
-  somebody has to look.
+  not the owner's own for that day, a remark on a row, or a category or tag that is not here. A match only
+  says that two rows are probably the same, so somebody has to look.
+- One thing that the page points out does not hold a file: a gap between its balance and what the records
+  come to (`ledger`, below). The preview shows it to a person who imports by hand. In the folder, records
+  that lag behind the bank would otherwise hold every later file. Of balances, only these hold one: a
+  balance that is not the owner's own for that day, one that is not used (`balancesLeftOut`), and ones that
+  disagree with the amounts in the file. The saved import still shows the gap (`gaps`).
 - Files stay where they are. When the owner wants that, an imported one is moved to `Imported` in the
   folder, under a name that is free. Links are followed neither to files nor to that folder.
 - When the owner stops watching, the choices to save by itself and to move files are off again for the
@@ -1135,8 +1140,11 @@ the preview until someone chooses another one.
   that, so it can leave out what is on hold or add a credit limit.
 - `ledger` in a balance of the preview is what the records come to on its day with the rows that come in
   (`movementsOf`), without pending money. So the gap that the page shows is one that these rows do not
-  explain. The balance hides it once it is saved, because the account follows it. `ledger` is no part of
-  `plan`: a transaction added elsewhere changes it, and does not change what the import does.
+  explain. A balance of the bank from before is of some moment in its day, so these count on top of it:
+  new rows of that same day, and a match that was still pending then, whatever its day is. A balance that
+  the owner entered holds the whole day. The account hides the gap once the balance is saved, so the import
+  keeps `ledger` in its changes. It is no part of `plan`: a transaction added elsewhere changes it, and
+  does not change what the import does.
 - A row dated more than a year from now has the note `far_ahead`, and `rowsFarAhead` counts those that come
   in. It is only a remark, but one that the watched folder waits for.
 - The days of a saved import, `firstDate` and `lastDate`, are those of the rows that it added. One that

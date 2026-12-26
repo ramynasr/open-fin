@@ -627,6 +627,15 @@ it('says which of its categories are added, and that none is for rows that stay 
   expect(renamed.counts).toMatchObject({ added: 0, duplicate: 1 });
   expect(renamed.categories).toMatchObject([{ categoryId: null, create: true, isUnused: true }]);
 
+  // A match that has a category keeps it, so the one in the file is not added.
+  const matching = server();
+  const own = addAccount(matching.db, { name: 'Plover' }).id;
+  const groceries = addCategory(matching.db, 'Groceries').id;
+  addTransaction(matching.db, { accountId: own, amount: -500, categoryId: groceries });
+  const matched = await send(matching, file);
+  expect(matched.counts).toMatchObject({ added: 0, matched: 1 });
+  expect(matched.categories).toMatchObject([{ create: true, isUnused: true }]);
+
   const elsewhere = server();
   addAccount(elsewhere.db, { name: 'Plover' });
   const added = await send(elsewhere, file);
