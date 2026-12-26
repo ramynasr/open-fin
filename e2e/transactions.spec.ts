@@ -2,9 +2,9 @@ import type { Page } from '@playwright/test';
 import { setOpeningBalance } from '../src/server/lib/anchors';
 import { accountBalance } from '../src/server/lib/ledger';
 import { addAccount, addPayee, addTransaction } from '../src/server/lib/testing';
-import { addMonths, today } from '../src/shared/dates';
+import { addDays, addMonths, today } from '../src/shared/dates';
 import { formatMoney } from '../src/shared/money';
-import { changeDatabase, expectNoSidewaysScroll, withDatabase } from './register';
+import { changeDatabase, expectNoSidewaysScroll, tabTo, withDatabase } from './register';
 import { expect, test } from './test';
 
 const rows = (page: Page) => page.locator('tr[data-row]');
@@ -192,6 +192,107 @@ test('what was deleted waits in the bin, to be restored or deleted for good', as
   await page.getByRole('combobox', { name: 'Search transactions' }).fill('marigold');
   await expect(row(page, 'Marigold Books')).toContainText('-$123.00');
   await expect(totals(page)).toContainText('1 transaction');
+});
+
+test('the bin is worked by key, and the focus stays with what is left', async ({
+  page,
+  freshApp,
+}) => {
+  test.skip(isPhone(), 'Its cards have no headings to stop at.');
+  changeDatabase(freshApp.databasePath, (db) => {
+    const accountId = addAccount(db, { name: 'Marigold Account' }).id;
+    // The last deleted comes first.
+    for (const [index, name] of ['Aster', 'Birch', 'Clover', 'Daisy', 'Elder', 'Fern'].entries()) {
+      const deletedAt = `${addDays(today(), -index)}T12:00:00.000Z`;
+      addTransaction(db, { accountId, amount: -100, payeeId: addPayee(db, name).id, deletedAt });
+    }
+  });
+  await page.goto(`${freshApp.url}/transactions/deleted`);
+  await expect(rows(page)).toHaveCount(6);
+  const grid = page.getByRole('grid', { name: 'Deleted transactions' });
+  const focused = page.locator(':focus');
+  const press = async (...keys: string[]) => {
+    for (const key of keys) await page.keyboard.press(key);
+  };
+  const expectActive = (name: string) => expect(row(page, name)).toHaveAttribute('data-active');
+
+  const stops = [
+    page.getByRole('link', { name: 'All transactions' }),
+    page.getByRole('button', { name: 'Empty the bin…' }),
+    grid,
+    page.getByRole('checkbox', { name: 'Select all loaded rows' }),
+    ...['Date', 'Payee', 'Amount', 'Account', 'Deleted'].map((name) =>
+      grid.getByRole('button', { name, exact: true }),
+    ),
+  ];
+  await page.locator('main').focus();
+  for (const stop of stops) {
+    await press('Tab');
+    await expect(stop).toBeFocused();
+  }
+  await press('Tab');
+  await expect(page.locator('main').locator(':focus'), 'no row is a stop').toHaveCount(0);
+
+  await grid.focus();
+  await press('ArrowDown', 'ArrowDown');
+  await expectActive('Clover');
+  const question = page.getByRole('alertdialog', { name: 'Delete Clover for good?' });
+  const askAbout = async () => {
+    await press('m');
+    await expect(page.getByRole('menuitem', { name: 'Restore' })).toBeFocused();
+    await press('End', 'Enter');
+    await expect(question.getByRole('button', { name: 'Cancel' })).toBeFocused();
+  };
+  await askAbout();
+  await press('Escape');
+  await expect(question).toHaveCount(0);
+  await expect(grid).toBeFocused();
+  await expectActive('Clover');
+  await askAbout();
+  await press('Tab');
+  await expect(focused).toHaveText('Delete for good');
+  await press('Enter');
+  await expect(rows(page)).toHaveCount(5);
+  await expect(question).toHaveCount(0);
+  await expect(grid).toBeFocused();
+  // The keys go on from the rows in view.
+  await expectActive('Aster');
+
+  await press('m');
+  await expect(page.getByRole('menuitem', { name: 'Restore' })).toBeFocused();
+  await press('Enter');
+  await expect(rows(page)).toHaveCount(4);
+  await expect(grid).toBeFocused();
+  await expectActive('Birch');
+
+  // The buttons for a selection go along with its rows.
+  await press('Space', 'ArrowDown', 'Space');
+  await tabTo(page, page.getByRole('button', { name: 'Restore', exact: true }));
+  await press('Enter');
+  await expect(rows(page)).toHaveCount(2);
+  await expect(grid).toBeFocused();
+  await expectActive('Elder');
+  await press('Space');
+  const purge = page.getByRole('button', { name: 'Delete for good…', exact: true });
+  await tabTo(page, purge);
+  await press('Enter');
+  await expect(focused).toHaveText('Cancel');
+  await press('Escape');
+  await expect(page.getByRole('alertdialog')).toHaveCount(0);
+  await expect(purge).toBeFocused();
+  await press('Enter');
+  await expect(focused).toHaveText('Cancel');
+  await press('Tab', 'Enter');
+  await expect(rows(page)).toHaveCount(1);
+  await expect(page.getByRole('alertdialog')).toHaveCount(0);
+  await expect(grid).toBeFocused();
+
+  // Without a table, what is around it has the focus.
+  await press('m');
+  await expect(page.getByRole('menuitem', { name: 'Restore' })).toBeFocused();
+  await press('Enter');
+  await expect(page.getByRole('heading', { name: 'The bin is empty' })).toBeVisible();
+  await expect(page.getByRole('region', { name: 'The bin' })).toBeFocused();
 });
 
 test('every row can be scrolled to, and few are drawn at once', async ({ page, app }) => {
