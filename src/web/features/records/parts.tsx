@@ -68,6 +68,12 @@ export function describeUsage(usage: Usage): string {
   return parts.length > 0 ? `Used by ${list.format(parts)}.` : 'Nothing uses it.';
 }
 
+/** Whether nothing has the focus that the owner put there: what had it is gone, or fading out. */
+export function isFocusFree() {
+  const { activeElement } = document;
+  return activeElement === document.body || Boolean(activeElement?.closest('[role$=dialog]'));
+}
+
 const IsBusy = createContext(false);
 
 /** The button at the end of a row, with what can be done to its record: a `RowAction` for each. */
@@ -88,7 +94,7 @@ export function RowMenu({
   shortcut?: string;
   /**
    * Takes the focus once this is true, or as the row appears, when the row that had it is gone. For
-   * a record that was put elsewhere, or that others were merged into.
+   * a record that is new or was put elsewhere, or that others were merged into.
    */
   autoFocus?: boolean;
   /** `autoFocus` has done its work. Make it false, or the row takes the focus when it is back later. */
@@ -100,12 +106,17 @@ export function RowMenu({
   children: ReactNode;
 }) {
   const button = useRef<HTMLButtonElement>(null);
+  const menu = useRef<HTMLElement>(null);
   // The focus was lost with the old row, or is still in the dialog that changed it, which is fading
   // out. When the owner unfolds this row later, it is on something else in the page.
   const takeFocus = useEffectEvent(() => {
     const { activeElement } = document;
-    if (activeElement === document.body || activeElement?.closest('[role$=dialog]')) {
+    // Its own menu may have moved the row, and gives the focus back here once it has faded out.
+    const isOwn = activeElement === button.current || menu.current?.contains(activeElement);
+    if (isOwn || isFocusFree()) {
       button.current?.focus();
+      // The one that has the focus already does not come into view with it.
+      button.current?.scrollIntoView({ block: 'nearest' });
     }
     onAutoFocus?.();
   });
@@ -119,7 +130,6 @@ export function RowMenu({
     const table = button.current?.closest('table') ?? null;
     openedFrom.current = document.activeElement === table ? table : null;
   };
-  const menu = useRef<HTMLElement>(null);
   /**
    * Only while nothing else has the focus: the menu fades out, and by the time it is gone a dialog
    * that it opened may have it, or the menu of another row, which would close without it.
@@ -139,7 +149,8 @@ export function RowMenu({
             ref={button}
             variant="ghost"
             size="icon"
-            className="max-md:size-10"
+            // Clear of the top bar, which stays in place on narrow screens.
+            className="max-md:size-10 max-md:scroll-mt-14"
             aria-label={`Actions for ${name}`}
             {...(shortcut && {
               onClick: noteOpener,

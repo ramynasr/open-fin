@@ -67,12 +67,15 @@ function tellPlan(items: WidenedItem[]) {
 }
 
 /** Sends a change to a category, tag or payee: `change.mutate(() => send(…))`. */
-export function useRecordChange(feature: RecordFeature, onDone?: () => void) {
+export function useRecordChange<Answer = unknown>(
+  feature: RecordFeature,
+  onDone?: (answer: Answer) => void,
+) {
   const client = useQueryClient();
   return useMutation({
-    mutationFn: (request: () => Promise<unknown>) => request(),
+    mutationFn: (request: () => Promise<Answer>) => request(),
     onSuccess: (answer) => {
-      onDone?.();
+      onDone?.(answer);
       const {
         adjusted = [],
         emptied = [],

@@ -14,8 +14,8 @@ import { useOnePress } from '@/web/lib/use-one-press';
 interface ConfirmDialogProps extends ConfirmFormProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
-  /** Where the focus goes on closing, for when the opener may be gone. Null: back to the opener. */
-  finalFocus?: () => HTMLElement | null;
+  /** As in `FormDialog`. */
+  finalFocus?: () => HTMLElement | null | false;
 }
 
 interface ConfirmFormProps {
