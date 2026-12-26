@@ -72,7 +72,15 @@ interface FieldText {
 export type NoticeField =
   /** An amount for each currency, never below zero. */
   | (FieldText & { type: 'amounts'; default: Record<Currency, number> })
-  | (FieldText & { type: 'number'; unit: string; min: number; max: number; default: number })
+  | (FieldText & {
+      type: 'number';
+      unit: string;
+      /** The unit behind a 1, if that is another word. */
+      unitOfOne?: string;
+      min: number;
+      max: number;
+      default: number;
+    })
   /** Accounts that hold money. Null is all of them, also those that are added later. */
   | (FieldText & { type: 'accounts'; default: null });
 export type NoticeFields = Record<string, NoticeField>;

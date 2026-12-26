@@ -11,7 +11,7 @@ import { Switch } from '@/web/components/ui/switch';
 import { useReference } from '@/web/lib/reference';
 import { findPage, useKeptFocus } from '../accounts/use-kept-focus';
 import { useDialogs } from '../records/changes';
-import { KindForm } from './kind-form';
+import { KindForm, unitOf } from './kind-form';
 import { noticeSettingsQuery, useKindUpdate, usePause } from './queries';
 
 export function NoticeSettingsPage() {
@@ -23,7 +23,7 @@ export function NoticeSettingsPage() {
 
   return (
     <PageShell
-      title="Notifications"
+      title="Notification settings"
       description="What Open Fin tells you about, and from which amount. It does so in the app only."
     >
       {data ? (
@@ -197,8 +197,9 @@ function SettingWords({ field, value, missing }: SettingWordsProps) {
     ));
   }
   if (field.type === 'number') {
-    const gap = field.unit.startsWith('%') ? '' : ' ';
-    return `${(value as number).toLocaleString('en-CA')}${gap}${field.unit}`;
+    const unit = unitOf(field, value as number);
+    const gap = unit.startsWith('%') ? '' : ' ';
+    return `${(value as number).toLocaleString('en-CA')}${gap}${unit}`;
   }
   if (value === null) return 'All that hold money';
   const chosen = value as string[];

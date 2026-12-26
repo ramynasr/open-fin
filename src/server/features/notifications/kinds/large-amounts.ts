@@ -25,6 +25,7 @@ const fieldsWith = (amount: number) =>
       label: 'Dated within the last',
       hint: 'Older ones are history, for example when you import a year of statements.',
       unit: 'days',
+      unitOfOne: 'day',
       min: 1,
       max: 60,
       default: 7,

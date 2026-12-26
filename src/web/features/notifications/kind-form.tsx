@@ -196,6 +196,9 @@ function AmountFields({ name, field, control }: SettingFieldProps<FieldOf<'amoun
   );
 }
 
+export const unitOf = ({ unit, unitOfOne }: FieldOf<'number'>, value: number | null) =>
+  value === 1 ? (unitOfOne ?? unit) : unit;
+
 function NumberField({ name, field, control }: SettingFieldProps<FieldOf<'number'>>) {
   return (
     <Controller
@@ -208,7 +211,7 @@ function NumberField({ name, field, control }: SettingFieldProps<FieldOf<'number
               {...tied}
               {...input}
               value={value as number | null}
-              unit={field.unit}
+              unit={unitOf(field, value as number | null)}
               hint={`Enter a whole number from ${field.min} to ${field.max}`}
             />
           )}
