@@ -1273,6 +1273,9 @@ rule about writing transactions, and there because the helper keeps from happeni
 - Every page renders inside `PageShell` (title, actions, content) and must work at 390 px width.
 - Empty states, loading states and error states are required for every list and chart.
 - Charts use the shared `chart` wrapper and theme tokens; no hard-coded colours.
+- The value axis of a chart takes cents: it writes them with `formatTick`, or with `formatValue` when a step
+  is no whole amount. Bars that are all zero give the empty state, and so do lines with `isZeroEmpty`,
+  for amounts spent. A balance of zero is still drawn.
 - Accessibility: every control reachable by keyboard, labelled inputs, visible focus.
 
 ## Shared components

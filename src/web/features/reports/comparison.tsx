@@ -165,7 +165,9 @@ export function ComparisonChart({ report, section, onDrill }: FigureProps) {
         values: valuesAt(1),
       }}
       formatValue={(amount) => (isHidden ? hiddenAmount : formatMoney(amount, currency))}
-      formatTick={(amount) => (isHidden ? '••' : formatMoney(amount, currency, { cents: false }))}
+      formatTick={(amount) =>
+        isHidden ? hiddenAmount : formatMoney(amount, currency, { cents: false })
+      }
       className="h-64"
       onSelect={({ period, group }) => onDrill(drillOf(period.key), group.key === otherKey)}
       canSelect={({ period, group }) => {

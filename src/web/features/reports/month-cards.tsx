@@ -38,7 +38,7 @@ function useChartFormat({ currency }: Pick<CurrencyReport, 'currency'>) {
   return {
     formatValue: (amount: number) => (isHidden ? hiddenAmount : formatMoney(amount, currency)),
     formatTick: (amount: number) =>
-      isHidden ? '••' : formatMoney(amount, currency, { cents: false }),
+      isHidden ? hiddenAmount : formatMoney(amount, currency, { cents: false }),
   };
 }
 

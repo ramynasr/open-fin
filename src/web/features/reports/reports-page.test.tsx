@@ -291,10 +291,11 @@ it.each([
 
 it('has nothing to press in the net income chart for a figure without lines', async () => {
   // Nothing was earned, and as much came back as was spent.
-  serve([line(120, -4000, [car]), line(121, 4000, [car])]);
-  open('?type=net&date=last-2-month');
+  const first = `${addPeriods(lastMonth, -2)}-10`;
+  serve([line(119, -100, [car], { date: first }), line(120, -4000, [car]), line(121, 4000, [car])]);
+  open('?type=net&date=last-3-month');
   const chart = await screen.findByRole('figure', { name: 'Income, spending and net income' });
-  const [, empty, last] = within(chart).getAllByRole('row') as HTMLElement[];
+  const [, , empty, last] = within(chart).getAllByRole('row') as HTMLElement[];
   expect(within(empty as HTMLElement).queryAllByRole('button')).toEqual([]);
   // Two lines make up this zero, and only the net figure stands for both.
   const [net, ...others] = within(last as HTMLElement).getAllByRole('button');
@@ -302,6 +303,16 @@ it('has nothing to press in the net income chart for a figure without lines', as
   fireEvent.click(net as HTMLElement);
   const panel = await screen.findByRole('dialog', { name: 'Net income' });
   expect(await within(panel).findByText('2 lines')).toBeTruthy();
+});
+
+it('says that there is nothing to chart when all there is comes to zero', async () => {
+  serve([line(120, -4000, [car]), line(121, 4000, [car])]);
+  open('?chart=bars');
+  expect(texts(await table('Spending by category, CAD'))).toEqual([
+    'Car | $0.00 | – | 2',
+    'Total | $0.00 | 2',
+  ]);
+  expect(screen.getByText('Nothing to chart for this period.')).toBeTruthy();
 });
 
 it('has no donut when more came back than was spent in a group, and says why', async () => {
@@ -314,6 +325,11 @@ it('has no donut when more came back than was spent in a group, and says why', a
   expect(screen.queryByRole('radio', { name: 'Donut' })).toBeNull();
   expect(screen.getByRole<HTMLInputElement>('radio', { name: 'Bars' }).checked).toBe(true);
   expect(screen.getByText(/^No donut here:/)).toBeTruthy();
+  expect(texts(await table('Spending by category, CAD'))).toEqual([
+    'Food | $65.00 | – | 3',
+    'Car | -$35.00 | – | 2',
+    'Total | $30.00 | 5',
+  ]);
   // The choice stays, for dates where a donut can be drawn.
   expect(search().chart).toBe('donut');
   choose('Shown apart');

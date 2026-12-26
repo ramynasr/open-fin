@@ -40,7 +40,7 @@ export function ReportChart({
   const look = {
     formatValue: format,
     formatTick: (amount: number) =>
-      isHidden ? '••' : formatMoney(amount, currency, { cents: false }),
+      isHidden ? hiddenAmount : formatMoney(amount, currency, { cents: false }),
     className: 'h-64',
   };
 
@@ -56,6 +56,7 @@ export function ReportChart({
         {...look}
         label={`Income, spending and net income${suffix}`}
         periods={periods}
+        isZeroEmpty
         lines={[line('income', 'Income'), line('spending', 'Spending'), line('amount', 'Net')]}
         // The drawing gives a period. A figure in the table is of one line, and opens what is in that.
         onSelect={({ key: period }, pressed) => {

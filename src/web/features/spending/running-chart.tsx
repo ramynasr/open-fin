@@ -61,6 +61,7 @@ export function RunningChart({ label, section, period, names, onSelect }: Runnin
           ? { key: 'compared', label: names.compared, values: pick(running.compared) }
           : undefined
       }
+      isZeroEmpty
       formatValue={format(true)}
       formatTick={format(false)}
       onSelect={({ key }) => isOpen(key) && onSelect(key)}
