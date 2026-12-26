@@ -18,6 +18,7 @@ import { contentKey, keyOf } from '../imports/dedupe.ts';
 import { contentSource } from '../imports/known.ts';
 import { ownerBalance, type ReviewedRow, review } from '../imports/pipeline.ts';
 import { createFromSource, discard, findPreview } from '../imports/service.ts';
+import { saveTombstones } from '../imports/tombstones.ts';
 import { readLinked } from '../transactions/links.ts';
 import { finishHandover, type Handover, nextHandover } from './handover.ts';
 import { syncFailure } from './notices.ts';
@@ -382,11 +383,15 @@ function noteContent(
 function noteIds(db: Db, reviewed: ReviewedRow[], source: string) {
   for (const { row, verdict, proposal } of reviewed) {
     const { accountId, externalId } = row;
-    const existing = verdict?.existing;
+    const { existing, tombstone } = verdict ?? {};
     // The same for one that the owner deleted: the next equal purchase would be left out as deleted.
     const isIt = proposal === 'duplicate' || (proposal === 'deleted' && !verdict?.isOther);
-    if (!isIt || !existing || !accountId || !externalId) continue;
-    if (existing.externalIds.length > 0) continue;
+    if (!isIt || !accountId || !externalId) continue;
+    // Also when it is gone for good.
+    if (tombstone && tombstone.externalIds.length === 0) {
+      saveTombstones(db, [{ rowId: tombstone.id, accountId, source, externalId }]);
+    }
+    if (!existing || existing.externalIds.length > 0) continue;
     db.insert(transactionExternalIds)
       .values({ accountId, source, externalId, transactionId: existing.id })
       .onConflictDoNothing()

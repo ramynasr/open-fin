@@ -48,6 +48,9 @@ const views = [
 test('no page shows an amount while amounts are hidden', async ({ page, freshApp }) => {
   test.setTimeout(240_000);
   await uploadStatement(page, freshApp.url);
+  const transactions = `${freshApp.url}/api/transactions`;
+  const { items } = await (await page.request.get(transactions)).json();
+  expect((await page.request.delete(`${transactions}/${items[0].id}`)).ok()).toBe(true);
   const pages = appPages().map((one) => addressOf(one, freshApp.databasePath).path);
   const all = [...pages, ...views];
   const hide = (hideAmounts: boolean) =>
@@ -58,6 +61,7 @@ test('no page shows an amount while amounts are hidden', async ({ page, freshApp
     '/',
     '/transactions',
     '/transactions/transfers',
+    '/transactions/deleted',
     '/accounts',
     '/trackers',
     '/calendar',

@@ -19,6 +19,7 @@ import {
 } from '../../lib/testing.ts';
 import { setParts, updateTransactions } from '../../lib/transactions.ts';
 import { importCalls, statement } from '../imports/testing.ts';
+import { purgeDeleted } from '../transactions/bin.ts';
 import { removeTransaction } from '../transactions/write.ts';
 import { nextHandover } from './handover.ts';
 import { importWaiting, syncAndImportDaily } from './import.ts';
@@ -103,6 +104,10 @@ async function started(...rows: Sent[]) {
   return { accountId, connection, after };
 }
 
+const purge = (id = '') => {
+  removeTransaction(db, id);
+  expect(purgeDeleted(db, [id])).toEqual({ purgedIds: [id], kept: 0 });
+};
 const splitUp = (id: string) =>
   void setParts(db, id, [{ amount: -400 }, { amount: -600 }], 'manual');
 /** The owner says that it is one side of a transfer. */
@@ -289,6 +294,23 @@ describe('what is in the accounts already', () => {
     expect(amounts()).toEqual([-1250, -1000, -335]);
   });
 
+  it.each([
+    ['posted', twin('T1')],
+    ['pending', pending('T1', '2026-03-10', '-3.35', 'TRANSIT')],
+  ])('adds a purchase that looks as one did that went for good (%s)', async (_, first) => {
+    const { connection } = await started(first);
+    purge(ledger()[0]?.id);
+    sends(first);
+    await sync(connection);
+    expect(amounts()).toEqual([]);
+    sends(first, twin('T3'));
+    expect(latest(await sync(connection))).toMatchObject({ added: 1, matched: 0, errors: [] });
+    expect(amounts()).toEqual([-335]);
+    sends(twin('T1'), twin('T3'));
+    await sync(connection);
+    expect(amounts(), 'the first one stays away').toEqual([-335]);
+  });
+
   it.each(['T1', 'T2'])(
     'takes no other purchase for a split one that posted with a tip (as %s)',
     async (id) => {
@@ -410,6 +432,23 @@ describe('another host', () => {
     sends(first, posted('T2', '2026-03-12', '-10.00'));
     expect(latest(await sync(connection))).toMatchObject({ added: 1 });
     expect(ledger().map(({ date }) => date)).toEqual(['2026-03-10', '2026-03-12']);
+  });
+
+  it('hides no equal purchase after the move either when the first one went for good', async () => {
+    const [first, second] = [
+      posted('T1', '2026-03-10', '-10.00'),
+      posted('T2', '2026-03-10', '-10.00'),
+    ];
+    const { connection } = await started(first);
+    purge(ledger()[0]?.id);
+    await moveTo(connection, 'other.example');
+    sends(first);
+    await sync(connection);
+    await agree(connection);
+    expect(amounts()).toEqual([]);
+    sends(first, second);
+    expect(latest(await sync(connection))).toMatchObject({ added: 1 });
+    expect(amounts()).toEqual([-1000]);
   });
 
   it('adds no pending row of the first one beside the posted one, after an answer without rows', async () => {

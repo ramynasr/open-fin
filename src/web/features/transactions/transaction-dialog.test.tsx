@@ -255,6 +255,17 @@ it('tries to undo again when that failed', async () => {
   await waitFor(() => expect(screen.queryByText('Something went wrong')).toBeNull());
 });
 
+it('does not offer to try again when it was deleted for good since', async () => {
+  sent = stubServer(({ method }) =>
+    method === 'DELETE' ? null : refusal(404, 'not_found', 'No such transaction'),
+  );
+  open(testRow(100));
+  press('Delete');
+  fireEvent.click(await screen.findByRole('button', { name: 'Undo' }));
+  expect(await screen.findByText('Nothing was left to restore')).toBeTruthy();
+  expect(screen.queryByRole('button', { name: 'Try again' })).toBeNull();
+});
+
 it('says when a transfer comes back without its link', async () => {
   sent = stubServer(({ method }) =>
     method === 'DELETE' ? null : { ...testRow(100), unlinked: true },

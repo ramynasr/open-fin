@@ -176,7 +176,7 @@ export interface BulkDeletionCheck {
 export const exportSelected = z.strictObject({ target: bulkTarget });
 /** What the file of an export is called. */
 export const exportName = (today: string) => `transactions-${today}.csv`;
-/** `POST /api/transactions/bulk/restore`, with the ids that the deletion gave. */
+/** `POST /api/transactions/bulk/restore`, with the ids that the deletion gave, or those chosen in the bin. */
 export const bulkRestore = z.strictObject({ ids: z.array(idSchema).min(1) });
 
 /** Counts of transactions. */

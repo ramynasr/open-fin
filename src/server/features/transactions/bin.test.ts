@@ -207,11 +207,76 @@ describe('an imported transaction that was deleted for good', () => {
   });
 });
 
+describe('one that was deleted for good and added again, twice', () => {
+  const file = (count: number) =>
+    statement([1, 2].slice(0, count).map((id) => [`K${id}`, '2026-03-03', '-5.00', 'CAFE']));
+  /** Imports it, also when it was deleted. Gives the import and the transaction. */
+  const addAgain = async () => {
+    const { commit, decide } = importCalls(() => ({ app, accountId }));
+    const { id, proposed } = await upload(file(1));
+    if (proposed.deleted) {
+      await decide(id, { action: 'add', rows: { proposal: 'deleted', except: [] } });
+    }
+    await commit(id);
+    return { id, row: all()[0]?.id ?? '' };
+  };
+  const purgeIt = async (id: string) => {
+    await remove(id);
+    await purge(id);
+  };
+
+  it('hides no other purchase when the import between is undone', async () => {
+    await purgeIt((await addAgain()).row);
+    const between = await addAgain();
+    await purgeIt(between.row);
+    const last = await addAgain();
+    await undo(between.id);
+    expect(db.select().from(importTombstones).all()).toEqual([]);
+    expect((await upload(file(2))).proposed).toMatchObject({ duplicate: 1, new: 1, deleted: 0 });
+
+    // Without the last one, it is one that was deleted again.
+    await undo(last.id);
+    expect((await upload(file(2))).proposed).toMatchObject({ new: 1, deleted: 1 });
+  });
+
+  it('stays one purchase when the last one went for good as well', async () => {
+    await purgeIt((await addAgain()).row);
+    const between = await addAgain();
+    await purgeIt(between.row);
+    const last = await addAgain();
+    await purgeIt(last.row);
+    await undo(between.id);
+    expect((await upload(file(2))).proposed).toMatchObject({ new: 1, deleted: 1 });
+    await undo(last.id);
+    expect((await upload(file(2))).proposed).toMatchObject({ new: 1, deleted: 1 });
+  });
+
+  it('stays one purchase when the imports are undone from the last one on', async () => {
+    const first = await addAgain();
+    await purgeIt(first.row);
+    const between = await addAgain();
+    await purgeIt(between.row);
+    const last = await addAgain();
+    for (const { id } of [last, between, first]) {
+      await undo(id);
+      expect((await upload(file(2))).proposed).toMatchObject({ new: 1, deleted: 1 });
+    }
+  });
+});
+
 it('stays away from an own export too, when it was entered by hand', async () => {
   const id = add({ payeeId: addPayee(db, 'Harbour Bakery').id });
   const file = await (await app.request('/api/transactions/export')).text();
   await remove(id);
   expect((await upload(file, null)).proposed).toMatchObject({ deleted: 1, new: 0 });
   await purge(id);
-  expect((await upload(file, null)).proposed).toMatchObject({ deleted: 1, new: 0 });
+  const preview = await upload(file, null);
+  expect(preview).toMatchObject({ proposed: { deleted: 1, new: 0 }, reusedIds: 0 });
+  const calls = importCalls(() => ({ app, accountId }));
+  expect((await calls.rowsOf(preview.id))[0]?.rowNotes).toEqual([]);
+  // Whoever adds it after all has it once, and it is no longer remembered as gone.
+  await calls.decide(preview.id, { action: 'add', rows: { proposal: 'deleted', except: [] } });
+  await calls.commit(preview.id);
+  expect(all()).toHaveLength(1);
+  expect(db.select().from(importTombstones).all()).toEqual([]);
 });

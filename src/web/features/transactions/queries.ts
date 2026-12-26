@@ -21,7 +21,7 @@ import {
   type TransactionRow,
   type TransactionUpdate,
 } from '@/shared/transactions';
-import { api, send, sendForFile } from '@/web/lib/api';
+import { ApiError, api, send, sendForFile } from '@/web/lib/api';
 import { featureQuery, invalidate } from '@/web/lib/invalidation';
 import { today } from '@/web/lib/today';
 import { useOfferRule } from '../rules/offer';
@@ -246,12 +246,14 @@ async function undo(client: QueryClient, restore: () => Promise<string | false |
   await refresh(client);
 }
 
+const nothingLeft = 'Nothing was left to restore';
+
 /** Brings transactions back from the bin, and gives what the owner should know about it, if anything. */
 export async function restoreAll(ids: string[]) {
   const { changed, unlinked } = await send(api.transactions.bulk.restore.$post({ json: { ids } }));
   const note =
     changed === 0
-      ? 'Nothing was left to restore'
+      ? nothingLeft
       : unlinked > 0
         ? `${countRows(unlinked)} came back without the link to a transfer: one of its sides has changed since.`
         : undefined;
@@ -280,11 +282,17 @@ export function useDeleteTransaction() {
       return (await restoreAll([transaction.id, ...alsoIds])).note;
     }
     const param = { id: transaction.id };
-    const { unlinked } = await send(api.transactions[':id'].restore.$post({ param }));
-    return (
-      unlinked &&
-      `${nameOf(transaction)} is back, but no longer linked to its transfer: one of its sides has changed since.`
-    );
+    try {
+      const { unlinked } = await send(api.transactions[':id'].restore.$post({ param }));
+      return (
+        unlinked &&
+        `${nameOf(transaction)} is back, but no longer linked to its transfer: one of its sides has changed since.`
+      );
+    } catch (error) {
+      // It was deleted for good since, and trying again would not change that.
+      if (error instanceof ApiError && error.status === 404) return nothingLeft;
+      throw error;
+    }
   }
 
   return useMutation({

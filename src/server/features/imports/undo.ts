@@ -7,6 +7,7 @@ import {
   attachments,
   categories,
   importBatches,
+  importTombstones,
   payeeAliases,
   payees,
   tags,
@@ -30,8 +31,9 @@ import { refundsNaming } from '../refunds/read.ts';
 import { readLinked, rememberLinks } from '../transactions/links.ts';
 import { type BatchChanges, giveKey, usual } from './commit.ts';
 import { contentKey, keyOf } from './dedupe.ts';
+import { removedRow } from './known.ts';
 import { findBatch, readLessons, relearnProfile } from './service.ts';
-import { readAccountIds, saveTombstones, tombstonesOf } from './tombstones.ts';
+import { readAccountIds, readKnownIds, saveTombstones, tombstonesOf } from './tombstones.ts';
 import { readWork } from './work.ts';
 
 type Batch = typeof importBatches.$inferSelect;
@@ -334,24 +336,19 @@ function bury(
   const after = new Map(matched.map((row) => [row.id, row.after]));
 
   const accountIds = readAccountIds(db);
-  // Also those that the owner deleted for good, of which only what was known is left.
-  const here = idsOf(
-    db,
-    inIds(
-      id,
-      unburied.map(({ transactionId }) => transactionId),
-    ),
-  );
   const gone = new Set(deleted.map((row) => row.id));
+  const heirs = findHeirs(
+    db,
+    unburied.map(({ transactionId }) => transactionId),
+  );
   const earlier = unburied
     .filter(({ transactionId }) => !staying.has(transactionId))
-    .flatMap(({ transactionId, tombstones }) =>
-      tombstones.map((tombstone) =>
-        gone.has(transactionId) || !here.has(transactionId)
-          ? { ...tombstone, rowId: transactionId }
-          : tombstone,
-      ),
-    )
+    .flatMap(({ transactionId, tombstones }) => {
+      const heir = heirs.get(transactionId);
+      if (heir?.isHere) return [];
+      const rowId = heir?.id ?? (gone.has(transactionId) ? transactionId : null);
+      return tombstones.map((tombstone) => (rowId ? { ...tombstone, rowId } : tombstone));
+    })
     .filter(({ accountId }) => accountIds.has(accountId));
 
   const tombstones = tombstonesOf(
@@ -363,9 +360,59 @@ function bury(
         return { row, fingerprint: isGiven ? row.fingerprint : null };
       }),
     ],
-    externalIds,
+    // A matched one stays in the bin with its own ids, and loses only what this import gave it.
+    [...readKnownIds(db, [...gone]), ...externalIds],
   );
   saveTombstones(db, [...earlier, ...tombstones]);
+}
+
+/**
+ * For those of these that the owner deleted for good since: the transaction that stands for the same
+ * purchase by now. That is one that a later import added again, or the last one that went. What was
+ * known before has to go with it, because two would hide two purchases.
+ */
+function findHeirs(db: Db, ids: string[]): Map<string, { id: string; isHere: boolean }> {
+  const here = idsOf(db, inIds(id, ids));
+  const purged = ids.filter((one) => !here.has(one));
+  if (purged.length === 0) return new Map();
+  const unburied = sql`json_extract(${importBatches.changes}, '$.unburied')`.mapWith(
+    (text: string): BatchChanges['unburied'] => JSON.parse(text),
+  );
+  const links = db
+    .select({ unburied })
+    .from(importBatches)
+    .where(sql`json_array_length(${importBatches.changes}, '$.unburied') > 0`)
+    .all()
+    .flatMap((batch) => batch.unburied)
+    .flatMap(({ transactionId, tombstones }) => {
+      const before = new Set(tombstones.map(({ id, rowId }) => rowId ?? id));
+      return [...before].map((from) => ({ from, to: transactionId }));
+    });
+  const next = Map.groupBy(links, ({ from }) => from);
+  const isHere = idsOf(
+    db,
+    inIds(
+      id,
+      links.map(({ to }) => to),
+    ),
+  );
+  const isRemembered = new Set(
+    db
+      .select({ rowId: removedRow })
+      .from(importTombstones)
+      .all()
+      .map(({ rowId }) => rowId),
+  );
+  // An import that was undone can have taken the one it added along, which then is none.
+  const heirOf = (one: string): { id: string; isHere: boolean } | undefined => {
+    if (isHere.has(one)) return { id: one, isHere: true };
+    for (const { to } of next.get(one) ?? []) {
+      const heir = heirOf(to);
+      if (heir) return heir;
+    }
+    return isRemembered.has(one) ? { id: one, isHere: false } : undefined;
+  };
+  return new Map(purged.map((one) => [one, heirOf(one) ?? { id: one, isHere: false }]));
 }
 
 /** Fields that come back through the write helper, which sees to all that follows from them. */

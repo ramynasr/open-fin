@@ -4,7 +4,7 @@ import { accounts, attachments, payees, transactions } from '../../../db/schema/
 import type { DeletedTransaction } from '../../../shared/transactions.ts';
 import { inIds } from '../../lib/in-ids.ts';
 import { contentsAttachedTo, deleteUnused } from '../attachments/storage.ts';
-import { saveTombstones, tombstonesOf } from '../imports/tombstones.ts';
+import { readKnownIds, saveTombstones, tombstonesOf } from '../imports/tombstones.ts';
 import { readAsked } from '../sync/posted.ts';
 
 /*
@@ -66,6 +66,7 @@ export function purgeDeleted(db: Db, ids: string[]): { purgedIds: string[]; kept
     const known = tombstonesOf(
       tx,
       rows.map((row) => ({ row, fingerprint: row.fingerprint })),
+      readKnownIds(tx, purgedIds),
     );
     // The app's own export knows also the others, by their own id.
     const isKnown = new Set(known.map(({ rowId }) => rowId));

@@ -804,7 +804,8 @@ app never asks for a bank password and never signs in to a bank by itself.
 - **Rows that the bank still has** go along at the end of the hand-over (`knownBeside`), although nothing about
   them changed: what is pending, and what a new row looks the same as. The import gives one transaction to
   one row, so another purchase at the same shop, or a second equal one of the same day, is not taken for one of
-  them.
+  them. That goes for those that were deleted for good too, by their tombstones, and `noteIds` gives those the
+  id of another host as well.
 - **One that posts with another amount while it is split or linked** keeps its amount and gets the id, but is
   no longer pending (`postBlocked`). Otherwise the next purchase at that shop would be taken for it.
 - **Two ids of one transaction in one answer** are two purchases (`tellApart`). That comes about when an answer
@@ -1100,7 +1101,9 @@ the preview until someone chooses another one.
   whether it is saved, so no draft has `manualFields`.
 - A row that the owner deleted stays deleted. One that is gone for good leaves tombstones with the
   bank's ids and its content, one for each time the bank reported it. `import_tombstones.row_id` says
-  which are of one transaction, because together they hide one row of a file and no more.
+  which are of one transaction, because together they hide one row of a file and no more. So undoing an
+  import does not remember again what a row that it added had been known by, when that row was deleted for
+  good since and a later import added it once more (`findHeirs` in `undo.ts`).
 - `accounts.imported_through` is the last day that any import still in place covers: the end of the
   period in the file, or its last row. `readProgress` (`progress.ts`) turns it into the last day on
   which a new download still joins up, by how far back the bank lets the owner go. The account pages
@@ -1157,9 +1160,8 @@ Everything else that an import leaves follows from the imports that are still in
 (a wrong mapping is a good reason to undo), how far an account is imported, and its numbers. When all
 are undone, the ledger is as it was. `ledger.test.ts` checks that for every table an import touches.
 
-**Undo writes to `transactions` directly in three places**, in `restoreRows`. They are the only exception
-to the rule about writing transactions, and there because the helper keeps from happening what undo
-needs:
+**Undo writes to `transactions` directly in three places**, in `restoreRows`. They are an exception to the
+rule about writing transactions, and there because the helper keeps from happening what undo needs:
 
 | Columns | The helper | Undo needs |
 |---|---|---|

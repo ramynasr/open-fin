@@ -18,21 +18,15 @@ type KnownId = Pick<
 
 /**
  * What an import has to remember of transactions that go for good: all that a bank or a file knew them
- * by. Read it before they go. One that neither ever had gives none. `fingerprint` is the content key
- * to remember, which need not be that of the row, and `given` are ids besides the stored ones.
+ * by. One that neither ever had gives none. `fingerprint` is the content key to remember, which need
+ * not be that of the row, and `ids` are the ids that go, such as those of `readKnownIds`.
  */
 export function tombstonesOf(
   db: Db,
   gone: { row: Row; fingerprint: string | null }[],
-  given: KnownId[] = [],
+  ids: KnownId[],
 ): NewTombstone[] {
-  const known = transactionExternalIds;
-  const isTheirs = inIds(
-    known.transactionId,
-    gone.map(({ row }) => row.id),
-  );
-  const stored: KnownId[] = db.select().from(known).where(isTheirs).orderBy(known.createdAt).all();
-  const byRow = Map.groupBy([...stored, ...given], ({ transactionId }) => transactionId);
+  const byRow = Map.groupBy(ids, ({ transactionId }) => transactionId);
   const accountIds = readAccountIds(db);
   return gone.flatMap(({ row, fingerprint }) => {
     const own = byRow.get(row.id) ?? [];
@@ -54,6 +48,13 @@ export function tombstonesOf(
       };
     });
   });
+}
+
+/** The ids and further content keys of these transactions, the first one first. */
+export function readKnownIds(db: Db, transactionIds: string[]): KnownId[] {
+  const known = transactionExternalIds;
+  const isTheirs = inIds(known.transactionId, transactionIds);
+  return db.select().from(known).where(isTheirs).orderBy(known.createdAt).all();
 }
 
 export const readAccountIds = (db: Db) =>

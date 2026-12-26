@@ -1,5 +1,6 @@
+import { focusManager } from '@tanstack/react-query';
 import { createMemoryHistory } from '@tanstack/react-router';
-import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { toast } from 'sonner';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import type { DeletedTransaction, PurgeResult } from '@/shared/transactions';
@@ -14,6 +15,7 @@ beforeEach(() => {
 });
 afterEach(() => {
   toast.dismiss();
+  focusManager.setFocused(undefined);
   cleanup();
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
@@ -49,7 +51,18 @@ async function show(rows = three, answer: Partial<PurgeResult> | Response = {}) 
   render(<App router={createAppRouter(history)} />);
   await screen.findByRole('heading', { name: 'Deleted transactions' });
   if (rows.length > 0) await screen.findByRole('grid', { name: 'Deleted transactions' });
-  return () => sent.filter(({ method }) => method === 'POST').map(({ path, body }) => [path, body]);
+  const changes = () =>
+    sent.filter(({ method }) => method === 'POST').map(({ path, body }) => [path, body]);
+  /** Something is deleted elsewhere, and the page hears of it. */
+  const alsoDelete = async (row: DeletedTransaction) => {
+    left = [row, ...left];
+    act(() => {
+      focusManager.setFocused(false);
+      focusManager.setFocused(true);
+    });
+    await screen.findByText(row.payeeName ?? '');
+  };
+  return Object.assign(changes, { alsoDelete });
 }
 const press = (name: string, area: HTMLElement = document.body) =>
   fireEvent.click(within(area).getByRole('button', { name }));
@@ -91,6 +104,50 @@ it('asks before it deletes one for good', async () => {
   press('Delete for good', await screen.findByRole('alertdialog'));
   expect(await screen.findByText('1 transaction deleted for good')).toBeTruthy();
   expect(changes()).toEqual([['transactions/deleted/purge', { ids: [ids[2]] }]]);
+});
+
+it('deletes what is selected for good, and nothing else', async () => {
+  const changes = await show();
+  select('Ferry');
+  select('Cinema');
+  press('Delete for good…');
+  const question = await screen.findByRole('alertdialog', {
+    name: 'Delete 2 transactions for good?',
+  });
+  press('Delete for good', question);
+  expect(await screen.findByText('2 transactions deleted for good')).toBeTruthy();
+  expect(changes()).toEqual([['transactions/deleted/purge', { ids: [ids[0], ids[2]] }]]);
+  await waitFor(() =>
+    expect(screen.getAllByRole('button', { name: /^Actions for/ })).toHaveLength(1),
+  );
+  expect(screen.getByRole('button', { name: 'Actions for Harbour Bakery' })).toBeTruthy();
+});
+
+it('keeps what is deleted while it asks whether to empty the bin', async () => {
+  const changes = await show();
+  press('Empty the bin…');
+  const question = await screen.findByRole('alertdialog', { name: 'Empty the bin?' });
+  await changes.alsoDelete(deleted(103, 'Bookshop'));
+  expect(question.textContent).toContain('This deletes 3 transactions for good.');
+  press('Empty the bin', question);
+  expect(await screen.findByText('3 transactions deleted for good')).toBeTruthy();
+  expect(changes()).toEqual([['transactions/deleted/purge', { ids }]]);
+  await waitFor(() =>
+    expect(screen.getAllByRole('button', { name: /^Actions for/ })).toHaveLength(1),
+  );
+  expect(screen.getByRole('button', { name: 'Actions for Bookshop' })).toBeTruthy();
+});
+
+it('names one without a payee within the question', async () => {
+  await show([deleted(100, 'x', { payeeName: null })]);
+  press('Empty the bin…');
+  press('Cancel', await screen.findByRole('alertdialog'));
+  await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull());
+  fireEvent.click(screen.getByRole('button', { name: /^Actions for/ }));
+  fireEvent.click(await screen.findByRole('menuitem', { name: 'Delete for good…' }));
+  expect(
+    await screen.findByRole('alertdialog', { name: 'Delete this transaction for good?' }),
+  ).toBeTruthy();
 });
 
 it('says how many go when the bin is emptied, and sends just those', async () => {

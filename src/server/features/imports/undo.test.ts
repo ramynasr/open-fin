@@ -671,6 +671,21 @@ describe('deleted rows', () => {
     expect(all()).toHaveLength(1);
   });
 
+  it('are not remembered by ids that they still have, when a later import is undone', async () => {
+    const file = statement(twice.slice(0, 1));
+    const first = await importFile(file);
+    const second = await importFile('Date,Description,Amount\n2026-03-03,CAFE DOWNTOWN,-5.00\n');
+    expect(second.counts).toMatchObject({ matched: 1 });
+    const mine = all()[0]?.id;
+    remove(mine);
+    await undo(second.id);
+    const facts = db.select().from(importTombstones).all();
+    expect(facts.map(({ externalId }) => externalId)).not.toContain('K1');
+    change(mine, { deletedAt: null });
+    await undo(first.id);
+    expect((await upload(file)).proposed).toMatchObject({ new: 1, deleted: 0 });
+  });
+
   it('are no longer remembered when they are back and the owner keeps them', async () => {
     const { id } = await importFile(statement(twice.slice(0, 1)));
     remove(all()[0]?.id);

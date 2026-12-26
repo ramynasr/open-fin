@@ -14,9 +14,12 @@ export const deletedQuery = featureQuery({
 
 const idsOf = (rows: DeletedTransaction[]) => rows.map(({ id }) => id);
 
-/** Names one, and counts several. */
-export const describeRows = (rows: DeletedTransaction[]) =>
-  rows.length === 1 && rows[0] ? nameOf(rows[0]) : countRows(rows.length);
+/** Names one within a sentence, and counts several. */
+export function describeRows(rows: DeletedTransaction[]): string {
+  const [row] = rows;
+  if (!row || rows.length > 1) return countRows(rows.length);
+  return row.payeeName ?? row.originalDescription ?? 'this transaction';
+}
 
 /** Brings these back. It is done once the bin no longer shows them. */
 export function useRestoreDeleted() {
@@ -26,8 +29,8 @@ export function useRestoreDeleted() {
     async onSuccess({ changed, note }, rows) {
       if (changed === 0) toast(note);
       else {
-        const isOne = rows.length === 1;
-        const what = isOne ? describeRows(rows) : countRows(changed);
+        const [row] = rows;
+        const what = row && rows.length === 1 ? nameOf(row) : countRows(changed);
         toast(`${what} ${changed === 1 ? 'is' : 'are'} restored`, { description: note });
       }
       await invalidate(client, 'transactions');
