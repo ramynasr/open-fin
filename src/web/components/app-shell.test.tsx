@@ -1,5 +1,5 @@
 import { createMemoryHistory } from '@tanstack/react-router';
-import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { App } from '@/web/app';
 import { mainNav } from '@/web/lib/nav';
@@ -46,6 +46,34 @@ describe('app shell', () => {
     view.unmount();
     open('/');
     expect(await screen.findByRole('button', { name: 'Expand sidebar' })).toBeTruthy();
+  });
+
+  it('starts as icons on a tablet, whatever was chosen on a wide screen, and can be expanded', async () => {
+    const { matchMedia } = window;
+    const listeners = new Set<() => void>();
+    let isTablet = true;
+    vi.stubGlobal('matchMedia', (query: string) => ({
+      matches: query === '(width < 64rem)' ? isTablet : matchMedia.call(window, query).matches,
+      addEventListener: (_: string, listener: () => void) => listeners.add(listener),
+      removeEventListener: (_: string, listener: () => void) => listeners.delete(listener),
+    }));
+    const turnTo = (tablet: boolean) =>
+      act(() => {
+        isTablet = tablet;
+        for (const listener of listeners) listener();
+      });
+    localStorage.setItem('openfin.sidebar-collapsed', 'false');
+    const view = open('/');
+    fireEvent.click(await screen.findByRole('button', { name: 'Expand sidebar' }));
+    view.unmount();
+    open('/');
+    fireEvent.click(await screen.findByRole('button', { name: 'Collapse sidebar' }));
+
+    // Each width keeps its own choice.
+    turnTo(false);
+    expect(screen.getByRole('button', { name: 'Collapse sidebar' })).toBeTruthy();
+    turnTo(true);
+    expect(screen.getByRole('button', { name: 'Expand sidebar' })).toBeTruthy();
   });
 
   it('switches theme and stores the choice', async () => {

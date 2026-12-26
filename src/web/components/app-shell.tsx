@@ -12,13 +12,20 @@ import {
 } from '@/web/components/ui/sheet';
 import { mainNav } from '@/web/lib/nav';
 import { readStored, writeStored } from '@/web/lib/storage';
+import { useMediaQuery } from '@/web/lib/use-media-query';
 import { PrivacyToggle, ThemeToggle } from './display-toggles';
 import { FinMark } from './fin-mark';
 import { NoticeBell } from './notice-bell';
 
-const COLLAPSED_KEY = 'openfin.sidebar-collapsed';
+/** Below this width a full sidebar would leave tables no room for their figures. */
+const TABLET = '(width < 64rem)';
+/** Each width keeps its own choice. A tablet starts with the icons alone. */
+const COLLAPSED_KEYS = {
+  wide: 'openfin.sidebar-collapsed',
+  tablet: 'openfin.sidebar-collapsed-tablet',
+};
 
-/** The frame around every page: a sidebar on wide screens, a top bar and drawer on narrow ones. */
+/** The frame around every page: a sidebar on wide screens and tablets, a top bar and drawer on phones. */
 export function AppShell({ children }: { children: ReactNode }) {
   return (
     <div className="flex min-h-dvh flex-col md:flex-row print:block">
@@ -38,13 +45,18 @@ export function AppShell({ children }: { children: ReactNode }) {
 }
 
 function Sidebar() {
-  const [collapsed, setCollapsed] = useState(() => readStored(COLLAPSED_KEY) === 'true');
+  const [choices, setChoices] = useState(() => ({
+    wide: readStored(COLLAPSED_KEYS.wide) === 'true',
+    tablet: readStored(COLLAPSED_KEYS.tablet) !== 'false',
+  }));
+  const width = useMediaQuery(TABLET) ? 'tablet' : 'wide';
+  const collapsed = choices[width];
   const label = collapsed ? 'Expand sidebar' : 'Collapse sidebar';
   const Icon = collapsed ? PanelLeftOpen : PanelLeftClose;
 
   function toggle() {
-    writeStored(COLLAPSED_KEY, String(!collapsed));
-    setCollapsed(!collapsed);
+    writeStored(COLLAPSED_KEYS[width], String(!collapsed));
+    setChoices({ ...choices, [width]: !collapsed });
   }
 
   return (
