@@ -79,10 +79,17 @@ export type AccountUpdate = z.infer<typeof accountUpdate>;
 
 /** In the details of 409 `currency_in_use`: what another currency for the account would change. */
 export const currencyUse = z.object({
-  /** They keep their figures. A split counts once. */
+  /** They keep their figures, also those in the bin, which can come back. A split counts once. */
   transactions: z.int(),
   /** Transfers in one currency now, which would be between two. */
   transfers: z.int(),
+  // The others are left out when there are none.
+  /** How many of the transactions are in the bin. */
+  inBin: z.int().optional(),
+  /** Transfers between two currencies now, which would be in one with two amounts that differ. */
+  unequalTransfers: z.int().optional(),
+  /** What repeats, and was paid by a transaction that would be in another currency. */
+  reopened: z.int().optional(),
 });
 export type CurrencyUse = z.infer<typeof currencyUse>;
 

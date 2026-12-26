@@ -95,8 +95,8 @@ Requests for any other host name are refused, and so are changes sent by another
 - **Money**: integer minor units (cents) in `INTEGER` columns, bank-native sign: negative is
   money out, positive is money in. Liability balances are negative. Never use floats for money.
 - **Currency**: each account has a currency (CAD by default, USD supported). v1 does no FX
-  conversion; aggregates are computed per currency. Another currency for an account with transactions
-  leaves every figure as it is, so the server answers 409 `currency_in_use`, with what it would change in the
+  conversion; aggregates are computed per currency. Another currency for an account with transactions,
+  also when they are all in the bin, leaves every figure as it is, so the server answers 409 `currency_in_use`, with what it would change in the
   details, until the request has `currencyConfirmed: true`.
 - **Dates**: posted dates are `YYYY-MM-DD` text, compared lexically. Timestamps are ISO-8601 UTC
   text. A month key is `YYYY-MM`.
@@ -390,7 +390,8 @@ for `isUsed` in the list of payees. It counts as `readUsage` does, and also the 
 bin, which come back with their payee. A new place that keeps a payee's id has to be in both;
 `usage.test.ts` has one test for each. `POST /api/payees/delete` deletes several, and refuses when
 one of them has a transaction. With `onlyUnused`, which the page sends when it says that nothing
-uses them, it refuses when anything does by now.
+uses them, it refuses when anything does by now. Otherwise the page sends as `usedIds` the ones it
+showed as still used elsewhere, and it refuses when that goes for any other by now.
 
 **Periods.** "Prior period" always comes from `comparePeriod`, or `compareRange` for the dates of a
 filter, which compare finished periods whole and the one in progress with the same days of its counterpart; see "Comparing periods".
@@ -1142,7 +1143,8 @@ the preview until someone chooses another one.
 - `ledger` in a balance of the preview is what the records come to on its day with the rows that come in
   (`movementsOf`), without pending money. So the gap that the page shows is one that these rows do not
   explain. A balance of the bank from before is of some moment in its day, so these count on top of it:
-  new rows of that same day, and a match that was still pending then, whatever its day is. A balance that
+  new rows of that same day, and a match that was still pending then, whatever its day is. When the file
+  has the same balance for the day again, that one holds them already. A balance that
   the owner entered holds the whole day. The account hides the gap once the balance is saved, so the import
   keeps `ledger` in its changes. It is no part of `plan`: a transaction added elsewhere changes it, and
   does not change what the import does.

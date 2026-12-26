@@ -131,6 +131,8 @@ it('looks locked while a press would do nothing', async () => {
     expect(button.getAttribute('aria-disabled')).toBe('true');
     expect(button.className).toContain('data-disabled:opacity-50');
   }
+  // The answer comes with a message, which would otherwise appear in the next test.
+  await waitForRows(1);
 });
 
 it.each([

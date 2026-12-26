@@ -2,6 +2,7 @@ import { useQuery } from '@tanstack/react-query';
 import { type ComponentProps, type ReactNode, type Ref, useEffect, useRef, useState } from 'react';
 import { toast } from 'sonner';
 import { none } from '@/shared/filters';
+import { foldName } from '@/shared/names';
 import { isUsed, type Usage } from '@/shared/records';
 import { ConfirmDialog } from '@/web/components/confirm-dialog';
 import { Field } from '@/web/components/field';
@@ -193,7 +194,7 @@ interface DeleteManyDialogProps extends DialogProps {
   records: { id: string; name: string; isUsed?: boolean; defaultCategoryId?: string | null }[];
   /** They are all that nothing uses, and nobody chose them one by one. */
   isUnused: boolean;
-  remove: (ids: string[], onlyUnused: boolean) => Promise<unknown>;
+  remove: (ids: string[], usedIds: string[]) => Promise<unknown>;
   /** The records are not as the dialog has them any more. */
   onRefused: () => void;
   onDeleted: (ids: string[]) => void;
@@ -205,7 +206,8 @@ export function DeleteManyDialog(props: DeleteManyDialogProps) {
   const ids = records.map(({ id }) => id);
   const noun = nouns[feature];
   const all = plural(records.length, noun);
-  const used = records.filter(({ isUsed }) => isUsed).length;
+  const usedIds = records.filter(({ isUsed }) => isUsed).map(({ id }) => id);
+  const used = usedIds.length;
   const filing = records.filter(({ defaultCategoryId }) => defaultCategoryId).length;
   /** For example "2 of them have". */
   const some = (count: number, one: string, many: string) =>
@@ -227,7 +229,7 @@ export function DeleteManyDialog(props: DeleteManyDialogProps) {
       pending={change.isPending}
       errors={change.error ? [change.error.message] : []}
       submitDisabled={records.length === 0}
-      onSubmit={() => change.mutate(() => remove(ids, used === 0), { onError: onRefused })}
+      onSubmit={() => change.mutate(() => remove(ids, usedIds), { onError: onRefused })}
     >
       <p className="line-clamp-4 wrap-anywhere">{records.map(({ name }) => name).join(', ')}</p>
       {used > 0 && (
@@ -272,7 +274,9 @@ export function NameField(props: NameFieldProps) {
   const [refusal, setRefusal] = useState<{ message: string; clash: Error | null } | null>(null);
   const other = clashIn(saveError);
   const change = useRecordChange(feature, () => other && onMerged(other.id));
-  const clash = other && (
+  // It is about that name, and says nothing of another one that was typed since.
+  const isSent = other && foldName(String(field.value)) === foldName(other.name);
+  const clash = isSent && (
     <span className="flex flex-wrap items-center gap-x-3 gap-y-1">
       {(refusal?.clash === saveError ? refusal : saveError)?.message}
       {self && (

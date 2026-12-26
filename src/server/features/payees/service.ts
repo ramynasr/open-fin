@@ -94,12 +94,14 @@ export function replacePayees(
 }
 
 /** Deletes payees that no transaction has, except in the bin. Returns the ids as `replacePayees`. */
-export function deletePayees(db: Db, { ids, onlyUnused }: PayeesDelete): string[] {
+export function deletePayees(db: Db, { ids, onlyUnused, usedIds }: PayeesDelete): string[] {
   return db.transaction((tx) => {
-    const uses = onlyUnused ? usedPayees(tx) : countByPayee(tx);
-    const used = ids.find((id) => uses.has(id));
+    const counts = onlyUnused ? new Map() : countByPayee(tx);
+    const told = new Set(onlyUnused ? [] : usedIds);
+    const uses = onlyUnused || usedIds ? usedPayees(tx) : new Set();
+    const used = ids.find((id) => counts.has(id) || (uses.has(id) && !told.has(id)));
     if (used) {
-      const why = onlyUnused ? 'is in use' : 'has transactions';
+      const why = counts.has(used) ? 'has transactions' : 'is in use';
       const message = `“${find(tx, used).name}” ${why} by now, so none is deleted`;
       fail(409, message, { code: 'in_use' });
     }

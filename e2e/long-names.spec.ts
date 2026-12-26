@@ -38,9 +38,16 @@ async function expectFits(page: Page, dialog: Locator) {
       .map(({ text }) => text);
   });
   expect(outside, 'outside the dialog').toEqual([]);
-  const { x, width } = (await dialog.boundingBox()) ?? { x: -1, width: 0 };
+  const { x, y, width, height } = (await dialog.boundingBox()) ?? {
+    x: -1,
+    y: -1,
+    width: 0,
+    height: 0,
+  };
   expect(x).toBeGreaterThanOrEqual(0);
   expect(x + width).toBeLessThanOrEqual(page.viewportSize()?.width ?? 0);
+  expect(y).toBeGreaterThanOrEqual(0);
+  expect(y + height).toBeLessThanOrEqual(page.viewportSize()?.height ?? 0);
 }
 
 test('no page scrolls sideways because of a long name', async ({ page, freshApp }) => {
@@ -121,6 +128,26 @@ test('every dialog that says a long name keeps its buttons in reach', async ({
   }
 });
 
+test('a long question can be answered on a low screen', async ({ page, freshApp }) => {
+  lengthenNames(freshApp.databasePath);
+  await page.setViewportSize({ width: page.viewportSize()?.width ?? 0, height: 260 });
+  await page.goto(`${freshApp.url}/accounts`);
+  await page
+    .getByRole('button', { name: /^Actions for / })
+    .first()
+    .press('Enter');
+  await page.getByRole('menuitem', { name: 'Delete…' }).click();
+  const question = page.getByRole('alertdialog');
+  await expectFits(page, question);
+  // It is longer than the screen, and scrolls down to its buttons.
+  expect(await question.evaluate((box) => box.scrollHeight - box.clientHeight)).toBeGreaterThan(0);
+  const cancel = question.getByRole('button', { name: 'Cancel' });
+  await cancel.scrollIntoViewIfNeeded();
+  await expect(cancel).toBeInViewport({ ratio: 1 });
+  await cancel.click();
+  await expect(question).toHaveCount(0);
+});
+
 test('on a tablet, the date, payee and amount of the register are in sight', async ({
   page,
   freshApp,
@@ -170,6 +197,13 @@ for (const by of ['payee', 'account']) {
     await expect(bars.first()).toBeVisible();
     const labels = chart.locator('.recharts-xAxis-tick-labels text');
     await expect(labels).toHaveCount(await bars.count());
+    // The table of the chart has the names in full, in the order of the bars.
+    const names = await chart.locator('tbody th').allTextContents();
+    for (const [index, label] of (await labels.allTextContents()).entries()) {
+      const start = label.replace(/…$/, '');
+      expect(start).not.toBe('');
+      expect(names[index]?.startsWith(start), `“${label}” for “${names[index]}”`).toBe(true);
+    }
     const drawing = await chart.locator('svg.recharts-surface').first().boundingBox();
     for (const label of await labels.all()) {
       const box = await label.boundingBox();

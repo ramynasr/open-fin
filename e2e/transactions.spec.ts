@@ -370,7 +370,15 @@ test('messages below a bar stay where they are when the mouse is on them', async
   expect(places).toEqual([Math.round(front.y + front.height)]);
   // The older one is further up, and both take a click where they are.
   for (const left of [1, 0]) {
-    await settled();
+    // The last one fits under the bar, and only goes there in the frame after the other one is gone.
+    const rests = left === 1 ? front.y + front.height : 800 - 16;
+    await expect
+      .poll(async () => {
+        await settled();
+        const box = await messages.first().boundingBox();
+        return box && Math.round(box.y + box.height);
+      })
+      .toBe(Math.round(rests));
     const undo = await messages.last().getByRole('button', { name: 'Undo' }).boundingBox();
     if (!undo) throw new Error('There is no Undo');
     await page.mouse.move(undo.x + undo.width / 2, undo.y + undo.height / 2, { steps: 5 });

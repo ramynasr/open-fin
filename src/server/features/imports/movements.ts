@@ -87,15 +87,15 @@ function movementsOf(db: Db, rows: ReviewedRow[]): Map<string, Coming[]> {
 }
 
 /** These balances of a file, each with what the records come to on its day once the rows are saved. */
-export function withLedger<T extends { accountId: string; date: string }>(
+export function withLedger<T extends { accountId: string; date: string; balance: number }>(
   db: Db,
   balances: T[],
   rows: ReviewedRow[],
 ): (T & { ledger: number | null })[] {
   if (balances.length === 0) return [];
   const coming = movementsOf(db, rows);
-  return balances.map((balance) => {
-    const { accountId, date } = balance;
-    return { ...balance, ledger: postedBalance(db, accountId, date, coming.get(accountId)) };
+  return balances.map((known) => {
+    const { accountId, date, balance } = known;
+    return { ...known, ledger: postedBalance(db, accountId, date, coming.get(accountId), balance) };
   });
 }

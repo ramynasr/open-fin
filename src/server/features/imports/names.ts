@@ -116,8 +116,9 @@ export function splitPath(path: string): string[] {
 }
 
 /**
- * Finds a category by its whole path, or by its last names when only one has them. One with the right
- * key goes before one that looks the same, from when the space between words made another name.
+ * Finds a category by its whole path, or else by its last names when only one has them. In both, one
+ * with the right key goes before one that looks the same, from when the space between words made
+ * another name.
  */
 export function categoryFinder(db: Db) {
   const all = db.select().from(categories).all();
@@ -135,10 +136,15 @@ export function categoryFinder(db: Db) {
         path.length >= keys.length && last.every((at, i) => nameKey(at.name) === keys[i]);
       return isIt ? { id, path, old: last.filter((at, i) => at.nameKey !== keys[i]).length } : [];
     });
-    const fewest = Math.min(...alike.map(({ old }) => old));
-    const matches = alike.filter(({ old }) => old === fewest);
-    const whole = matches.find(({ path }) => path.length === names.length);
-    return whole?.id ?? (matches.length === 1 ? matches[0]?.id : undefined);
+    /** Those with the fewest names from before. */
+    const cleanest = (some: typeof alike) => {
+      const fewest = Math.min(...some.map(({ old }) => old));
+      return some.filter(({ old }) => old === fewest);
+    };
+    const [whole] = cleanest(alike.filter(({ path }) => path.length === names.length));
+    if (whole) return whole.id;
+    const matches = cleanest(alike);
+    return matches.length === 1 ? matches[0]?.id : undefined;
   };
   return (path: string): string | null => find([path]) ?? find(splitPath(path)) ?? null;
 }

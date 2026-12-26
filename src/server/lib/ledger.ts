@@ -373,14 +373,16 @@ export interface Coming extends Movement {
 /**
  * What an account held at the end of a day without what was pending then, which is how a bank counts.
  * `coming` counts too. A balance of the bank is of some moment in its day, so what the bank posted later
- * goes on top; one of the owner holds the whole day. Null for an account without any records, and for a
- * day before the first.
+ * goes on top; one of the owner holds the whole day. When the bank gives the same balance for the day
+ * again, as `reported`, it holds what comes as well. Null for an account without any records, and for
+ * a day before the first.
  */
 export function postedBalance(
   db: Db,
   account: string,
   day: string,
   coming: Coming[] = [],
+  reported?: number,
 ): number | null {
   const isOwn = and(
     eq(transactions.accountId, account),
@@ -404,6 +406,7 @@ export function postedBalance(
   const isOnTop = (one: Coming) => {
     if (!last || one.status === 'pending' || !one.isNew) return false;
     if (last.source !== 'import' && last.source !== 'sync') return false;
+    if (last.date === day && last.balance === reported) return false;
     const posted = one.clearedAt && one.clearedAt > one.date ? one.clearedAt : one.date;
     return one.isNew === 'any' ? posted <= last.date : posted === last.date;
   };

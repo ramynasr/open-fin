@@ -441,6 +441,11 @@ it('are created, changed, moved and deleted', async () => {
 
   const taken = await call('PATCH', `/${two}`, { name: 'óne' });
   expect([taken.status, taken.body.error.code]).toEqual([409, 'name_taken']);
+  // A page shows one space, so no more are saved.
+  expect((await call('PATCH', `/${two}`, { name: ' Two  too ' })).status).toBe(204);
+  await add({ name: 'Four  more', itemIds: [food] });
+  expect(await names()).toEqual(['One', 'Three', 'Two too', 'Four more']);
+  expect((await call('DELETE', `/${(await list())[3]?.id}`)).status).toBe(204);
   expect((await call('PATCH', `/${two}`, { name: 'TWO', monthlyTarget: 500 })).status).toBe(204);
   expect((await call('PATCH', `/${two}`, { kind: 'tag', itemIds: [tag] })).status).toBe(204);
   expect((await list())[2]?.settings).toMatchObject({ name: 'TWO', kind: 'tag', itemIds: [tag] });

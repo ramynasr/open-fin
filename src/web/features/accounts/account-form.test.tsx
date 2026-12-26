@@ -1,7 +1,7 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import type { Account } from '@/shared/accounts';
+import type { Account, CurrencyUse } from '@/shared/accounts';
 import { today } from '@/shared/dates';
 import { browserAhead, testId } from '@/web/lib/testing';
 import { AccountFormDialog } from './account-form';
@@ -260,7 +260,7 @@ describe('an edit sends only what changed, because the rest may be newer on the 
 describe('another currency for an account with transactions', () => {
   const everyday = testAccount(7, 'Everyday', { transactionCount: 1_200 });
   /** A server that wants it confirmed. */
-  const strict = (use = { transactions: 1_200, transfers: 2 }) =>
+  const strict = (use: CurrencyUse = { transactions: 1_200, transfers: 2 }) =>
     stubServer(({ body }) =>
       (body as { currencyConfirmed?: boolean }).currencyConfirmed
         ? { ...everyday, currency: 'USD' }
@@ -297,7 +297,34 @@ describe('another currency for an account with transactions', () => {
     strict({ transactions: 1, transfers: 0 });
     const { question } = await change();
     expect(question.textContent).toContain('Its only transaction keeps its figure');
-    expect(question.textContent).not.toContain('transfer');
+    expect(question.textContent).not.toMatch(/transfer|bin|recurring/);
+  });
+
+  it.each([
+    [
+      { transactions: 1, inBin: 1 },
+      'Its only transaction, which is in the bin, keeps its figure and is then in USD.',
+    ],
+    [
+      { transactions: 3, inBin: 3 },
+      'All 3 of its transactions, which are all in the bin, keep their figures and are then in USD.',
+    ],
+    [
+      { transactions: 4, inBin: 1 },
+      'All 4 of its transactions, 1 of them in the bin, keep their figures and are then in USD.',
+    ],
+    [
+      { transactions: 4, unequalTransfers: 1 },
+      '1 linked transfer is then in one currency, with two amounts that differ.',
+    ],
+    [
+      { transactions: 4, reopened: 2 },
+      '2 recurring items are open again, as the payment is then in another currency.',
+    ],
+  ])('says what else it means: %o', async (use, text) => {
+    strict({ transfers: 0, ...use });
+    const { question } = await change();
+    expect(question.textContent).toContain(text);
   });
 
   it('goes back to the form when the owner cancels, and asks again', async () => {

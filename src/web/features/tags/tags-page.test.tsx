@@ -93,6 +93,11 @@ describe('the tags page', () => {
     fireEvent.change(await name(), { target: { value: 'cottage' } });
     press('Save');
     expect(await screen.findByText('“Cottage” already exists')).toBeTruthy();
+    // Of another name nobody knows it yet.
+    fireEvent.change(await name(), { target: { value: 'Cottages' } });
+    expect(screen.queryByText('“Cottage” already exists')).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Merge into Cottage…' })).toBeNull();
+    fireEvent.change(await name(), { target: { value: 'cottage' } });
     answer = null;
     press('Merge into Cottage…');
     const question = await screen.findByRole('alertdialog', { name: 'Merge Work into Cottage?' });

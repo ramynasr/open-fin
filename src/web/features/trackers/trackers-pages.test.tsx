@@ -255,6 +255,7 @@ it('adds a tracker for two categories with a target', async () => {
   submit();
   expect(await screen.findByText('Another tracker has this name')).toBeTruthy();
   fill('Name', 'Food and car');
+  expect(screen.queryByText('Another tracker has this name')).toBeNull();
   submit();
   expect((await card('Food and car')).textContent).toContain('$95.00 of $200.00');
   await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());

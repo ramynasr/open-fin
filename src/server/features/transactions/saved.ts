@@ -1,7 +1,7 @@
 import { eq, sql } from 'drizzle-orm';
 import type { Db } from '../../../db/client.ts';
 import { savedFilters } from '../../../db/schema/index.ts';
-import { foldName } from '../../../shared/names.ts';
+import { foldName, tidyName } from '../../../shared/names.ts';
 import type {
   SavedFilter,
   SavedFilterCreate,
@@ -50,16 +50,21 @@ function refuseTakenName(db: Db, name: string, self?: string) {
 
 export function createSavedFilter(db: Db, values: SavedFilterCreate): { id: string } {
   refuseTakenName(db, values.name);
-  return db.insert(savedFilters).values(values).returning({ id: savedFilters.id }).get();
+  return db
+    .insert(savedFilters)
+    .values({ ...values, name: tidyName(values.name) })
+    .returning({ id: savedFilters.id })
+    .get();
 }
 
 export function updateSavedFilter(db: Db, id: string, changes: SavedFilterUpdate) {
-  if (changes.name !== undefined) refuseTakenName(db, changes.name, id);
+  const { name } = changes;
+  if (name !== undefined) refuseTakenName(db, name, id);
   // Setting nothing at all is an error to the database.
   const updatedAt = new Date().toISOString();
   const { changes: found } = db
     .update(savedFilters)
-    .set({ ...changes, updatedAt })
+    .set({ ...changes, ...(name !== undefined && { name: tidyName(name) }), updatedAt })
     .where(eq(savedFilters.id, id))
     .run();
   if (found === 0) fail(404, 'No such saved filter');

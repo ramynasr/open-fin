@@ -23,6 +23,8 @@ export const payeesDelete = z.strictObject({
   ids: z.array(idSchema).min(1),
   /** The owner was told that nothing uses them, so none goes when that is no longer so. */
   onlyUnused: z.boolean().default(false),
+  /** Those the owner was told are still used elsewhere. None goes when another one is by now. */
+  usedIds: z.array(idSchema).optional(),
 });
 export type PayeesDelete = z.infer<typeof payeesDelete>;
 

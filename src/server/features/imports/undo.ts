@@ -346,7 +346,10 @@ function bury(
     .filter(({ transactionId }) => !staying.has(transactionId))
     .flatMap(({ transactionId, tombstones }) => {
       const heir = heirs.get(transactionId);
-      if (heir?.isHere) return [];
+      if (heir?.isHere) {
+        handOver(db, heir.id, tombstones);
+        return [];
+      }
       const rowId = heir?.id ?? (gone.has(transactionId) ? transactionId : null);
       return tombstones.map((tombstone) => (rowId ? { ...tombstone, rowId } : tombstone));
     })
@@ -365,6 +368,34 @@ function bury(
     [...readKnownIds(db, [...gone]), ...externalIds],
   );
   saveTombstones(db, [...earlier, ...tombstones]);
+}
+
+/**
+ * Leaves what was known of a purchase to the import that added it last, whose undo then brings that
+ * back with what it knows itself. It is all of one row, as that is one purchase.
+ */
+function handOver(
+  db: Db,
+  heirId: string,
+  tombstones: BatchChanges['unburied'][number]['tombstones'],
+) {
+  const isAdded = sql`exists (select 1 from json_each(${importBatches.changes}, '$.unburied') where value ->> 'transactionId' = ${heirId})`;
+  for (const { id, changes } of db.select().from(importBatches).where(isAdded).all()) {
+    const { unburied, ...rest } = changes as BatchChanges;
+    const next = unburied.map((one) => {
+      const [own] = one.tombstones;
+      if (one.transactionId !== heirId || !own) return one;
+      const rowId = own.rowId ?? own.id;
+      return {
+        ...one,
+        tombstones: [...one.tombstones, ...tombstones.map((earlier) => ({ ...earlier, rowId }))],
+      };
+    });
+    db.update(importBatches)
+      .set({ changes: { ...rest, unburied: next } satisfies BatchChanges })
+      .where(eq(importBatches.id, id))
+      .run();
+  }
 }
 
 /**

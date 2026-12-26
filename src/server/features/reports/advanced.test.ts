@@ -617,6 +617,13 @@ describe('saved reports', () => {
     expect((await call('PATCH', `/${id}`, { pinned: true })).status).toBe(404);
   });
 
+  it('saves a name with one space between words, as a page shows it', async () => {
+    const id = await save('Green  tea');
+    expect((await list())[0]?.name).toBe('Green tea');
+    await call('PATCH', `/${id}`, { name: 'Black   tea' });
+    expect((await list())[0]?.name).toBe('Black tea');
+  });
+
   it('refuses a name that another one has, but not its own', async () => {
     const id = await save('Épicerie');
     const other = await save('Tea');

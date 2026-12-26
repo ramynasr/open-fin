@@ -653,6 +653,29 @@ it('locks a typed confirmation until the exact name is entered', () => {
   expect(onConfirm).toHaveBeenCalledOnce();
 });
 
+it('takes a name from before with two spaces as the page shows it', () => {
+  render(
+    <ConfirmDialog
+      open
+      onOpenChange={vi.fn()}
+      title="Delete account"
+      confirmLabel="Delete"
+      typeToConfirm="Every  day"
+      onConfirm={vi.fn()}
+    />,
+  );
+  const confirm = screen.getByRole<HTMLButtonElement>('button', { name: 'Delete' });
+  for (const [typed, isLocked] of [
+    ['Everyday', true],
+    ['every day', true],
+    ['Every day', false],
+    ['Every  day', false],
+  ] as const) {
+    fireEvent.change(screen.getByRole('textbox'), { target: { value: typed } });
+    expect(confirm.disabled, typed).toBe(isLocked);
+  }
+});
+
 it('takes a word in capitals too, as a phone may write it, and asks for none', () => {
   render(
     <ConfirmDialog

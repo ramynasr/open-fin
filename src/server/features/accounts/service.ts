@@ -25,6 +25,7 @@ import {
 } from '../../../shared/accounts.ts';
 import { addDays, type DateRange, daysInRange, formatDate, today } from '../../../shared/dates.ts';
 import { accountKinds } from '../../../shared/lists.ts';
+import type { Currency } from '../../../shared/money.ts';
 import { nameKey, tidyName } from '../../../shared/names.ts';
 import { saveAnchor, setOpeningBalance } from '../../lib/anchors.ts';
 import { fail } from '../../lib/errors.ts';
@@ -40,8 +41,9 @@ import { readPreferences } from '../../lib/preferences.ts';
 import { forgetAccount } from '../../lib/reassign.ts';
 import { readDismissed, readProgress } from '../imports/progress.ts';
 import { afterReopening } from '../recurring/closed-accounts.ts';
+import { countReopened } from '../recurring/settle.ts';
 import { countRefunds } from '../refunds/read.ts';
-import { readTransfers, withParts } from '../transactions/links.ts';
+import { readSides, readTransfers, withParts } from '../transactions/links.ts';
 
 type Row = typeof accounts.$inferSelect;
 
@@ -80,13 +82,9 @@ const readOpening = (db: Db, accountId: string) =>
 const repeatsOn = (accountId: string) =>
   or(eq(recurringSeries.accountId, accountId), eq(recurringSeries.toAccountId, accountId));
 
-/** The transactions of an account, a split once and without deleted ones. */
-const isCounted = (accountId: string) =>
-  and(
-    eq(transactions.accountId, accountId),
-    isNull(transactions.parentId),
-    isNull(transactions.deletedAt),
-  );
+/** The transactions of an account, a split once and those in the bin as well. */
+const isWhole = (accountId: string) =>
+  and(eq(transactions.accountId, accountId), isNull(transactions.parentId));
 
 function toAccount(
   db: Db,
@@ -103,7 +101,11 @@ function toAccount(
     .where(repeatsOn(id))
     .orderBy(recurringSeries.name)
     .all();
-  const counted = db.select({ value: count() }).from(transactions).where(isCounted(id)).get();
+  const counted = db
+    .select({ value: count() })
+    .from(transactions)
+    .where(and(isWhole(id), isNull(transactions.deletedAt)))
+    .get();
   return {
     ...{ id, name, type, kind, institution, currency, creditLimit, interestRateBps },
     ...{ excludeFromPlan, excludeFromReports, excludeFromNetWorth, hidden },
@@ -226,10 +228,11 @@ export function updateAccount(db: Db, id: string, changes: AccountUpdate): Accou
     }
     const kind = kindOf(details.type ?? row.type);
     checkLimit(kind, details.creditLimit);
-    const isOtherCurrency = (details.currency ?? row.currency) !== row.currency;
+    const { currency = row.currency } = details;
+    const isOtherCurrency = currency !== row.currency;
     if (kind !== row.kind || isOtherCurrency) {
       refuseForGoals(tx, row);
-      if (isOtherCurrency && !currencyConfirmed) refuseForTransactions(tx, row);
+      if (isOtherCurrency && !currencyConfirmed) refuseForTransactions(tx, row, currency);
       dropUsualAccount(tx, id);
     }
     if (kind !== row.kind) {
@@ -252,23 +255,28 @@ function refuseForGoals(db: Db, { id, name }: Row) {
 }
 
 /** Every amount keeps its figure in the new currency, which is seldom what the owner is after. */
-function refuseForTransactions(db: Db, { id, name, currency }: Row) {
-  const rows = db.select({ id: transactions.id }).from(transactions).where(isCounted(id)).all();
+function refuseForTransactions(db: Db, { id, name, currency }: Row, next: Currency) {
+  const { id: rowId, deletedAt } = transactions;
+  const rows = db.select({ id: rowId, deletedAt }).from(transactions).where(isWhole(id)).all();
   if (rows.length === 0) return;
-  const others = db
-    .select({ id: accounts.id })
-    .from(accounts)
-    .where(and(eq(accounts.currency, currency), ne(accounts.id, id)))
-    .all();
-  const alike = new Set(others.map((other) => other.id));
-  const ids = withParts(
-    db,
-    rows.map((row) => row.id),
+  const live = rows.flatMap((row) => (row.deletedAt === null ? row.id : []));
+  // The id of each linked transaction or part, with that of the other side.
+  const links = [...readTransfers(db, withParts(db, live))].map(
+    ([ownId, { transactionId, partId }]) => [ownId, partId ?? transactionId] as const,
   );
-  const links = [...readTransfers(db, ids).values()];
+  const sides = readSides(db, links.flat());
+  const pairs = links.map(([ownId, otherId]) => [sides.get(ownId), sides.get(otherId)] as const);
+  const inBin = rows.length - live.length;
+  const unequalTransfers = pairs.filter(
+    ([own, other]) => other?.currency === next && own?.amount !== -other.amount,
+  ).length;
+  const reopened = countReopened(db, id, next);
   const details: CurrencyUse = {
     transactions: rows.length,
-    transfers: links.filter(({ accountId }) => alike.has(accountId)).length,
+    transfers: pairs.filter(([, other]) => other?.currency === currency).length,
+    ...(inBin > 0 && { inBin }),
+    ...(unequalTransfers > 0 && { unequalTransfers }),
+    ...(reopened > 0 && { reopened }),
   };
   const message = `${name} has transactions, and their amounts would keep their figures in another currency. Confirm that first.`;
   fail(409, message, { code: 'currency_in_use', details });

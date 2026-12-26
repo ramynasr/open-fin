@@ -55,6 +55,13 @@ it('changes only what is sent, and deletes', async () => {
   expect((await call('DELETE', path)).status).toBe(404);
 });
 
+it('saves a name with one space between words, as a page shows it', async () => {
+  const { id } = (await save('Green  tea', thisMonth)).body;
+  expect((await list())[0]?.name).toBe('Green tea');
+  await call('PATCH', `/transactions/saved/${id}`, { name: 'Black   tea' });
+  expect((await list())[0]?.name).toBe('Black tea');
+});
+
 it('refuses a name that is taken, whatever the case and accents', async () => {
   await save('Épicerie', thisMonth);
   const { id } = (await save('Tea', thisMonth)).body;
