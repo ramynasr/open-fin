@@ -61,7 +61,7 @@ export function MonthSoFar({
   if (target === null) {
     return (
       <div className="flex flex-wrap items-baseline justify-between gap-x-3">
-        <span className="font-medium">{label}</span>
+        <span className="min-w-0 font-medium">{label}</span>
         <Money amount={spent} currency={currency} className="text-lg font-semibold" />
       </div>
     );

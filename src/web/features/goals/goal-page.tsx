@@ -72,7 +72,7 @@ export function GoalPage({ goalId }: { goalId: string }) {
         </>
       }
     >
-      <div className="grid gap-4 lg:grid-cols-[1fr_22rem] lg:items-start">
+      <div className="grid grid-cols-1 gap-4 lg:grid-cols-[1fr_22rem] lg:items-start">
         <div className="min-w-0 space-y-4">
           <Progress goal={goal} />
           <Ledger goal={goal} entries={entries} onAsk={ask} />
@@ -84,7 +84,7 @@ export function GoalPage({ goalId }: { goalId: string }) {
   );
 }
 
-const box = 'space-y-4 rounded-xl border bg-card p-4 sm:p-5';
+const box = 'min-w-0 space-y-4 rounded-xl border bg-card p-4 sm:p-5';
 
 function Progress({ goal }: { goal: Goal }) {
   const { currency, saved, spent, setAside, left, thisMonth } = goal;
