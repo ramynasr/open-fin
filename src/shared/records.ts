@@ -48,8 +48,8 @@ export interface WidenedItem {
 export interface Usage {
   /** A split counts once, and deleted ones not at all. */
   transactions: number;
-  /** Deleted ones, which can come back. Only counted for a payee. */
-  inBin?: number;
+  /** Deleted ones, which can come back. */
+  inBin: number;
   /** Payees with this default category. */
   payees: number;
   rules: number;
@@ -62,5 +62,13 @@ export interface Usage {
   savedReports: number;
   notifications: number;
 }
+
+/**
+ * How many transactions in the bin the owner was told of that have the record. They come back without it,
+ * so it stays when there are more.
+ */
+export const recordDelete = z.strictObject({
+  inBin: z.coerce.number().int().min(0).default(0),
+});
 
 export const isUsed = (usage: Usage): boolean => Object.values(usage).some((count) => count > 0);

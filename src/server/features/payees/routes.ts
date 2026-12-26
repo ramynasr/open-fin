@@ -1,8 +1,8 @@
 import { Hono } from 'hono';
 import { z } from 'zod';
 import { idSchema } from '../../../shared/ids.ts';
-import { payeeDelete, payeesDelete, payeeUpdate } from '../../../shared/payees.ts';
-import { type AdjustedFilter, mergeRequest } from '../../../shared/records.ts';
+import { payeesDelete, payeeUpdate } from '../../../shared/payees.ts';
+import { type AdjustedFilter, mergeRequest, recordDelete } from '../../../shared/records.ts';
 import { emitChanged } from '../../lib/hooks.ts';
 import { validate } from '../../lib/validate.ts';
 import {
@@ -35,7 +35,7 @@ export const payeesRoutes = new Hono()
     return c.body(null, 204);
   })
   .get('/:id/usage', param, (c) => c.json(readPayeeUsage(c.var.db, c.req.valid('param').id)))
-  .delete('/:id', param, validate('query', payeeDelete), async (c) => {
+  .delete('/:id', param, validate('query', recordDelete), async (c) => {
     const { db } = c.var;
     await emitChanged(db, deletePayee(db, c.req.valid('param').id, c.req.valid('query').inBin));
     return c.body(null, 204);

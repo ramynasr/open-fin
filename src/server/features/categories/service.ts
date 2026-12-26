@@ -3,6 +3,7 @@ import type { Db } from '../../../db/client.ts';
 import { categories, payees, rules } from '../../../db/schema/index.ts';
 import {
   type CategoryCreate,
+  type CategoryDelete,
   type CategoryItem,
   type CategoryPlace,
   type CategoryUpdate,
@@ -21,7 +22,7 @@ import { readCategoryTree } from '../../lib/category-tree.ts';
 import { fail } from '../../lib/errors.ts';
 import { refuseTakenName } from '../../lib/names.ts';
 import { emptiedFilters, reassignCategory } from '../../lib/reassign.ts';
-import { readUsage, transactionsByCategory } from '../../lib/usage.ts';
+import { readUsage, refuseUntold, transactionsByCategory } from '../../lib/usage.ts';
 import { widenedItems } from '../plan/after-merge.ts';
 import { readItems } from '../plan/read.ts';
 import { readCategories } from '../reference/service.ts';
@@ -183,8 +184,8 @@ export function readCategoryUsage(db: Db, id: string): Usage {
 
 /**
  * Deletes a category once `replacementId` says what its records get instead: another category, or
- * null for none. What is under it moves up into its place. Deleted transactions of a transfer category
- * go to the one the app has for transfers.
+ * null for none. What is under it moves up into its place. Transactions in the bin get the same as the
+ * others, and it stays when more of them have it than the owner was told of.
  *
  * Like `mergeCategory`, it returns the ids for `emit('transactions.changed')`, and adds to `adjusted`
  * what the owner should look at.
@@ -192,7 +193,7 @@ export function readCategoryUsage(db: Db, id: string): Usage {
 export function deleteCategory(
   db: Db,
   id: string,
-  replacementId?: string | null,
+  { replacementId, inBin = 0 }: CategoryDelete,
   adjusted: AdjustedFilter[] = [],
   planned: WidenedItem[] = [],
 ): string[] {
@@ -208,12 +209,13 @@ export function deleteCategory(
         details: usage,
       });
     }
+    refuseUntold('category', category, usage, inBin);
     if (replacementId === null && category.kind === 'transfer' && isUsed(usage)) {
       fail(422, 'Without it, transfers would count as income and spending. Choose another one.', {
         code: 'transfer_needed',
       });
     }
-    // Deleted transactions are no use of it, but can be restored, and must be transfers then too.
+    // An import that is not saved yet is no use of it, but its rows must stay transfers too.
     const standIn =
       category.kind === 'transfer'
         ? [...tree.byId.values()].find(({ systemKey }) => systemKey === 'transfer')

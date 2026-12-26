@@ -11,10 +11,8 @@ export const payeesQuery = featureQuery({
 });
 
 /** `inBin` is how many transactions in the bin the owner was told of. */
-export const deletePayee = (id: string, { inBin = 0 }: Usage) => {
-  const query = inBin > 0 ? { inBin: `${inBin}` } : {};
-  return send(api.payees[':id'].$delete({ param: { id }, query }));
-};
+export const deletePayee = (id: string, { inBin }: Usage) =>
+  send(api.payees[':id'].$delete({ param: { id }, query: { inBin: `${inBin}` } }));
 
 /** Of those without transactions. */
 export const deletePayees = (ids: string[], { usedIds, inBin }: ToldOfMany) => {

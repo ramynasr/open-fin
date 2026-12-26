@@ -73,7 +73,7 @@ export function PayeesPage() {
         picker={(target, offers) => <PayeePicker label="Payee" {...target} offers={offers} />}
         form={(payee, dialog) => <PayeeForm payee={payee} {...dialog} />}
         mergeNote={mergeNote('It')}
-        consequence={({ transactions, inBin = 0, rules }) => (
+        consequence={({ transactions, inBin, rules }) => (
           <>
             {transactions > 0 && (
               <p>
@@ -82,7 +82,7 @@ export function PayeesPage() {
                   : 'Those transactions stay. Without a payee they show the bank’s own text, and a rule can give them another.'}
               </p>
             )}
-            {inBin > 0 && <p>{comesBack(inBin, 'payee')}</p>}
+            {inBin > 0 && <p>{comesBack(inBin, 'without a payee')}</p>}
             {rules > 0 && <p>Rules that give this payee stop doing so. What else they do stays.</p>}
           </>
         )}

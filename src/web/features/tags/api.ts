@@ -1,5 +1,6 @@
 import { useIsMutating, useMutation, useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
+import type { Usage } from '@/shared/records';
 import { api, send } from '@/web/lib/api';
 import { featureQuery, invalidate } from '@/web/lib/invalidation';
 import { clashIn } from '../records/changes';
@@ -9,6 +10,10 @@ export const tagsQuery = featureQuery({
   dependsOn: ['transactions'],
   queryFn: () => send(api.tags.$get()),
 });
+
+/** `inBin` is how many transactions in the bin the owner was told of. */
+export const deleteTag = (id: string, { inBin }: Usage) =>
+  send(api.tags[':id'].$delete({ param: { id }, query: { inBin: `${inBin}` } }));
 
 export const mergeTags = (fromIds: string[], toId: string) =>
   send(api.tags.merge.$post({ json: { fromIds, toId } }));

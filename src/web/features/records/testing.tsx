@@ -48,7 +48,7 @@ export const refusal = (status: number, code: string, message: string, details?:
   Response.json({ error: { code, message, details } }, { status });
 
 export const unused: Usage = {
-  ...{ transactions: 0, payees: 0, rules: 0, trackers: 0, planned: 0 },
+  ...{ transactions: 0, inBin: 0, payees: 0, rules: 0, trackers: 0, planned: 0 },
   ...{ recurring: 0, refunds: 0, savedFilters: 0, savedReports: 0, notifications: 0 },
 };
 

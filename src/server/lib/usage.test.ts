@@ -75,7 +75,7 @@ it('counts a rule once that has a record in its conditions and its actions', () 
   expect(readUsage(db, 'tag', id).rules).toBe(1);
 });
 
-it('counts transactions as the owner sees them: a split once, and no deleted ones', () => {
+it('counts transactions as the owner sees them: a split once, and deleted ones apart', () => {
   const db = createTestDb();
   const accountId = addAccount(db).id;
   const [categoryId, payeeId] = [addCategory(db, 'Food').id, addPayee(db, 'Grocer').id];
@@ -86,6 +86,11 @@ it('counts transactions as the owner sees them: a split once, and no deleted one
     tags: [trip, gift].map((id) => readUsage(db, 'tag', id).transactions),
     byTag: [trip, gift].map((id) => countByTag(db).get(id) ?? 0),
   });
+  const inBin = () => [
+    readUsage(db, 'category', categoryId).inBin,
+    readUsage(db, 'payee', payeeId).inBin,
+    ...[trip, gift].map((id) => readUsage(db, 'tag', id).inBin),
+  ];
   const one = { accountId, amount: -3, payeeId };
   addTransaction(db, { ...one, categoryId, tagIds: [trip] });
   const split = addTransaction(db, {
@@ -98,8 +103,10 @@ it('counts transactions as the owner sees them: a split once, and no deleted one
     ],
   });
   expect(count()).toEqual({ category: 2, payee: 2, tags: [2, 1], byTag: [2, 1] });
+  expect(inBin()).toEqual([0, 0, 0, 0]);
   updateTransactions(db, [split.id], { deletedAt: '2026-03-11T00:00:00Z' }, 'manual');
   expect(count()).toEqual({ category: 1, payee: 1, tags: [1, 0], byTag: [1, 0] });
+  expect(inBin()).toEqual([1, 1, 1, 1]);
 });
 
 it('takes names for the same that differ only by case, accents or space around them', () => {

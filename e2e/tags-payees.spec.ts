@@ -2,7 +2,7 @@ import type { Page } from '@playwright/test';
 import { closeDatabase, openDatabase } from '../src/db/client';
 import { accounts, rules } from '../src/db/schema';
 import { ledgerLines } from '../src/server/lib/ledger';
-import { addPayee, addTransaction } from '../src/server/lib/testing';
+import { addPayee, addTag, addTransaction } from '../src/server/lib/testing';
 import { today } from '../src/shared/dates';
 import type { Filter } from '../src/shared/filters';
 import type { Reference } from '../src/shared/reference';
@@ -220,6 +220,28 @@ test.describe('tags', () => {
     await expect(actions(page, 'Birthdays')).toHaveCount(0);
     await expect(page.getByRole('grid', { name: 'Tags' })).toBeFocused();
     expect(transactionsWith(freshApp.databasePath, {}).size).toBe(all);
+  });
+
+  test('a tag with a transaction in the bin says so before it is deleted', async ({
+    page,
+    freshApp,
+  }) => {
+    changeDatabase(freshApp.databasePath, (db) => {
+      const tagIds = [addTag(db, 'QA Binned').id];
+      const accountId = db.select().from(accounts).get()?.id ?? '';
+      const deletedAt = '2026-03-11T10:00:00.000Z';
+      addTransaction(db, { accountId, tagIds, date: '2026-03-10', deletedAt, amount: -500 });
+    });
+    await page.reload();
+    await act(page, 'QA Binned', 'Delete…');
+    const question = page.getByRole('dialog', { name: 'Delete QA Binned?' });
+    await expect(question).toContainText('Used by 1 transaction in the bin.');
+    await expect(question).toContainText(
+      '1 transaction in the bin comes back without this tag if you restore it.',
+    );
+    await question.getByRole('button', { name: 'Delete tag' }).press('Enter');
+    await expect(question).toHaveCount(0);
+    await expect(actions(page, 'QA Binned')).toHaveCount(0);
   });
 });
 

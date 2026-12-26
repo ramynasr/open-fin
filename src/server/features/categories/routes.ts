@@ -45,13 +45,10 @@ export const categoriesRoutes = new Hono()
   .get('/:id/usage', param, (c) => c.json(readCategoryUsage(c.var.db, c.req.valid('param').id)))
   .delete('/:id', param, validate('json', categoryDelete), async (c) => {
     const { db } = c.var;
-    const { replacementId } = c.req.valid('json');
     const adjusted: AdjustedFilter[] = [];
     const planned: WidenedItem[] = [];
-    await emitChanged(
-      db,
-      deleteCategory(db, c.req.valid('param').id, replacementId, adjusted, planned),
-    );
+    const { id } = c.req.valid('param');
+    await emitChanged(db, deleteCategory(db, id, c.req.valid('json'), adjusted, planned));
     return adjusted.length + planned.length > 0
       ? c.json(toLookAt(adjusted, planned))
       : c.body(null, 204);

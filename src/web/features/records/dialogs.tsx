@@ -194,9 +194,9 @@ export function DeleteDialog(props: DeleteDialogProps) {
   );
 }
 
-/** What a deletion means for the transactions in the bin that have the record. */
-export const comesBack = (count: number, noun: string) =>
-  `${plural(count, 'transaction')} in the bin ${count === 1 ? 'comes' : 'come'} back without a ${noun} if you restore ${count === 1 ? 'it' : 'them'}.`;
+/** What a deletion means for the transactions in the bin that have the record: how they come back. */
+export const comesBack = (count: number, how: string) =>
+  `${plural(count, 'transaction')} in the bin ${count === 1 ? 'comes' : 'come'} back ${how} if you restore ${count === 1 ? 'it' : 'them'}.`;
 
 /** What the owner was told of the records in a selection. */
 export interface ToldOfMany {
@@ -263,7 +263,7 @@ export function DeleteManyDialog(props: DeleteManyDialogProps) {
           or a transaction in the bin, which goes on without a {noun}.
         </p>
       )}
-      {inBin > 0 && <p>{comesBack(inBin, noun)}</p>}
+      {inBin > 0 && <p>{comesBack(inBin, `without a ${noun}`)}</p>}
       {filing > 0 && <p>{some(filing, 'has', 'have')} a default category, which goes too.</p>}
       <p>
         {used === 0 && `Nothing uses ${records.length === 1 ? 'it' : 'them'}. `}This cannot be

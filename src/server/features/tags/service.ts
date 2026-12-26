@@ -8,7 +8,7 @@ import type { TagCreate, TagItem, TagUpdate } from '../../../shared/tags.ts';
 import { fail } from '../../lib/errors.ts';
 import { refuseTakenName } from '../../lib/names.ts';
 import { reassignTag } from '../../lib/reassign.ts';
-import { countByTag, readUsage } from '../../lib/usage.ts';
+import { countByTag, readUsage, refuseUntold } from '../../lib/usage.ts';
 
 const { compare } = new Intl.Collator('en-CA', { numeric: true });
 
@@ -67,5 +67,16 @@ export function replaceTags(
       return ids;
     });
     return [...new Set(changed)];
+  });
+}
+
+/**
+ * Deletes a tag, unless more transactions in the bin have it than the owner was told of: those come back
+ * without it. Returns the ids as `replaceTags`.
+ */
+export function deleteTag(db: Db, id: string, toldInBin: number): string[] {
+  return db.transaction((tx) => {
+    refuseUntold('tag', find(tx, id), readUsage(tx, 'tag', id), toldInBin);
+    return replaceTags(tx, [id]);
   });
 }

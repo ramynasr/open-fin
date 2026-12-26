@@ -7,7 +7,7 @@ import type { AdjustedFilter, MergeRequest, Usage } from '../../../shared/record
 import { fail } from '../../lib/errors.ts';
 import { refuseTakenName } from '../../lib/names.ts';
 import { reassignPayee, rememberName, renamePayeeInRules } from '../../lib/reassign.ts';
-import { countByPayee, countInBin, readUsage, usedPayees } from '../../lib/usage.ts';
+import { countByPayee, countInBin, readUsage, refuseUntold, usedPayees } from '../../lib/usage.ts';
 
 const { compare } = new Intl.Collator('en-CA', { numeric: true });
 
@@ -101,13 +101,7 @@ export function replacePayees(
  */
 export function deletePayee(db: Db, id: string, toldInBin: number): string[] {
   return db.transaction((tx) => {
-    const { name } = find(tx, id);
-    const inBin = countInBin(tx).get(id) ?? 0;
-    if (inBin > toldInBin) {
-      const which = inBin === 1 ? 'a transaction' : `${inBin} transactions`;
-      const message = `“${name}” has ${which} in the bin, which would come back without a payee. Confirm that first.`;
-      fail(409, message, { code: 'in_use' });
-    }
+    refuseUntold('payee', find(tx, id), readUsage(tx, 'payee', id), toldInBin);
     return replacePayees(tx, [id]);
   });
 }

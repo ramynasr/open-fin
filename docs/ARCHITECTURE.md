@@ -393,10 +393,13 @@ bin (`inBin`), which come back with their payee. A new place that keeps a payee'
 `usage.test.ts` has one test for each. `POST /api/payees/delete` deletes several, and refuses when
 one of them has a transaction. With `onlyUnused`, which the page sends when it says that nothing
 uses them, it refuses when anything does by now. Otherwise the page sends as `usedIds` the ones it
-showed as still used elsewhere, and it refuses when that goes for any other by now. This request and
-`DELETE /api/payees/:id` take as `inBin` how many transactions in the bin the owner was told of, for a
-selection of all its payees together, and refuse when there are more. So none loses its payee before
-the page has said that it comes back without one.
+showed as still used elsewhere, and it refuses when that goes for any other by now.
+
+**Records of the bin.** Transactions in the bin come back with their payee, category and tags, so
+`readUsage` counts them too, apart from the others, as `inBin`. A request that deletes a payee, a tag or a
+category takes as `inBin` how many of them the owner was told of, for a selection of payees all together,
+and refuses when there are more (`refuseUntold`). So none loses a record before the page has said how it
+comes back. A category that only they have still asks what takes its place, which they then get.
 
 **Periods.** "Prior period" always comes from `comparePeriod`, or `compareRange` for the dates of a
 filter, which compare finished periods whole and the one in progress with the same days of its counterpart; see "Comparing periods".

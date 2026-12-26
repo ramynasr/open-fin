@@ -196,6 +196,27 @@ describe('the tags page', () => {
       expect(changes).toMatchObject([{ method: 'DELETE', path: `/api/tags/${cottage}` }]),
     );
   });
+
+  it('names the transactions in the bin, which come back without the tag', async () => {
+    let inBin = 1;
+    const told: (string | null)[] = [];
+    openPage('/settings/tags', ({ method, path, query }) => {
+      if (method === 'GET') return path.endsWith('/usage') ? { ...unused, inBin } : list;
+      told.push(query.get('inBin'));
+      if (told.length > 1) return null;
+      // Another one went there while the question was open.
+      inBin = 2;
+      return refusal(409, 'in_use', 'Two are in the bin');
+    });
+    await act('Work', 'Delete…');
+    expect(await screen.findByText('Used by 1 transaction in the bin.')).toBeTruthy();
+    expect(screen.getByText(/^1 transaction in the bin comes back without this tag/)).toBeTruthy();
+    press('Delete tag');
+    expect(await screen.findByText('Used by 2 transactions in the bin.')).toBeTruthy();
+    expect(screen.getByText(/^2 transactions in the bin come back without this tag/)).toBeTruthy();
+    press('Delete tag');
+    await waitFor(() => expect(told).toEqual(['1', '2']));
+  });
 });
 
 function CreatingPicker({ onChange }: { onChange: (value: string[]) => void }) {
