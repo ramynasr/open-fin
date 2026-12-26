@@ -1,6 +1,6 @@
 import { beforeEach, expect, it } from 'vitest';
 import type { Db } from '../../../db/client.ts';
-import { payeeAliases } from '../../../db/schema/index.ts';
+import { categories, payeeAliases } from '../../../db/schema/index.ts';
 import { addCategory, addPayee, createTestDb } from '../../lib/testing.ts';
 import { categoryFinder, cleanPayee, payeeFinder } from './names.ts';
 import { withinTime } from './testing.ts';
@@ -9,6 +9,14 @@ let db: Db;
 beforeEach(() => {
   db = createTestDb();
 });
+
+/** As it was stored when the space between words made another name. */
+const addOldCategory = (name: string, parentId: string | null) =>
+  db
+    .insert(categories)
+    .values({ name, nameKey: name.toLowerCase(), kind: 'expense', parentId })
+    .returning()
+    .get().id;
 
 it.each([
   ['TINY KETTLE CAFE #118', 'Tiny Kettle Cafe'],
@@ -55,6 +63,31 @@ it('finds a payee by its name and by its other spellings', () => {
   // A payee that has the name now comes before an old spelling.
   const own = addPayee(db, 'Hollow Oak Grocer');
   expect(payeeFinder(db)('HOLLOW OAK GROCER', null)?.id).toBe(own.id);
+});
+
+it.each([
+  ['the old one', ['QA  Top', 'QA Top']],
+  ['the clean one', ['QA Top', 'QA  Top']],
+])('finds the clean one of two that look the same, with %s added first', (_, names) => {
+  // A parent from when the space between words made another name is found as well.
+  const [food, home] = [addOldCategory('My  Food', null), addCategory(db, 'Home').id];
+  const add = (name: string) =>
+    name.includes('  ') ? addOldCategory(name, food) : addCategory(db, name, { parentId: food }).id;
+  const ids = Object.fromEntries(names.map((name) => [name, add(name)]));
+  const find = categoryFinder(db);
+  for (const path of ['My Food > QA Top', 'My  Food > qa  top', 'QA Top', 'QA  Top']) {
+    expect(find(path), path).toBe(ids['QA Top']);
+  }
+  addCategory(db, 'QA Top', { parentId: home });
+  expect(categoryFinder(db)('QA Top'), 'there are two clean ones').toBeNull();
+});
+
+it('finds an old category that nothing else looks like', () => {
+  const food = addOldCategory('My  Food', null);
+  const top = addOldCategory('QA  Top', food);
+  for (const path of ['QA Top', 'My Food > QA Top']) {
+    expect(categoryFinder(db)(path), path).toBe(top);
+  }
 });
 
 it('finds a category by its path or its name alone', () => {

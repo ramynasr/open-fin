@@ -115,19 +115,28 @@ export function splitPath(path: string): string[] {
   return path.split(mark).flatMap((name) => name.trim() || []);
 }
 
-/** Finds a category by its whole path, or by its last names when only one has them. */
+/**
+ * Finds a category by its whole path, or by its last names when only one has them. One with the right
+ * key goes before one that looks the same, from when the space between words made another name.
+ */
 export function categoryFinder(db: Db) {
   const all = db.select().from(categories).all();
   const byId = new Map(all.map((category) => [category.id, category]));
-  const pathOf = ({ name, parentId }: (typeof all)[number]): string[] => {
-    const parent = byId.get(parentId ?? '');
-    return parent ? [...pathOf(parent), nameKey(name)] : [nameKey(name)];
+  const pathOf = (category: (typeof all)[number]): typeof all => {
+    const parent = byId.get(category.parentId ?? '');
+    return parent ? [...pathOf(parent), category] : [category];
   };
   const paths = all.map((category) => ({ id: category.id, path: pathOf(category) }));
   const find = (names: string[]) => {
-    const matches = paths.filter(({ path }) =>
-      names.every((name, index) => path[path.length - names.length + index] === nameKey(name)),
-    );
+    const keys = names.map(nameKey);
+    const alike = paths.flatMap(({ id, path }) => {
+      const last = path.slice(-keys.length);
+      const isIt =
+        path.length >= keys.length && last.every((at, i) => nameKey(at.name) === keys[i]);
+      return isIt ? { id, path, old: last.filter((at, i) => at.nameKey !== keys[i]).length } : [];
+    });
+    const fewest = Math.min(...alike.map(({ old }) => old));
+    const matches = alike.filter(({ old }) => old === fewest);
     const whole = matches.find(({ path }) => path.length === names.length);
     return whole?.id ?? (matches.length === 1 ? matches[0]?.id : undefined);
   };
