@@ -13,6 +13,11 @@ export const changesHeader = 'Open-Fin-Changes';
 
 export const weekStarts = ['sunday', 'monday', 'saturday'] as const;
 export type WeekStart = (typeof weekStarts)[number];
+/** As a `Date` numbers the days of the week. */
+export const weekStartDay = { sunday: 0, monday: 1, saturday: 6 } as const satisfies Record<
+  WeekStart,
+  number
+>;
 export const themeChoices = ['system', 'light', 'dark'] as const;
 export type ThemeChoice = (typeof themeChoices)[number];
 

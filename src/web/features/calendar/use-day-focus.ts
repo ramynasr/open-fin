@@ -2,6 +2,7 @@ import { useRouter } from '@tanstack/react-router';
 import { useEffect, useRef } from 'react';
 import type { CalendarMonth } from '@/shared/calendar';
 import { addPeriods, isUsualYear, periodRange } from '@/shared/dates';
+import { useWeekStart } from '@/web/components/ui/calendar';
 import { calendarSearch, monthToShow } from './calendar-search';
 import { findRest } from './day-sheet';
 
@@ -39,6 +40,7 @@ export function useDayFocus(
   goTo: (month: string) => void,
 ) {
   const router = useRouter();
+  const weekStart = useWeekStart();
   const area = useRef<HTMLDivElement>(null);
   /** The day that the focus is on its way to, or null for the one the grid begins with. */
   const awaited = useRef<{ date: string | null } | null>(null);
@@ -50,8 +52,10 @@ export function useDayFocus(
     document.activeElement === document.body || !!area.current?.contains(document.activeElement);
   /** By the URL, which is ahead of the page when two keys come at once. */
   const asked = () =>
-    monthToShow(calendarSearch(router.latestLocation.search as Record<string, unknown>)) ??
-    thisMonth;
+    monthToShow(
+      calendarSearch(router.latestLocation.search as Record<string, unknown>),
+      weekStart,
+    ) ?? thisMonth;
 
   /** Turns this many months from the one asked for, and gives the day there. */
   function turn(step: number, from: string, isRepeat: boolean): string | null {

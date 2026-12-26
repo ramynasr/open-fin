@@ -2,6 +2,7 @@ import type { ComponentProps } from 'react';
 import { accountIdsText, type CalendarMonth, firstMonth, lastMonth } from '@/shared/calendar';
 import { periodOf, periodRange } from '@/shared/dates';
 import { MonthSwitcher } from '@/web/components/month-switcher';
+import { useWeekStart } from '@/web/components/ui/calendar';
 import { formatMonth } from '@/web/lib/date-text';
 import { useMediaQuery } from '@/web/lib/use-media-query';
 import { Answer, ChosenAccounts, HorizonNote, useAccounts } from './calendar-parts';
@@ -20,7 +21,7 @@ interface MonthTabProps {
 
 /** What is due and what happened, day by day in a month. */
 export function MonthTab({ search: asked, onChange }: MonthTabProps) {
-  const search = { ...asked, month: monthToShow(asked) };
+  const search = { ...asked, month: monthToShow(asked, useWeekStart()) };
   const answer = useCalendarMonth(search);
   const thisMonth = answer.data && periodOf(answer.data.today, 'month');
   const month = search.month ?? thisMonth;

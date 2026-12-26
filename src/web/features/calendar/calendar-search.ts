@@ -1,5 +1,6 @@
 import { useNavigate } from '@tanstack/react-router';
 import { accountIdsText, defaultSpan, monthGrid, type Span, spans } from '@/shared/calendar';
+import type { WeekStart } from '@/shared/data';
 import { isoDate, isUsualYear, monthKey, periodOf } from '@/shared/dates';
 import { currencies } from '@/shared/money';
 import { ownSearch } from '@/web/lib/search-params';
@@ -30,9 +31,12 @@ export const spanLabels: Record<Span, string> = {
 };
 
 /** The month to show: that of the day when the weeks of the other one do not have it. */
-export function monthToShow({ month, day }: CalendarSearch): string | undefined {
+export function monthToShow(
+  { month, day }: CalendarSearch,
+  weekStart: WeekStart,
+): string | undefined {
   if (!day) return month;
-  const weeks = month && monthGrid(month);
+  const weeks = month && monthGrid(month, weekStart);
   return weeks && day >= weeks.from && day <= weeks.to ? month : periodOf(day, 'month');
 }
 

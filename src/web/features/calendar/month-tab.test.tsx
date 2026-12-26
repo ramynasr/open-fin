@@ -9,6 +9,7 @@ import {
   monthGrid,
   totalEntries,
 } from '@/shared/calendar';
+import type { WeekStart } from '@/shared/data';
 import { addDays, daysInRange } from '@/shared/dates';
 import { App } from '@/web/app';
 import { PrivacyProvider } from '@/web/components/money';
@@ -75,7 +76,8 @@ function serve(path: string, { horizon = '2027-06-30', shown = entries } = {}) {
     wait: Promise<void> | null;
     entries: CalendarEntry[];
     today: string;
-  } = { refusal: null, wait: null, entries: shown, today: on };
+    weekStart: WeekStart;
+  } = { refusal: null, wait: null, entries: shown, today: on, weekStart: 'sunday' };
   openPage(path, ({ path, method }) => {
     if (path.startsWith('/api/transactions/') && method === 'DELETE') {
       state.entries = state.entries.filter(({ id }) => !path.endsWith(id));
@@ -94,7 +96,7 @@ function serve(path: string, { horizon = '2027-06-30', shown = entries } = {}) {
     const { month = state.today.slice(0, 7) } = calendarMonthQuery.parse(
       Object.fromEntries(url.searchParams),
     );
-    const grid = monthGrid(month);
+    const grid = monthGrid(month, state.weekStart);
     const days = Array.from({ length: daysInRange(grid) }, (_, index) => {
       const date = addDays(grid.from, index);
       const own = state.entries.filter((entry) => entry.date === date);
@@ -138,6 +140,22 @@ it('shows the days in weeks from Sunday, with what is on them in words', async (
   expect(cell(/May 1, 2026/).textContent).toMatch(/1 more/);
   const heading = screen.getByRole('heading', { name: 'In and out in May 2026' });
   expect(heading.parentElement?.textContent).toMatch(/\+\$2,500\.00-?.?\$1,262\.00$/);
+});
+
+it('begins each week on the day that the preferences say, also for the keys', async () => {
+  const { state } = serve('/calendar?view=month');
+  state.weekStart = 'monday';
+  const month = await grid();
+  const headings = within(month).getAllByRole('columnheader');
+  expect([headings[0], headings.at(-1)].map((heading) => heading?.textContent)).toEqual([
+    expect.stringMatching(/^Mon/),
+    expect.stringMatching(/^Sun/),
+  ]);
+  cell(/May 13, 2026/).focus();
+  key('Home');
+  expect(document.activeElement).toBe(cell(/May 11, 2026/));
+  key('End');
+  expect(document.activeElement).toBe(cell(/May 17, 2026/));
 });
 
 it('moves between days with the arrow keys, opens one, and gives the focus back', async () => {
