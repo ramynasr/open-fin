@@ -13,5 +13,32 @@
   "formatter": { "indentStyle": "space", "lineWidth": 100 },
   "javascript": { "formatter": { "quoteStyle": "single" } },
   "css": { "parser": { "tailwindDirectives": true } },
+  "overrides": [
+    {
+      "includes": [
+        "src/web/**",
+        "!src/web/**/*.test.ts",
+        "!src/web/**/*.test.tsx",
+        "!src/web/lib/today.ts"
+      ],
+      "linter": {
+        "rules": {
+          "style": {
+            "noRestrictedImports": {
+              "level": "error",
+              "options": {
+                "paths": {
+                  "@/shared/dates": {
+                    "importNames": ["today"],
+                    "message": "That is the clock of the browser. The server decides what day it is: use useToday() or today() from @/web/lib/today."
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  ],
   "assist": { "actions": { "source": { "organizeImports": "on" } } }
 }

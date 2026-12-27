@@ -63,3 +63,39 @@ export async function choose(picker: RegExp, option: RegExp) {
   fireEvent.click(await screen.findByRole('option', { name: option }));
 }
 export const press = (name: string) => fireEvent.click(screen.getByRole('button', { name }));
+
+/** A server with a long list: 200 rows and one more page after them, whose refresh can be held up. */
+export function serveLongList(itemOf: (number: number) => unknown, rest: object = {}) {
+  /** The cursor of each request, null for the first page. */
+  const asked: (string | null)[] = [];
+  let isHeld = Promise.resolve();
+  let release = () => {};
+  return {
+    asked,
+    async answer(query: URLSearchParams) {
+      const cursor = query.get('cursor');
+      asked.push(cursor);
+      await isHeld;
+      const items = Array.from({ length: 200 }, (_, index) => itemOf(1000 + index));
+      return cursor
+        ? { ...rest, items: [itemOf(2000)], nextCursor: null }
+        : { ...rest, items, nextCursor: 'next' };
+    },
+    /** Comes back to the page, which asks for its first rows again. They wait for `finish`. */
+    async startRefresh() {
+      isHeld = new Promise((resolve) => {
+        release = resolve;
+      });
+      fireEvent(window, new Event('visibilitychange'));
+      await waitFor(() => expect(asked).toEqual([null, null]));
+    },
+    finish: () => release(),
+  };
+}
+
+/** Scrolls a `DataTable` to its last row. */
+export function scrollToEnd(grid: HTMLElement) {
+  const frame = grid.parentElement as HTMLElement;
+  frame.scrollTop = 200 * 100;
+  fireEvent.scroll(frame);
+}

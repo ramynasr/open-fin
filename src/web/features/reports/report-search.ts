@@ -4,7 +4,7 @@ import {
   type RangeComparison,
   rangeComparison,
 } from '@/shared/comparison';
-import { type DateRangeSpec, periodOf, resolveRange, today } from '@/shared/dates';
+import { type DateRangeSpec, periodOf, resolveRange } from '@/shared/dates';
 import { type Filter, filterFromParams, filterSearch, filterToParams } from '@/shared/filters';
 import { idSchema } from '@/shared/ids';
 import { type Currency, currencies } from '@/shared/money';
@@ -32,6 +32,7 @@ import {
 import { describeRange, formatDate, formatMonth } from '@/web/lib/date-text';
 import { filterChips, withoutFilter } from '@/web/lib/filter-chips';
 import { ownSearch } from '@/web/lib/search-params';
+import { today } from '@/web/lib/today';
 
 const { level } = reportQuery.shape;
 const { period, group } = drillQuery.shape;
@@ -75,7 +76,7 @@ export const noDrill = {
 const lastMonth: DateRangeSpec = { kind: 'last-full', count: 1, unit: 'month' };
 const lastYear: DateRangeSpec = { kind: 'recent', count: 12, unit: 'month' };
 
-/** The day it was to the server when it made a report. Until there is one, that of the browser. */
+/** The day it was to the server when it made a report. Until there is one, the day it is there now. */
 export const dayOf = (report: Pick<Report, 'today'> | undefined): string =>
   report?.today ?? today();
 

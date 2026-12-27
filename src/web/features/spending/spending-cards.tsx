@@ -17,6 +17,7 @@ import { shareText } from '@/web/features/reports/report-table';
 import { useChange } from '@/web/features/reports/use-change';
 import { neutralColor, seriesColor } from '@/web/lib/chart-colors';
 import { formatDate } from '@/web/lib/date-text';
+import { useToday } from '@/web/lib/today';
 import { spendingQueryOptions } from './queries';
 import { RunningChart } from './running-chart';
 import {
@@ -37,7 +38,10 @@ const shownCategories = 5;
 const noSettings = spendingSearch({});
 function useThisMonth() {
   const { request, filter } = readRequest(noSettings);
-  return useQuery({ ...spendingQueryOptions(request, filter), select: withoutIncomeAlone });
+  return useQuery({
+    ...spendingQueryOptions(useToday(), request, filter),
+    select: withoutIncomeAlone,
+  });
 }
 
 /** Leaves out those that only the period compared with has. */

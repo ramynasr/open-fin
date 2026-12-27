@@ -510,6 +510,10 @@ function PlannedItem({
   );
 }
 
+/** The category of a part of other spending. The key of what has none is `none`. */
+export const groupName = (names: ReadonlyMap<string, string>, key: string) =>
+  key === 'none' ? 'Uncategorised' : (names.get(key) ?? 'A category');
+
 export function OtherSection({ plan, answer, names, ask, onOpen }: SectionProps) {
   const { other, currency } = plan;
   const { groups, estimate, actual, total } = other;
@@ -540,9 +544,7 @@ export function OtherSection({ plan, answer, names, ask, onOpen }: SectionProps)
           {groups.map(({ key, amount, fromGoals, count }) => (
             <li key={key} className="flex flex-wrap items-center gap-x-3 py-2.5">
               <div className="min-w-0 flex-1 basis-40">
-                <OpenLines onClick={() => onOpen('other', key)}>
-                  {names.get(key) ?? 'Uncategorised'}
-                </OpenLines>
+                <OpenLines onClick={() => onOpen('other', key)}>{groupName(names, key)}</OpenLines>
                 <div className="text-xs text-muted-foreground">
                   {plural(count, 'line')}
                   {fromGoals > 0 && (

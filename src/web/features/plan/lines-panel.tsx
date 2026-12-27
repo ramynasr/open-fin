@@ -11,11 +11,13 @@ import { Money } from '@/web/components/money';
 import { EmptyState, ErrorState } from '@/web/components/states';
 import { Button, buttonVariants } from '@/web/components/ui/button';
 import { Sheet, SheetContent, SheetDescription, SheetTitle } from '@/web/components/ui/sheet';
-import { payeeOf } from '@/web/features/reports/lines-panel';
+import { categoryText, payeeOf } from '@/web/features/reports/lines-panel';
 import { ApiError } from '@/web/lib/api';
 import { formatDate, formatMonth } from '@/web/lib/date-text';
+import { moreRows } from '@/web/lib/more-rows';
 import { plural } from '@/web/lib/plural';
 import { useReference } from '@/web/lib/reference';
+import { useToday } from '@/web/lib/today';
 import { useOnePress } from '@/web/lib/use-one-press';
 import { planLinesOptions, usePlanChange } from './queries';
 
@@ -54,7 +56,7 @@ export function LinesPanel({
 }
 
 function Lines({ month, drill, title, register }: Opened) {
-  const lines = useInfiniteQuery(planLinesOptions(month, drill));
+  const lines = useInfiniteQuery(planLinesOptions(useToday(), month, drill));
   const { currency, section } = drill;
   const first = lines.data?.pages[0];
   const rows = useMemo(() => lines.data?.pages.flatMap(({ items }) => items) ?? [], [lines.data]);
@@ -67,7 +69,7 @@ function Lines({ month, drill, title, register }: Opened) {
 
   const columns = useMemo(() => {
     const names = new Map(reference?.categories.map(({ id, name }) => [id, name]));
-    const nameOf = ({ categoryId }: PlanLine) => names.get(categoryId ?? '') ?? 'Uncategorised';
+    const nameOf = ({ categoryId }: PlanLine) => categoryText(names, categoryId);
     const amount = (line: PlanLine) => (
       <span className="inline-flex flex-col items-end">
         <Money amount={line.amount} currency={line.currency} tone="direction" />
@@ -183,15 +185,7 @@ function Lines({ month, drill, title, register }: Opened) {
               description="Nothing has come in or gone out for this figure."
             />
           }
-          more={
-            lines.isFetchingNextPage
-              ? 'loading'
-              : lines.isFetchNextPageError
-                ? 'error'
-                : lines.hasNextPage
-                  ? 'idle'
-                  : undefined
-          }
+          more={moreRows(lines)}
           onEndReached={() => void lines.fetchNextPage()}
           renderCard={columns.card}
           className="max-h-[calc(100dvh-14rem)]"

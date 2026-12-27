@@ -1,6 +1,5 @@
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
-import { today } from '@/shared/dates';
 import type { Tracker, TrackerCreate, TrackerUpdate } from '@/shared/trackers';
 import { api, send } from '@/web/lib/api';
 import { featureQuery, invalidate } from '@/web/lib/invalidation';
@@ -14,17 +13,20 @@ const dependsOn = [
   'attachments',
 ] as const;
 
-/** Every tracker with its figures of this month. The day is in the key, because they move with it. */
-export const trackersQuery = () =>
+/**
+ * Every tracker with its figures of this month. The day `on`, from `useToday`, is in the key, because
+ * they move with it.
+ */
+export const trackersQuery = (on: string) =>
   featureQuery({
-    queryKey: ['trackers', 'list', today()],
+    queryKey: ['trackers', 'list', on],
     dependsOn,
     queryFn: () => send(api.trackers.$get()),
   });
 
-export const trackerQuery = (id: string) =>
+export const trackerQuery = (on: string, id: string) =>
   featureQuery({
-    queryKey: ['trackers', 'detail', id, today()],
+    queryKey: ['trackers', 'detail', id, on],
     dependsOn,
     queryFn: () => send(api.trackers[':id'].$get({ param: { id } })),
   });
@@ -59,7 +61,7 @@ export function useDeleteTracker(
       await onDeleted();
       // Back must not show it once more.
       client.removeQueries({ queryKey: ['trackers', 'detail', id] });
-      void client.invalidateQueries({ queryKey: trackersQuery().queryKey });
+      void client.invalidateQueries({ queryKey: ['trackers', 'list'] });
     },
     onError: ({ message }) => toast.error(message),
   });

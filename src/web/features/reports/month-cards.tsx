@@ -5,6 +5,7 @@ import type { CurrencyReport, Report } from '@/shared/reports';
 import { BarSeries, StackedBars } from '@/web/components/charts/charts';
 import { hiddenAmount, Money, useAmountsHidden } from '@/web/components/money';
 import { type CardProps, OtherCurrencies, OverviewCard } from '@/web/components/overview-card';
+import { useToday } from '@/web/lib/today';
 import { reportQueryOptions } from './queries';
 import { periodLabel, readRequest, reportSearch } from './report-search';
 
@@ -16,7 +17,7 @@ type Side = 'income' | 'spending' | 'amount';
  */
 function useMonths() {
   const { config, filter } = readRequest(reportSearch({ type: 'net' }));
-  return useQuery(reportQueryOptions(config, filter));
+  return useQuery(reportQueryOptions(useToday(), config, filter));
 }
 
 const noteOf =

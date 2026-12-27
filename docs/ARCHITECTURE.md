@@ -1407,8 +1407,11 @@ invented data in all its states.
 - **The server decides what day it is.** Every answer of the API has it in the header `Open-Fin-Today`, and
   `useToday()` from `src/web/lib/today.ts` gives it to a component (`today()` from there to other code). `today()` from
   `src/shared/dates.ts` is the clock of the machine it runs on: in the web app that is the browser's, which can be
-  in another time zone, so nothing there decides a figure, a period or a link by it. An answer that has a `today` of its
-  own comes first, as its figures are of that day. `browserAhead()` from `src/web/lib/testing.tsx` puts a test on a day the two disagree on.
+  in another time zone, so nothing there decides a figure, a period or a link by it, and the linter refuses it
+  there. An answer that has a `today` of its own comes first, as its figures are of that day. A query whose figures
+  move with the day takes it as `on` and has it in its key: `useQuery(planQuery(useToday()))`. A page left open
+  overnight then asks again once it is another day to the server; `server-day.test.tsx` in `src/web/features` has every
+  such page. `browserAhead()` from `src/web/lib/testing.tsx` puts a test on a day the two disagree on.
 - A test file that closes messages calls `letMessagesGo()` from the same file once. A message is removed 200 ms after
   it closes, and one that is still waiting when the file has ended fails the run.
 - Amounts are hidden under a `PrivacyProvider`, and until the preferences are known. An amount that
@@ -1430,6 +1433,9 @@ invented data in all its states.
   as before. Give the query as `queryKey` too, so that the table goes back to
   its top when it changes. While the rows are still those of the query before (`isPlaceholderData`),
   give `stale`: the rows and the header box are then `inert`, and the headings stay in use.
+- A list with pages gives `more={moreRows(list)}`, from `src/web/lib/more-rows.ts`. The next page waits while the
+  list refreshes (`isFetching`, not `isFetchingNextPage`): asking for it would stop the refresh and leave the rows
+  above as they were. A button for more is disabled for that long too.
 - Category and tag icons are stored under their lucide name. `src/web/lib/category-icons.ts` lists
   the ones the app can draw, which must include every icon of the default category tree.
 - Say what was done with `toast` of sonner. `Messages` in `app.tsx` shows it at the bottom of the
@@ -1605,8 +1611,8 @@ const { data } = useReport({ type: 'income', by: 'payee' }, { dates });
   as a figure of their own. For net income only `spending` changes with it: `amount` is what was left,
   refunds included, either way. Money paid back out of an income always nets against that income.
 - **The server decides which day it is.** The answers of `/api/reports`, its `/detail` and `/summary`, and
-  `/api/spending` have it as `today`. A page works with that and not with its own clock, which only
-  stands in until the first answer: `dayOf(report)`.
+  `/api/spending` have it as `today`. A page works with that, and until the first answer with
+  `useToday()`: `dayOf(report)`.
 - Lines outside the range are left out, so several reports can come from one read of a longer range.
   Give `reportLines` the same range then, as its last argument.
 - A range of more than 240 periods is shown from its first line to its last. By day, that is more than

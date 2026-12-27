@@ -14,7 +14,7 @@ import { PrivacyProvider } from '@/web/components/money';
 import { invalidate } from '@/web/lib/invalidation';
 import { testId } from '@/web/lib/testing';
 import { createAppRouter } from '@/web/router';
-import { openPage as openAnyPage, press, refusal } from '../records/testing';
+import { openPage as openAnyPage, press, refusal, serveLongList } from '../records/testing';
 import { noticesQuery, unreadQuery } from './queries';
 
 const openPage = (
@@ -288,6 +288,28 @@ describe('the list of notifications', () => {
     await waitFor(() => expect(document.activeElement).toBe(first));
     expect(asked).toEqual([null, 'here']);
     expect(screen.queryByRole('button', { name: 'Show older ones' })).toBeNull();
+  });
+
+  it('brings older ones only once the ones above are up to date', async () => {
+    const list = serveLongList((number) => notice(number));
+    openPage('/notifications', (request) =>
+      request.path === '/api/notifications'
+        ? list.answer(request.query)
+        : serve([]).answer(request),
+    );
+    const button = () => screen.findByRole('button', { name: 'Show older ones' });
+    await button();
+    await list.startRefresh();
+    await waitFor(async () => expect((await button()).getAttribute('aria-disabled')).toBe('true'));
+    fireEvent.click(await button());
+    expect(list.asked).toEqual([null, null]);
+    list.finish();
+    await waitFor(async () =>
+      expect((await button()).getAttribute('aria-disabled')).not.toBe('true'),
+    );
+    fireEvent.click(await button());
+    expect(await link(2000)).toBeTruthy();
+    expect(list.asked).toEqual([null, null, 'next']);
   });
 
   it('says that there is nothing yet, that it is paused, and that it could not load', async () => {

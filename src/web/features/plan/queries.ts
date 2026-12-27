@@ -5,7 +5,6 @@ import {
   useQueryClient,
 } from '@tanstack/react-query';
 import { toast } from 'sonner';
-import { today } from '@/shared/dates';
 import type { PlanDrill } from '@/shared/plan';
 import type {
   ItemCreate,
@@ -20,11 +19,15 @@ import { invalidate } from '@/web/lib/invalidation';
 import { useIsHere } from '@/web/lib/use-is-here';
 import { planDependsOn } from './plan-query';
 
-/** The lines behind one figure, page by page. */
-export const planLinesOptions = (month: string, { currency, section, key }: PlanDrill) => {
+/** The lines behind one figure on the day `on`, page by page. */
+export const planLinesOptions = (
+  on: string,
+  month: string,
+  { currency, section, key }: PlanDrill,
+) => {
   const query = { month, currency, section, key };
   return infiniteQueryOptions({
-    queryKey: ['plan', 'lines', query, today()],
+    queryKey: ['plan', 'lines', query, on],
     meta: { dependsOn: planDependsOn },
     initialPageParam: undefined as string | undefined,
     queryFn: ({ pageParam }) =>

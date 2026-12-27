@@ -32,6 +32,7 @@ import { spanLabel, withDates } from '@/web/features/spending/spending-search';
 import { ApiError } from '@/web/lib/api';
 import { formatDate, formatMonth } from '@/web/lib/date-text';
 import { useReference } from '@/web/lib/reference';
+import { useToday } from '@/web/lib/today';
 import { trackerQuery } from './queries';
 import { useTrackerDialogs } from './tracker-actions';
 import { MonthSoFar, StateBadge, TrackerNotes, useMoneyText } from './tracker-parts';
@@ -53,7 +54,7 @@ const allTrackers = (
 
 /** Everything about one tracker. Give it the tracker as its `key`. */
 export function TrackerPage({ trackerId }: { trackerId: string }) {
-  const { data, error, refetch } = useQuery(trackerQuery(trackerId));
+  const { data, error, refetch } = useQuery(trackerQuery(useToday(), trackerId));
   const { data: reference } = useReference();
   const navigate = useNavigate();
   const router = useRouter();
@@ -399,7 +400,7 @@ function MonthLines({
   const config: ReportConfig = trackerConfig(settings.kind);
   const filter = withDates(trackerFilter(settings), range);
   const drill: Drill = { currency };
-  const lines = useInfiniteQuery(reportLinesOptions(config, filter, drill));
+  const lines = useInfiniteQuery(reportLinesOptions(useToday(), config, filter, drill));
   const first = lines.data?.pages[0];
   return (
     <section className="space-y-3">

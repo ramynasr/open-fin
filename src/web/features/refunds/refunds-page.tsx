@@ -3,7 +3,6 @@ import { Link } from '@tanstack/react-router';
 import { cn } from 'cn';
 import { Link2, Plus, Undo2 } from 'lucide-react';
 import { useMemo, useRef } from 'react';
-import { today as currentDay } from '@/shared/dates';
 import type { Refund } from '@/shared/refunds';
 import { type DataColumn, DataTable } from '@/web/components/data-table';
 import { Money } from '@/web/components/money';
@@ -13,6 +12,7 @@ import { Button, buttonVariants } from '@/web/components/ui/button';
 import { DropdownMenuItem, DropdownMenuSeparator } from '@/web/components/ui/dropdown-menu';
 import { formatDate } from '@/web/lib/date-text';
 import { useReference } from '@/web/lib/reference';
+import { useToday } from '@/web/lib/today';
 import { useKeptFocus } from '../accounts/use-kept-focus';
 import { RowMenu } from '../records/parts';
 import { menuId, sumByCurrency } from '../recurring/labels';
@@ -26,6 +26,7 @@ const labelOf = (refund: Refund) => `${refundName(refund)}, ${formatDate(refund.
 
 /** The money the owner waits for, and what of it has come. */
 export function RefundsPage() {
+  const currentDay = useToday();
   const refunds = useQuery(refundsQuery);
   const rows = useMemo(() => refunds.data?.refunds ?? [], [refunds.data]);
   const box = useRef<HTMLElement>(null);
@@ -60,7 +61,7 @@ export function RefundsPage() {
       >
         <RefundTable
           rows={rows}
-          today={refunds.data?.today ?? currentDay()}
+          today={refunds.data?.today ?? currentDay}
           onAsk={ask}
           loading={refunds.isPending}
           error={

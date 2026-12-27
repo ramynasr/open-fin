@@ -13,6 +13,7 @@ import { hiddenAmount, Money, useAmountsHidden } from '@/web/components/money';
 import { StatCard } from '@/web/components/stat-card';
 import { Button } from '@/web/components/ui/button';
 import { formatDate } from '@/web/lib/date-text';
+import { useToday } from '@/web/lib/today';
 import {
   type DetailItem,
   type DetailTarget,
@@ -20,7 +21,7 @@ import {
   useOpenDetail,
   wholeReport,
 } from './detail-search';
-import { LinesTable, payeeOf, RegisterLink } from './lines-panel';
+import { categoryText, LinesTable, payeeOf, RegisterLink } from './lines-panel';
 import { reportLinesOptions } from './queries';
 import { currencyNames, datesOf, periodLabel, spanLabel, typeLabels } from './report-search';
 import { GroupTable, shareText } from './report-table';
@@ -254,7 +255,7 @@ export function LargestLines({ lines, currency, reference }: LargestLinesProps) 
           <div className="min-w-0">
             <div className="truncate">{payeeOf(line)}</div>
             <div className="truncate text-xs text-muted-foreground">
-              {formatDate(line.date)}, {names.get(line.categoryId ?? '') ?? 'Uncategorised'}
+              {formatDate(line.date)}, {categoryText(names, line.categoryId)}
             </div>
           </div>
           <Money amount={line.amount} currency={currency} tone="direction" />
@@ -271,7 +272,7 @@ function Lines({
   filter,
 }: Pick<SectionProps, 'item' | 'detail'> & Pick<DetailTarget, 'filter'> & { currency: Currency }) {
   const drill: Drill = { currency, group: { keys: [key] } };
-  const lines = useInfiniteQuery(reportLinesOptions(config, filter, drill));
+  const lines = useInfiniteQuery(reportLinesOptions(useToday(), config, filter, drill));
   const page = lines.data?.pages[0];
   return (
     <div className="space-y-3">

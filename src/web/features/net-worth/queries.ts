@@ -1,16 +1,16 @@
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
 import type { Account } from '@/shared/accounts';
-import { today } from '@/shared/dates';
 import type { NetWorth, NetWorthAccount, NetWorthRange } from '@/shared/net-worth';
 import { showSaved } from '@/web/features/accounts/queries';
 import { api, send } from '@/web/lib/api';
 import { featureQuery, invalidate } from '@/web/lib/invalidation';
 
-export const netWorthQueryOptions = (range: NetWorthRange) =>
+/** `on` is the day from `useToday`. */
+export const netWorthQueryOptions = (on: string, range: NetWorthRange) =>
   featureQuery({
     // A range moves with the day, so a page left open overnight asks again.
-    queryKey: ['net-worth', range, today()],
+    queryKey: ['net-worth', range, on],
     dependsOn: ['accounts', 'transactions'],
     queryFn: () => send(api['net-worth'].$get({ query: { range } })),
   });
