@@ -471,7 +471,7 @@ describe('the hand-over to the import', () => {
       eitherSign: [],
       routes: [{ key, currency: 'CAD', rows: 2, accountId: chequing.id }],
       readings: { [key]: expect.any(String) },
-      known: { rows: 0, live: 0 },
+      known: { rows: 0, live: 0, leftOut: 0 },
       seen: [{ linkId: key, reach: '2025-12-12', present: [] }],
       parsed: {
         rows: [

@@ -114,9 +114,9 @@ export interface PreviewState {
   asAnother?: string[];
   /**
    * Only for a sync: the transactions that the owner is asked about already, each with the id of the row
-   * that it is about. No other row is taken for one of them for what it holds.
+   * that it is about. No other row is taken for one of them for what it holds, except with `byContent`.
    */
-  asked?: { transactionId: string; externalId: string }[];
+  asked?: { transactionId: string; externalId: string; byContent?: boolean }[];
   mapping: ImportMapping | null;
   mappingFrom: 'detected' | 'profile' | 'owner';
   profileName: string | null;
@@ -463,16 +463,16 @@ export function review(db: Db, state: PreviewState): ReviewedRow[] {
   const isAnother = ({ externalId }: Incoming) =>
     externalId !== null && !!state.asAnother?.includes(externalId);
   const compared = incoming.filter((row) => !isAnother(row));
-  const askedFor = new Map(
-    (state.asked ?? []).map(({ transactionId, externalId }) => [transactionId, externalId]),
-  );
+  const askedFor = new Map((state.asked ?? []).map((one) => [one.transactionId, one]));
   const known = loadKnown(db, compared, state.idSource, [...askedFor.keys()]);
   const stored = known.stored.map((item) => {
-    const rowId = askedFor.get(item.id);
-    if (rowId === undefined) return item;
+    const one = askedFor.get(item.id);
+    if (!one) return item;
+    const { externalId: rowId, byContent } = one;
     const own = compared.filter(({ externalId }) => externalId === rowId);
     const ids = own.map(({ accountId }) => `${accountId}|${rowId}`);
-    return { ...item, fingerprints: [], externalIds: [...item.externalIds, ...ids] };
+    const fingerprints = byContent ? item.fingerprints : [];
+    return { ...item, fingerprints, externalIds: [...item.externalIds, ...ids] };
   });
   const compare = isOwn ? compareOwn : compareRows;
   const verdicts = compare(compared, {

@@ -46,7 +46,11 @@ import {
  */
 
 /** Whether the account of a transaction has another currency than the one that a link leads to. */
-function hasOtherCurrency(db: Db, { accountId }: { accountId: string }, linkId: string): boolean {
+export function hasOtherCurrency(
+  db: Db,
+  { accountId }: { accountId: string },
+  linkId: string,
+): boolean {
   const currencyOf = (id: string | null) =>
     db
       .select()
@@ -125,7 +129,10 @@ function isTakenBack(
   { externalId, amount, pending }: ReviewedRow['row'],
 ): boolean {
   const last = held?.before?.at(-1);
-  if (last?.pending !== pending || held?.row.externalId !== externalId) return false;
+  if (!held || !externalId || last?.pending !== pending) return false;
+  // Another host has another id for it.
+  const { externalId: id } = held.row;
+  if (id !== externalId && hostOf(id) === hostOf(externalId)) return false;
   return asHere(connection, linkId, last).amount === amount;
 }
 
@@ -142,15 +149,16 @@ function findPosted(
   const { waiting, handedOver, posted } = stateOf(connection);
   const isOwn = (item: { externalIds: string[] }, row: Incoming) =>
     item.externalIds.includes(`${row.accountId}|${row.externalId}`);
-  const open = reviewed.flatMap(({ row, proposal, verdict }): Incoming[] => {
+  const all = reviewed.flatMap(({ row, proposal, verdict }): Incoming[] => {
     const { line, accountId, date, amount, externalId, pending, description: text, key } = row;
-    if (!key || !accountId || date === null || amount === null || pending) return [];
+    if (!key || !accountId || date === null || amount === null) return [];
     if (asAnother.includes(externalId ?? '')) return [];
     const incoming = { line, accountId, date, amount, externalId, pending, text, key };
     const existing = verdict?.existing;
     const isBuried = proposal === 'deleted' && existing?.pending && !isOwn(existing, incoming);
-    return proposal === 'new' || isBuried ? [incoming] : [];
+    return proposal === 'new' || (isBuried && !pending) ? [incoming] : [];
   });
+  const open = all.filter(({ pending }) => !pending);
   const found = new Map<string, string>();
   // The bank corrected one that the owner was asked about already.
   for (const [transactionId, { row }] of Object.entries(posted)) {
@@ -159,10 +167,11 @@ function findPosted(
     }
   }
   // Or another host sends it. One of another day or amount is not it for sure, and takes no question away.
-  for (const [transactionId, { linkId, row: sent }] of Object.entries(posted)) {
+  for (const [transactionId, { linkId, row: sent, before }] of Object.entries(posted)) {
     if (hostOf(sent.externalId) === connection.name) continue;
     const row = asHere(connection, linkId, sent);
-    const same = open.find(
+    // For one in another currency, a pending row is a question as well.
+    const same = (before ? all : open).find(
       ({ externalId, date, amount }) =>
         externalId && !found.has(externalId) && date === row.date && amount === row.amount,
     );
@@ -262,12 +271,36 @@ function findLate(rows: Incoming[], stored: Stored[], found: Map<string, string>
 
 /** The bank has a row as it was before the owner was asked about it, so there is nothing to ask. */
 function takeBack(db: Db, connection: Connection, reviewed: ReviewedRow[], isHeld: Set<string>) {
-  const rowOf = new Map(reviewed.map(({ row }) => [row.externalId, row]));
-  for (const [id, held] of Object.entries(stateOf(connection).posted)) {
-    const row = rowOf.get(held.row.externalId);
-    if (!row || isHeld.has(held.row.externalId)) continue;
-    if (isTakenBack(connection, held.linkId, held, row)) dropQuestion(db, id, held);
+  for (const [transactionId, held] of Object.entries(stateOf(connection).posted)) {
+    const isIt = ({ row, verdict }: ReviewedRow) =>
+      row.externalId === held.row.externalId || verdict?.existing?.id === transactionId;
+    const row = reviewed.find(
+      (one) =>
+        isIt(one) &&
+        !isHeld.has(one.row.externalId ?? '') &&
+        isTakenBack(connection, held.linkId, held, one.row),
+    )?.row;
+    if (!row?.accountId || !row.externalId) continue;
+    dropQuestion(db, transactionId, held);
+    // Only the question said so until now, and the bank can correct it once more.
+    const { accountId, externalId } = row;
+    const source = idSourceOf(connection, hostOf(externalId));
+    db.insert(transactionExternalIds)
+      .values({ accountId, source, externalId, transactionId })
+      .onConflictDoNothing()
+      .run();
   }
+}
+
+/** Of rows for one transaction, that with its own id. The others are other purchases, and go on waiting. */
+function findOthers(db: Db, moved: Map<string, string>): string[] {
+  const known = transactionExternalIds;
+  return [...Map.groupBy(moved.keys(), (id) => moved.get(id) ?? '')].flatMap(([id, rows]) => {
+    if (rows.length === 1) return [];
+    const isIts = and(eq(known.transactionId, id), inIds(known.externalId, rows));
+    const own = db.select().from(known).where(isIts).get()?.externalId ?? rows[0];
+    return rows.filter((row) => row !== own);
+  });
 }
 
 /**
@@ -290,6 +323,7 @@ export function holdPosted(
     for (const [id, transactionId] of found) {
       if (asked[transactionId]?.before) moved.set(id, transactionId);
     }
+    for (const id of findOthers(tx, moved)) for (const rows of [found, moved]) rows.delete(id);
     takeBack(tx, connection, reviewed, new Set(found.keys()));
     if (found.size === 0) return { deleted: 0, otherCurrency: 0 };
     refuseOutdated(tx, connectionId, handover);

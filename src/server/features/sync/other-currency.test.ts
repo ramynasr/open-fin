@@ -428,6 +428,112 @@ describe('a question about one that was moved', () => {
     expect(read(id).row).toEqual(before.row);
   });
 
+  /** Another host answers for the bank from now on. */
+  const switched = async (connection: SyncConnection, host: string, ...rows: Sent[]) => {
+    await moveTo(connection, host);
+    sends(other, ...rows);
+    await sync(connection);
+    return agree(connection);
+  };
+
+  it.each([
+    ['is deleted', true],
+    ['is there too', false],
+  ])('comes up for a row that looks the same as another moved one, which %s', async (_, isGone) => {
+    const connection = await started(
+      paid('P1', '2026-03-10', '-5.10'),
+      paid('P2', '2026-03-10', '-4.50'),
+    );
+    const { id: accountId } = addAccount(db, { name: 'Dollars', currency: 'USD' });
+    const [first, second] = [-510, -450].map(
+      (amount) => live().find((row) => row.amount === amount)?.id ?? expect.fail(),
+    ) as [string, string];
+    for (const id of [first, second]) changeTransaction(db, id, { accountId });
+    if (isGone) removeTransaction(db, second);
+    const before = [read(first), read(second)];
+    const after = await next(connection, paid('P1', '2026-03-10', '-4.50'));
+    expect([read(first), read(second)]).toEqual(before);
+    expect(asked(after)).toMatchObject([{ id: first, amount: -450 }]);
+    expect(live()).toHaveLength(isGone ? 2 : 3);
+  });
+
+  it('goes when another host still has the row as it was', async () => {
+    const { connection, id, before } = await moved(paid('P1', '2026-03-10'));
+    await next(connection, paid('P1', '2026-03-10', '-5.10'));
+    const after = await switched(connection, 'other.example', paid('X1', '2026-03-10'));
+    expect([asked(after), amounts(id)]).toEqual([[], []]);
+    expect(read(id).row).toEqual(before.row);
+    const again = await next(connection, paid('X1', '2026-03-10', '-5.10'));
+    expect(asked(again)).toMatchObject([{ id, amount: -510 }]);
+    expect([read(id).row, amounts(id)]).toEqual([before.row, []]);
+  });
+
+  it('stays when another host has the row and another purchase like the transaction', async () => {
+    const { connection, id, before } = await moved(paid('P1', '2026-03-10'));
+    await next(connection, paid('P1', '2026-03-10', '-5.10'));
+    const rows = [paid('X1', '2026-03-10', '-5.10'), paid('X2', '2026-03-10')];
+    const after = await switched(connection, 'other.example', ...rows);
+    expect(asked(after)).toMatchObject([{ id, amount: -510 }]);
+    expect([read(id).row, amounts(id)]).toEqual([before.row, [-450]]);
+  });
+
+  it('is the same one when another host sends the row as pending', async () => {
+    const { connection, id, before } = await moved();
+    await next(connection, pending('P1', '2026-03-10', '-5.10'));
+    const row = pending('X1', '2026-03-10', '-5.10');
+    const after = await switched(connection, 'other.example', row);
+    expect(asked(after)).toMatchObject([{ id, amount: -510 }]);
+    expect([read(id).row, amounts(id)]).toEqual([before.row, []]);
+  });
+
+  it.each([
+    ['its own first', (rows: Sent[]) => rows],
+    ['its own last', (rows: Sent[]) => rows.toReversed()],
+  ])('is about one row when two for the transaction change at once, %s', async (_, inOrder) => {
+    const { connection, id, before } = await moved();
+    await next(connection, paid('N1', '2026-03-10'));
+    const changed = [paid('P1', '2026-03-11', '-5.10'), paid('N1', '2026-03-10', '-4.60')];
+    const rows = inOrder(changed);
+    const after = await next(connection, ...rows);
+    expect(asked(after)).toMatchObject([{ id, amount: -510 }]);
+    expect(errorsOf(after)).toEqual([expect.stringMatching(says)]);
+    expect(amounts(id)).toEqual([-460]);
+    expect(asked(await next(connection, ...rows))).toHaveLength(1);
+    expect([read(id), amounts(id)]).toEqual([before, [-460]]);
+  });
+
+  it.each([
+    ['posted', paid('P1', '2026-03-10'), paid('P1', '2026-03-10', '-5.10'), '-5.10'],
+    ['pending', cafe, paid('N1', '2026-03-10'), '-4.50'],
+    ['pending, by its own id', cafe, paid('P1', '2026-03-10'), '-4.50'],
+    ['pending, with another amount', cafe, paid('P1', '2026-03-10', '-5.10'), '-5.10'],
+  ])(
+    'left out for one that is %s stays out beside an equal purchase',
+    async (_, first, row, same) => {
+      const { connection, id, before } = await moved(first);
+      await next(connection, row);
+      await settle(connection, id, 'leave');
+      const second = paid('N2', '2026-03-10', same);
+      for (let day = 0; day < 3; day += 1) {
+        const after = await next(connection, row, second);
+        expect([asked(after), errorsOf(after)]).toEqual([[], []]);
+        expect(after.runs[0]).toMatchObject({ added: day === 0 ? 1 : 0, matched: 0 });
+      }
+      expect(read(id).row).toEqual(before.row);
+      expect(others(id)).toMatchObject([{ amount: Math.round(Number(same) * 100) }]);
+    },
+  );
+
+  it('comes up again at another host for a correction that was taken back', async () => {
+    const { connection, id, before } = await moved(paid('P1', '2026-03-10'));
+    await next(connection, paid('P1', '2026-03-10', '-5.10'));
+    const row = paid('X1', '2026-03-10', '-5.10');
+    expect(asked(await switched(connection, 'other.example', row))).toHaveLength(1);
+    expect(asked(await next(connection, paid('X1', '2026-03-10')))).toEqual([]);
+    expect(asked(await next(connection, row))).toMatchObject([{ id, amount: -510 }]);
+    expect([read(id).row, amounts(id)]).toEqual([before.row, []]);
+  });
+
   it('is the only one, also when the bank stops sending the row', async () => {
     const { connection, id } = await moved();
     await next(connection, paid('P1', '2026-03-11', '-5.10'));

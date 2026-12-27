@@ -23,7 +23,14 @@ import { saveTombstones } from '../imports/tombstones.ts';
 import { readLinked } from '../transactions/links.ts';
 import { finishHandover, type Handover, nextHandover } from './handover.ts';
 import { syncFailure } from './notices.ts';
-import { findInOtherCurrency, hasParts, holdPosted, nextPrint, settleRestored } from './posted.ts';
+import {
+  findInOtherCurrency,
+  hasOtherCurrency,
+  hasParts,
+  holdPosted,
+  nextPrint,
+  settleRestored,
+} from './posted.ts';
 import { syncDaily } from './run.ts';
 import { asHere, noteOtherwise, noteTurned, signed } from './signs.ts';
 import {
@@ -112,7 +119,7 @@ async function importOne(db: Db, connectionId: string, handover: Handover) {
       },
     });
     // The import skips one that posts with another amount when it is split or linked.
-    noteLeftOut(db, runId, own.leftOut + counts.skipped);
+    noteLeftOut(db, runId, own.leftOut + counts.skipped - known.leftOut);
     for (const message of own.notes) addProblem(db, runId, { code: 'notice', message });
     countImported(db, connectionId, runId, {
       ...{ added: counts.added, removed: 0 },
@@ -271,7 +278,7 @@ function correctRows(
         ),
       )
       .get()?.row;
-    if (!found) continue;
+    if (!found || hasOtherCurrency(db, found, row.accountKey)) continue;
     const { id, accountId, amount, date } = found;
     // From before the owner changed how amounts are read, and it stays as it was read then. One that
     // posted since, or that the owner turned round, is as the others.

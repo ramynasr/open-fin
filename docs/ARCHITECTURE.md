@@ -928,8 +928,12 @@ app never asks for a bank password and never signs in to a bank by itself.
     and content, so the row does not come as a new one later, nor from another host. Either way the question is over, and
     only another change of the bank asks again, when the row was left out.
   - While it is open, only a later form of the same row, or that row from another host, takes the place of the earlier
-    one. Another purchase that looks the same comes in for itself (`Handover.asked`). When the bank takes a correction
-    back (`takeBack`), there is nothing to ask any more.
+    one. Another purchase that looks the same comes in for itself (`Handover.asked`). When two rows for the transaction
+    change at once, the one with its own id is the question, and the other comes in for itself. When the bank takes a
+    correction back (`takeBack`), there is nothing to ask any more. The same goes when another host still has the row
+    as it was: unless it sends the changed row too, one like the transaction is the transaction (`byContent`).
+  - A row that was left out for one that is still pending there is shown to the import beside an equal new one
+    (`knownBeside`), so that the new one is not taken for it.
   - When the owner moves the transaction back, or deletes it, the question goes and the import takes the row as any
     other, in the last form that the bank sent. `before` keeps what the bank had sent until then, so a correction still
     counts as one. When the account at the bank is mapped to another account here, the question goes along.
@@ -1216,7 +1220,8 @@ the preview until someone chooses another one.
   posted amount, unless it is split or linked to a transfer: then the owner decides.
 - **What the bank sends for a transaction that is in an account of another currency by now changes nothing
   on it.** The bank's id or content still finds the transaction after the owner moved it, but an amount in
-  one currency says nothing in the other. `compareRows` compares the currency of the account that the
+  one currency says nothing in the other. So one that looks like the row there does not outweigh the bank's id
+  either. `compareRows` compares the currency of the account that the
   transaction is in now with that of the account the row is for (`inOtherCurrency`). Such a match has the note
   `other_currency` and is left out unless the owner adds the row as another transaction. A row that only
   corrects the amount of one that has posted has the note too. A file keeps no answer, so the next one with the
