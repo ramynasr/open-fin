@@ -193,6 +193,8 @@ export interface AccountList {
 
 export interface BalanceCorrection extends CorrectionCreate {
   id: string;
+  /** Only the owner's own can be removed. That of an import goes when the import is undone. */
+  source: 'manual' | 'import';
 }
 
 export interface AccountDetail {
@@ -200,7 +202,7 @@ export interface AccountDetail {
   range: DateRange;
   /** At most about 180 days, evenly spread over the range and ending on its last day. */
   series: { date: string; balance: number | null }[];
-  /** The owner's own, latest first. */
+  /** The owner's own and the balances from imports, latest first. */
   corrections: BalanceCorrection[];
 }
 
