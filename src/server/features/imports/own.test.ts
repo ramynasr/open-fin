@@ -214,6 +214,20 @@ describe('in another database', () => {
     expect(dump(there)).toEqual(before);
   });
 
+  it('keeps the day of a transaction in any year that the app takes', async () => {
+    twins();
+    const days = ['0026-01-01', '1024-02-29', '1969-12-31', '2101-06-30', '9999-12-31'];
+    for (const date of days) addTransaction(here.db, { accountId: ids.chequing, amount: -5, date });
+    const file = await download(here);
+    const preview = await send(there, file);
+    expect(preview.counts).toEqual({ ...nothing, added: 12 });
+    await there.calls.commit(preview.id);
+    const saved = there.db.select().from(transactions).orderBy(transactions.date).all();
+    expect(saved.filter(({ amount }) => amount === -5).map(({ date }) => date)).toEqual(days);
+    expect(linesOf(await download(there))).toEqual(linesOf(file));
+    expect((await send(there, file)).counts).toEqual({ ...nothing, duplicate: 12 });
+  });
+
   it('asks before undoing what was changed in a split or had a flag', async () => {
     twins();
     const { id } = await send(there, await download(here));
