@@ -2,12 +2,13 @@ import { useQuery } from '@tanstack/react-query';
 import { useNavigate, useSearch } from '@tanstack/react-router';
 import { CalendarCheck, CalendarSync, Plus } from 'lucide-react';
 import { useMemo, useRef } from 'react';
-import { addDays, today as currentDay } from '@/shared/dates';
+import { addDays } from '@/shared/dates';
 import { type Occurrence, seriesKinds } from '@/shared/recurring';
 import { PageShell } from '@/web/components/page-shell';
 import { SegmentedControl } from '@/web/components/segmented-control';
 import { EmptyState, ErrorState } from '@/web/components/states';
 import { Button } from '@/web/components/ui/button';
+import { useToday } from '@/web/lib/today';
 import { useKeptFocus } from '../accounts/use-kept-focus';
 import { DetectedTable } from './detected-table';
 import { useRecurringDialogs } from './dialogs';
@@ -40,7 +41,8 @@ export function RecurringPage() {
   const { view = 'upcoming', days = reaches[0] } = useSearch({ from: '/recurring/' });
   const navigate = useNavigate({ from: '/recurring/' });
   const series = useQuery(seriesQuery);
-  const today = series.data?.today ?? currentDay();
+  const currentDay = useToday();
+  const today = series.data?.today ?? currentDay;
   const until = addDays(today, Number(days));
   // One answer for what is open and what is paid: with two, a date that changes from one to the
   // other is in both for a moment, or in neither.

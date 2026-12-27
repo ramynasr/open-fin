@@ -1,7 +1,7 @@
 import { Link, useSearch } from '@tanstack/react-router';
 import { cn } from 'cn';
 import { ChartColumn } from 'lucide-react';
-import { type DateRange, periodOf, periodRange, today } from '@/shared/dates';
+import { type DateRange, periodOf, periodRange } from '@/shared/dates';
 import {
   reportIn,
   type Summary,
@@ -19,6 +19,7 @@ import { PeriodToCome } from '@/web/features/spending/period-to-come';
 import { samePlace, withDates } from '@/web/features/spending/spending-search';
 import { formatMonth } from '@/web/lib/date-text';
 import { useReference } from '@/web/lib/reference';
+import { useToday } from '@/web/lib/today';
 import { useUrlFilter } from '@/web/lib/url-filter';
 import { ComparisonNote } from './comparison';
 import { LinesPanel } from './lines-panel';
@@ -42,8 +43,9 @@ export function SummaryPage() {
   const set = (own: Parameters<typeof change>[1]) => change((previous) => previous, own);
   const goTo = (period: string) => set({ per: undefined, period, ...nothingOpen });
   const summary = useSummary(query);
-  // The server says what today is, and so which period this is. Until it has, this is a likely one.
-  const on = summary.data?.today ?? today();
+  const today = useToday();
+  // The figures are of the day the server made them, which says which period this is.
+  const on = summary.data?.today ?? today;
   const answered = summary.isPlaceholderData ? undefined : summary.data?.period;
   const period = answered ?? summaryPeriod(query, on);
   const reference = useReference();

@@ -11,6 +11,7 @@ import { RowAction, RowMenu } from '@/web/features/records/parts';
 import { TrendBars } from '@/web/features/reports/trend-bars';
 import { formatMonth } from '@/web/lib/date-text';
 import { useReference } from '@/web/lib/reference';
+import { useToday } from '@/web/lib/today';
 import { trackersQuery, useMoveTracker } from './queries';
 import { useTrackerDialogs } from './tracker-actions';
 import { Fact, MonthSoFar, StateBadge, TrackerNotes } from './tracker-parts';
@@ -18,7 +19,7 @@ import { averageNote, itemNames, projectionNote, shortList } from './words';
 
 /** Every tracker with how this month goes. */
 export function TrackersPage() {
-  const { data, isError, refetch } = useQuery(trackersQuery());
+  const { data, isError, refetch } = useQuery(trackersQuery(useToday()));
   const addButton = useRef<HTMLButtonElement>(null);
   const { ask, dialogs } = useTrackerDialogs({ afterDelete: () => addButton.current });
   const [moved, setMoved] = useState<string | null>(null);

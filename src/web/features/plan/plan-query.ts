@@ -1,5 +1,4 @@
 import { keepPreviousData } from '@tanstack/react-query';
-import { today } from '@/shared/dates';
 import { api, send } from '@/web/lib/api';
 import { featureQuery } from '@/web/lib/invalidation';
 
@@ -8,10 +7,13 @@ export const planDependsOn = [
   ...(['transactions', 'accounts', 'categories', 'payees', 'recurring', 'goals'] as const),
 ];
 
-/** The plan of a month, or of this one. The day is in the key, because the figures move with it. */
-export const planQuery = (month?: string) =>
+/**
+ * The plan of a month, or of the one that `on` is in. That day, from `useToday`, is in the key, because
+ * the figures move with it.
+ */
+export const planQuery = (on: string, month?: string) =>
   featureQuery({
-    queryKey: ['plan', 'month', month ?? null, today()],
+    queryKey: ['plan', 'month', month ?? null, on],
     dependsOn: planDependsOn,
     queryFn: () => send(api.plan.$get({ query: { month } })),
     placeholderData: keepPreviousData,

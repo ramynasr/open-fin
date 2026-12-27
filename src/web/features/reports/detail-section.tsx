@@ -13,6 +13,7 @@ import { hiddenAmount, Money, useAmountsHidden } from '@/web/components/money';
 import { StatCard } from '@/web/components/stat-card';
 import { Button } from '@/web/components/ui/button';
 import { formatDate } from '@/web/lib/date-text';
+import { useToday } from '@/web/lib/today';
 import {
   type DetailItem,
   type DetailTarget,
@@ -271,7 +272,7 @@ function Lines({
   filter,
 }: Pick<SectionProps, 'item' | 'detail'> & Pick<DetailTarget, 'filter'> & { currency: Currency }) {
   const drill: Drill = { currency, group: { keys: [key] } };
-  const lines = useInfiniteQuery(reportLinesOptions(config, filter, drill));
+  const lines = useInfiniteQuery(reportLinesOptions(useToday(), config, filter, drill));
   const page = lines.data?.pages[0];
   return (
     <div className="space-y-3">

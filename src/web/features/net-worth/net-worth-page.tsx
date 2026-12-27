@@ -14,6 +14,7 @@ import { findPage, useKeptFocus } from '@/web/features/accounts/use-kept-focus';
 import { Setting } from '@/web/features/reports/report-controls';
 import { currencyNames } from '@/web/features/reports/report-search';
 import { formatDate } from '@/web/lib/date-text';
+import { useToday } from '@/web/lib/today';
 import { NetWorthChart } from './net-worth-chart';
 import {
   type ChartMode,
@@ -31,7 +32,7 @@ export function NetWorthPage() {
   const state = readSearch(useSearch({ from: '/net-worth' }));
   const navigate = useNavigate();
   const { data, isError, isPlaceholderData, refetch } = useQuery({
-    ...netWorthQueryOptions(state.range),
+    ...netWorthQueryOptions(useToday(), state.range),
     placeholderData: keepPreviousData,
   });
   // For the button that goes once the figures are here again.

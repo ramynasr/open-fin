@@ -11,6 +11,7 @@ import {
 } from '@/web/components/overview-card';
 import { formatDate, formatMonth } from '@/web/lib/date-text';
 import { plural } from '@/web/lib/plural';
+import { useToday } from '@/web/lib/today';
 import { planQuery } from './plan-query';
 
 /** Whether anything is planned or known to come. Spending alone makes no plan. */
@@ -27,7 +28,7 @@ export function PlanCard({ title }: CardProps) {
       title={title}
       link={{ to: '/plan' }}
       note={({ month, currencies: [lead] }) => `${formatMonth(month)}, ${lead?.currency}`}
-      query={useQuery(planQuery())}
+      query={useQuery(planQuery(useToday()))}
       isEmpty={({ currencies }) => !currencies.some(isPlanned)}
       empty={
         <>

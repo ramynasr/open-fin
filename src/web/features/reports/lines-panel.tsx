@@ -26,6 +26,7 @@ import { buttonVariants } from '@/web/components/ui/button';
 import { Sheet, SheetContent, SheetDescription, SheetTitle } from '@/web/components/ui/sheet';
 import { describeRange, formatDate } from '@/web/lib/date-text';
 import { useReference } from '@/web/lib/reference';
+import { useToday } from '@/web/lib/today';
 import { reportLinesOptions } from './queries';
 import { spanLabel } from './report-search';
 
@@ -59,7 +60,7 @@ interface LinesProps extends Omit<LinesPanelProps, 'onClose'> {
 }
 
 function Lines({ title, config, filter, drill }: LinesProps) {
-  const lines = useInfiniteQuery(reportLinesOptions(config, filter, drill));
+  const lines = useInfiniteQuery(reportLinesOptions(useToday(), config, filter, drill));
   const { currency, period } = drill;
   const count = period ? periodsIn(period, config.bucket) : 0;
   const first = lines.data?.pages[0];

@@ -6,7 +6,8 @@ import {
   RouterProvider,
 } from '@tanstack/react-router';
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
+import { addDays } from '@/shared/dates';
 import {
   buildNetWorth,
   type HeldAccount,
@@ -24,10 +25,10 @@ import {
 import { createQueryClient } from '@/web/lib/api';
 import { invalidate } from '@/web/lib/invalidation';
 import { testId, testReference } from '@/web/lib/testing';
+import { learnToday } from '@/web/lib/today';
 import { createAppRouter } from '@/web/router';
 import { anyAmount, loadCard } from '../overview/testing';
 import { NetWorthCard } from './net-worth-card';
-import { netWorthQueryOptions } from './queries';
 
 const on = '2026-05-17';
 
@@ -454,7 +455,10 @@ it('asks again after a change to transactions, and on another day', async () => 
   await act(() => invalidate(client, 'transactions'));
   expect(sent).toHaveLength(3);
   expect(screen.getByText('$1,450.00')).toBeTruthy();
-  expect(netWorthQueryOptions('1y').queryKey).toEqual(['net-worth', '1y', on]);
+  isDown = false;
+  onTestFinished(() => learnToday(null));
+  act(() => learnToday(addDays(on, 1)));
+  await waitFor(() => expect(sent).toHaveLength(4));
 });
 
 it('compares nothing on the first day of the records', async () => {

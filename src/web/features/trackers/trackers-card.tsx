@@ -8,6 +8,7 @@ import {
   OverviewCard,
 } from '@/web/components/overview-card';
 import { formatMonth } from '@/web/lib/date-text';
+import { useToday } from '@/web/lib/today';
 import { trackersQuery } from './queries';
 import { MissingNotes, MonthSoFar, StateBadge } from './tracker-parts';
 
@@ -20,7 +21,7 @@ export function TrackersCard({ title }: CardProps) {
       title={title}
       link={{ to: '/trackers' }}
       note={({ month }) => formatMonth(month)}
-      query={useQuery(trackersQuery())}
+      query={useQuery(trackersQuery(useToday()))}
       isEmpty={({ trackers }) => trackers.length === 0}
       empty={
         <>

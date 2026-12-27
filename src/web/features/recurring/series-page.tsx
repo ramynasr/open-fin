@@ -2,7 +2,6 @@ import { useQuery } from '@tanstack/react-query';
 import { Link, useNavigate, useRouter } from '@tanstack/react-router';
 import { ArrowLeft, CalendarX, SearchX, TriangleAlert } from 'lucide-react';
 import { type ReactNode, useMemo, useRef } from 'react';
-import { today as currentDay } from '@/shared/dates';
 import type { Occurrence, Series } from '@/shared/recurring';
 import { Money } from '@/web/components/money';
 import { PageShell } from '@/web/components/page-shell';
@@ -12,6 +11,7 @@ import { Button, buttonVariants } from '@/web/components/ui/button';
 import { ApiError } from '@/web/lib/api';
 import { formatDate } from '@/web/lib/date-text';
 import { useReference } from '@/web/lib/reference';
+import { useToday } from '@/web/lib/today';
 import { focusPage, useKeptFocus } from '../accounts/use-kept-focus';
 import { useRecurringDialogs } from './dialogs';
 import { kindLabels, matchLabels } from './labels';
@@ -46,7 +46,8 @@ export function SeriesPage({ seriesId }: { seriesId: string }) {
   // The list can be older than its deletion elsewhere.
   const isGone = occurrences.error instanceof ApiError && occurrences.error.status === 404;
   const series = isGone ? undefined : list.data?.series.find(({ id }) => id === seriesId);
-  const today = list.data?.today ?? currentDay();
+  const currentDay = useToday();
+  const today = list.data?.today ?? currentDay;
   const navigate = useNavigate();
   const router = useRouter();
   const box = useRef<HTMLElement>(null);

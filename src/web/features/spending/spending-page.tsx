@@ -2,7 +2,6 @@ import { useInfiniteQuery } from '@tanstack/react-query';
 import { Link, useSearch } from '@tanstack/react-router';
 import { cn } from 'cn';
 import { ArrowUpRight, ShoppingBasket } from 'lucide-react';
-import { today } from '@/shared/dates';
 import { type Filter, filterToParams } from '@/shared/filters';
 import type { Currency } from '@/shared/money';
 import { type Drill, type Report, registerFilter } from '@/shared/reports';
@@ -33,6 +32,7 @@ import {
 import { useChange } from '@/web/features/reports/use-change';
 import { formatDate } from '@/web/lib/date-text';
 import { useReference } from '@/web/lib/reference';
+import { useToday } from '@/web/lib/today';
 import { type OwnParams, useUrlFilter } from '@/web/lib/url-filter';
 import { PeriodToCome } from './period-to-come';
 import { useSpending } from './queries';
@@ -60,8 +60,9 @@ export function SpendingPage() {
   const { request, filter } = readRequest(search);
   const spending = useSpending(request, filter);
   const { data } = spending;
-  // The server says which day it is. Until it has, this is a likely one.
-  const on = data?.today ?? today();
+  const today = useToday();
+  // The figures are of the day the server made them.
+  const on = data?.today ?? today;
   const state = readSearch(search, on);
   const [, change] = useUrlFilter();
   const { query, open } = state;
@@ -322,7 +323,9 @@ function SpendingList({
 }: Omit<SectionProps, 'section' | 'show'> & { currency: Currency }) {
   const { query, filter } = state;
   const lines = useInfiniteQuery(
-    reportLinesOptions(spendingConfig(query), withDates(filter, spending.range), { currency }),
+    reportLinesOptions(useToday(), spendingConfig(query), withDates(filter, spending.range), {
+      currency,
+    }),
   );
   return (
     <LinesTable

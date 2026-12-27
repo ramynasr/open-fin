@@ -15,6 +15,7 @@ import { ApiError } from '@/web/lib/api';
 import { formatDate, formatMonth } from '@/web/lib/date-text';
 import { plural } from '@/web/lib/plural';
 import { useReference } from '@/web/lib/reference';
+import { useToday } from '@/web/lib/today';
 import { useOnePress } from '@/web/lib/use-one-press';
 import { usePlanDialogs } from './dialogs';
 import { useKeptPlace } from './kept-place';
@@ -38,7 +39,7 @@ const description = 'What comes in this month, what is spoken for, and what is l
 export function PlanPage() {
   const search = useSearch({ from: '/plan' });
   const change = usePlanSearch();
-  const { data, error, refetch, isPlaceholderData } = useQuery(planQuery(search.month));
+  const { data, error, refetch, isPlaceholderData } = useQuery(planQuery(useToday(), search.month));
   // Without the names of categories, everything would look uncategorised for a moment.
   const { isPending: areNamesPending } = useReference();
   // A link can be older than the year that has a plan.

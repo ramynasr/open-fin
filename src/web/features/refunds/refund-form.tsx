@@ -1,7 +1,6 @@
 import { zodResolver } from '@hookform/resolvers/zod';
 import { useRef } from 'react';
 import { Controller, type Resolver, useForm } from 'react-hook-form';
-import { today } from '@/shared/dates';
 import { none } from '@/shared/filters';
 import { type Refund, type RefundCreate, refundCreate } from '@/shared/refunds';
 import { AccountPicker } from '@/web/components/account-picker';
@@ -13,6 +12,7 @@ import { MoneyInput } from '@/web/components/money-input';
 import { PayeeInput } from '@/web/components/payee-input';
 import { Textarea } from '@/web/components/ui/textarea';
 import { useReference } from '@/web/lib/reference';
+import { today } from '@/web/lib/today';
 import { FormFields } from '../accounts/form-field';
 import type { DialogState } from './dialogs';
 import { refundName, useSaveRefund, whyRefused } from './queries';

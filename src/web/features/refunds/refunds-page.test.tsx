@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Refund, RefundCredit, RefundList } from '@/shared/refunds';
 import { App } from '@/web/app';
 import { PrivacyProvider } from '@/web/components/money';
-import { letMessagesGo, testId } from '@/web/lib/testing';
+import { browserAhead, letMessagesGo, testId } from '@/web/lib/testing';
 import { createAppRouter } from '@/web/router';
 import { act, choose, openPage, press, refusal } from '../records/testing';
 
@@ -122,6 +122,15 @@ describe('adding one', () => {
       },
     });
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+  });
+
+  it('is expected today by the server at first, whatever day it is in the browser', async () => {
+    browserAhead();
+    open([]);
+    await screen.findByText('You are not waiting for any refund');
+    press('Add refund');
+    await screen.findByRole('dialog', { name: 'Add a refund' });
+    expect(screen.getByLabelText<HTMLInputElement>('Expected on').value).toBe('2026-04-30');
   });
 
   it('says what is missing', async () => {

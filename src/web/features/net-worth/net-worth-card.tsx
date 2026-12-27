@@ -11,6 +11,7 @@ import { Money } from '@/web/components/money';
 import { type CardProps, OtherCurrencies, OverviewCard } from '@/web/components/overview-card';
 import { currencyNames } from '@/web/features/reports/report-search';
 import { formatDate } from '@/web/lib/date-text';
+import { useToday } from '@/web/lib/today';
 import { netWorthQueryOptions } from './queries';
 import { useNetWorthChange } from './use-net-worth-change';
 
@@ -36,7 +37,7 @@ export function NetWorthCard({ title }: CardProps) {
       title={title}
       link={{ to: '/net-worth' }}
       note={([first]) => first && noteOf(first)}
-      query={useQuery({ ...netWorthQueryOptions(defaultNetWorthRange), select: drawn })}
+      query={useQuery({ ...netWorthQueryOptions(useToday(), defaultNetWorthRange), select: drawn })}
       isEmpty={(sections) => sections.length === 0}
       empty="Your net worth shows here once an account that counts has records."
       reserve="min-h-36"

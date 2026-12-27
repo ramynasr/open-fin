@@ -16,6 +16,7 @@ import { ApiError } from '@/web/lib/api';
 import { formatDate, formatMonth } from '@/web/lib/date-text';
 import { plural } from '@/web/lib/plural';
 import { useReference } from '@/web/lib/reference';
+import { useToday } from '@/web/lib/today';
 import { useOnePress } from '@/web/lib/use-one-press';
 import { planLinesOptions, usePlanChange } from './queries';
 
@@ -54,7 +55,7 @@ export function LinesPanel({
 }
 
 function Lines({ month, drill, title, register }: Opened) {
-  const lines = useInfiniteQuery(planLinesOptions(month, drill));
+  const lines = useInfiniteQuery(planLinesOptions(useToday(), month, drill));
   const { currency, section } = drill;
   const first = lines.data?.pages[0];
   const rows = useMemo(() => lines.data?.pages.flatMap(({ items }) => items) ?? [], [lines.data]);

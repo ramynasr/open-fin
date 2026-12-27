@@ -1,6 +1,5 @@
 import { infiniteQueryOptions, keepPreviousData, useQuery } from '@tanstack/react-query';
 import type { RangeComparison } from '@/shared/comparison';
-import { today } from '@/shared/dates';
 import type { DetailQuery } from '@/shared/detail';
 import { type Filter, filterToParams } from '@/shared/filters';
 import type { ExportLayout } from '@/shared/report-table';
@@ -8,6 +7,7 @@ import { type Drill, drillToParams, type ReportConfig } from '@/shared/reports';
 import type { SummaryQuery } from '@/shared/summary';
 import { api, send } from '@/web/lib/api';
 import { featureQuery } from '@/web/lib/invalidation';
+import { useToday } from '@/web/lib/today';
 
 const dependsOn = [
   'transactions',
@@ -24,8 +24,11 @@ const toParams = ({ level, ...config }: Partial<ReportConfig>, filter: Filter) =
   level: level?.toString(),
 });
 
-/** One report. What `config` leaves out has the default of `reportQuery`. */
+/**
+ * One report. What `config` leaves out has the default of `reportQuery`. `on` is the day from `useToday`.
+ */
 export const reportQueryOptions = (
+  on: string,
   config: Partial<ReportConfig>,
   filter: Filter,
   compare?: RangeComparison,
@@ -33,7 +36,7 @@ export const reportQueryOptions = (
   const query = { ...toParams(config, filter), compare };
   return featureQuery({
     // The date rule moves with the day, so a page left open overnight asks again.
-    queryKey: ['reports', 'summary', query, today()],
+    queryKey: ['reports', 'summary', query, on],
     dependsOn,
     queryFn: () => send(api.reports.$get({ query })),
   });
@@ -45,14 +48,18 @@ export const useReport = (
   filter: Filter,
   compare?: RangeComparison,
 ) =>
-  useQuery({ ...reportQueryOptions(config, filter, compare), placeholderData: keepPreviousData });
+  useQuery({
+    ...reportQueryOptions(useToday(), config, filter, compare),
+    placeholderData: keepPreviousData,
+  });
 
 /** All about one category, payee or tag. The last answer stays while other dates are loading. */
 export function useDetail(own: DetailQuery, filter: Filter) {
+  const on = useToday();
   const query = { ...own, ...filterToParams(filter) };
   return useQuery({
     ...featureQuery({
-      queryKey: ['reports', 'detail', query, today()],
+      queryKey: ['reports', 'detail', query, on],
       dependsOn,
       queryFn: () => send(api.reports.detail.$get({ query })),
     }),
@@ -62,10 +69,11 @@ export function useDetail(own: DetailQuery, filter: Filter) {
 
 /** How a month or a year went. The last answer stays while another period is loading. */
 export function useSummary(query: SummaryQuery) {
+  const on = useToday();
   return useQuery({
     ...featureQuery({
       // Not under 'summary', which is the name of a report's totals here.
-      queryKey: ['reports', 'review', query, today()],
+      queryKey: ['reports', 'review', query, on],
       dependsOn,
       queryFn: () => send(api.reports.summary.$get({ query })),
     }),
@@ -73,11 +81,16 @@ export function useSummary(query: SummaryQuery) {
   });
 }
 
-/** The lines behind one figure of a report, page by page. */
-export const reportLinesOptions = (config: Partial<ReportConfig>, filter: Filter, drill: Drill) => {
+/** The lines behind one figure of a report on the day `on`, page by page. */
+export const reportLinesOptions = (
+  on: string,
+  config: Partial<ReportConfig>,
+  filter: Filter,
+  drill: Drill,
+) => {
   const query = { ...toParams(config, filter), ...drillToParams(drill) };
   return infiniteQueryOptions({
-    queryKey: ['reports', 'lines', query, today()],
+    queryKey: ['reports', 'lines', query, on],
     meta: { dependsOn },
     initialPageParam: undefined as string | undefined,
     queryFn: ({ pageParam }) =>
