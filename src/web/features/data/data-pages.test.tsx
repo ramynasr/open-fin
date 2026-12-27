@@ -1,5 +1,5 @@
-import { cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
-import { afterEach, expect, it, vi } from 'vitest';
+import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { type CheckedBackup, dataVersionHeader } from '@/shared/data';
 import { openPage, press, refusal } from '../records/testing';
 
@@ -219,6 +219,84 @@ it('saves each preference at once, and takes it back when the server refuses', a
       'false',
     ),
   );
+});
+
+describe('hiding the amounts', () => {
+  /** A server on which each answer waits until it is let go. What an answer says is of when it was asked. */
+  async function openSlowly() {
+    let stored: Record<string, unknown> = preferences;
+    let isWaiting = false;
+    const waiting: { name: string; go: (answer?: Response) => void }[] = [];
+    openPage('/settings/preferences', async ({ method, path, body }) => {
+      if (path !== '/api/data/preferences') return [];
+      if (!isWaiting) return stored;
+      const before = stored;
+      const { promise, resolve } = Promise.withResolvers<Response | undefined>();
+      const name = method === 'GET' ? 'GET' : Object.keys(body as object).join();
+      waiting.push({ name, go: resolve });
+      const refused = await promise;
+      if (refused) return refused;
+      if (method === 'GET') return before;
+      stored = { ...stored, ...(body as object) };
+      return stored;
+    });
+    const hide = await screen.findByRole('switch', { name: 'Hide amounts' });
+    isWaiting = true;
+    const seen = new Set<string | null>();
+    /** Lets the request with this name go, and notes whether the amounts are hidden from then on. */
+    const letGo = async (name: string, answer?: Response) => {
+      await waitFor(() => expect(waiting.map((one) => one.name)).toContain(name));
+      const [one] = waiting.splice(
+        waiting.findIndex((each) => each.name === name),
+        1,
+      );
+      const observer = new MutationObserver(() => seen.add(hide.getAttribute('aria-checked')));
+      observer.observe(hide, { attributes: true });
+      await act(async () => {
+        one?.go(answer);
+        await new Promise((resolve) => setTimeout(resolve, 20));
+      });
+      observer.disconnect();
+      seen.add(hide.getAttribute('aria-checked'));
+    };
+    fireEvent.click(screen.getByRole('radio', { name: 'Dark' }));
+    fireEvent.click(hide);
+    await waitFor(() => expect(hide.getAttribute('aria-checked')).toBe('true'));
+    return { letGo, seen, waiting };
+  }
+
+  it('holds while an earlier choice is answered', async () => {
+    const { letGo, seen } = await openSlowly();
+    await letGo('theme');
+    await letGo('hideAmounts');
+    expect([...seen]).toEqual(['true']);
+    expect(document.documentElement.classList.contains('dark')).toBe(true);
+  });
+
+  it('holds while the page asks again after an earlier choice was refused', async () => {
+    const { letGo, seen } = await openSlowly();
+    await letGo('theme', refusal(409, 'conflict', 'Not now.'));
+    await letGo('GET');
+    expect(screen.getByRole<HTMLInputElement>('radio', { name: 'Light' }).checked).toBe(true);
+    await letGo('hideAmounts');
+    expect([...seen]).toEqual(['true']);
+  });
+
+  it('holds when an answer from before it was saved comes last', async () => {
+    const { letGo, seen, waiting } = await openSlowly();
+    await letGo('theme', refusal(409, 'conflict', 'Not now.'));
+    await letGo('hideAmounts');
+    if (waiting.length > 0) await letGo('GET');
+    expect([...seen]).toEqual(['true']);
+  });
+
+  it('holds when it could not be saved and nothing can be asked for', async () => {
+    const { letGo, seen } = await openSlowly();
+    await letGo('theme');
+    await letGo('hideAmounts', refusal(409, 'conflict', 'Not now.'));
+    await letGo('GET', refusal(400, 'bad_request', 'No'));
+    expect([...seen]).toEqual(['true']);
+  });
 });
 
 it('shows nothing of the app until the first answer, and stays once it is there', async () => {
