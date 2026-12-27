@@ -18,6 +18,16 @@ import { fail } from '../../lib/errors.ts';
 const workFolder = (databasePath: string) => `${databasePath}.work`;
 const replacedFolder = (databasePath: string) => `${databasePath}.replaced`;
 
+/** The names in a folder, of which there are none when it is not there. */
+function namesIn(folder: string): string[] {
+  try {
+    return readdirSync(folder);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return [];
+    throw error;
+  }
+}
+
 /** A new folder of its own for one piece of work, which only this user can read. Delete it afterwards. */
 export function newWorkFolder(databasePath: string): string {
   if (databasePath === ':memory:') return mkdtempSync(join(tmpdir(), 'openfin-'));
@@ -32,12 +42,17 @@ export const removeFolder = (folder: string) => rmSync(folder, { recursive: true
 /** What a server that was cut off left behind. Only for when the server starts. */
 export function removeLeftovers(databasePath: string) {
   if (databasePath === ':memory:') return;
-  removeFolder(workFolder(databasePath));
-  // Cut off just before the swap, the records in use have a second name among those replaced.
-  const { dev, ino } = statSync(databasePath);
-  for (const { file } of listReplaced(databasePath)) {
-    const kept = statSync(file);
-    if (kept.dev === dev && kept.ino === ino) rmSync(file);
+  try {
+    const replaced = listReplaced(databasePath);
+    removeFolder(workFolder(databasePath));
+    // Cut off just before the swap, the records in use have a second name among those replaced.
+    const { dev, ino } = statSync(databasePath);
+    for (const { file } of replaced) {
+      const kept = statSync(file);
+      if (kept.dev === dev && kept.ino === ino) rmSync(file);
+    }
+  } catch (error) {
+    console.error('What an earlier run left behind could not be deleted:', error);
   }
 }
 
@@ -55,15 +70,11 @@ export const nameForReplaced = (databasePath: string) =>
 
 const replacedName = /^(\d+)_([0-9a-f-]{36})\.db$/;
 
-/** The newest first. */
+/** The newest first. It fails when the folder is there but cannot be read, which is not the same as none. */
 export function listReplaced(databasePath: string): (ReplacedDatabase & { file: string })[] {
   if (databasePath === ':memory:') return [];
   const folder = replacedFolder(databasePath);
-  let names: string[] = [];
-  try {
-    names = readdirSync(folder);
-  } catch {}
-  return names
+  return namesIn(folder)
     .flatMap((name) => {
       const [, time, id] = replacedName.exec(name) ?? [];
       if (!time || !id) return [];

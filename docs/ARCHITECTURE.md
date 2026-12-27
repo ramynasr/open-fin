@@ -2101,7 +2101,7 @@ transactions that are not saved yet have none. They are added and deleted at onc
 - **Deleting.** Whatever deletes transactions for good takes the contents of their files first and calls
   `deleteUnused` after its database transaction, as undoing an import and the bin do. A deleted transaction keeps
   its files, which count towards the 2 GB for all. Settings → Data says how much that is, and deletes them on request. `deleteUnused` and `cleanUp` leave a file alone when these records or any that a restore
-  replaced refer to it, and do nothing when one of those cannot be read.
+  replaced refer to it, and do nothing when one of those, or their folder, cannot be read.
 - **`cleanUp`** runs at the start and once a day. It takes access to the files away from other accounts. It renames a file that nothing refers to, to
   `<sha256>.unused`, deletes it thirty days later, and gives it its name back when it is needed again. So an owner
   who puts another database in place by hand does not lose every file at once.
