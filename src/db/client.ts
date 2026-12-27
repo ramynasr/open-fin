@@ -39,11 +39,23 @@ export function openDatabase(path: string, migrationsFolder = ownMigrations): Da
     mkdirSync(dirname(path), { recursive: true });
     if (!existsSync(path)) closeSync(openSync(path, 'a', ownerOnly));
   }
-  const client = new SqliteDatabase(path);
+  return configure(new SqliteDatabase(path), path, migrationsFolder);
+}
+
+/** A private copy of an already migrated in-memory database, with its own connection settings. */
+export function openMemoryCopy(template: Buffer): Database {
+  return configure(new SqliteDatabase(template), ':memory:', null);
+}
+
+function configure(
+  client: SqliteDatabase.Database,
+  path: string,
+  migrationsFolder: string | null,
+): Database {
   try {
     client.pragma('busy_timeout = 5000');
     client.pragma('journal_mode = WAL');
-    if (isFile) keepPrivate([path, `${path}-wal`, `${path}-shm`]);
+    if (path !== ':memory:') keepPrivate([path, `${path}-wal`, `${path}-shm`]);
     // Overwrites what is deleted or replaced, which would otherwise stay readable in the file. It
     // lasts for one connection only, so it cannot be left to the code that deletes something.
     client.pragma('secure_delete = ON');
@@ -52,7 +64,7 @@ export function openDatabase(path: string, migrationsFolder = ownMigrations): Da
     // delete every row that refers to it, and SQLite ignores the switch inside a migration.
     client.pragma('foreign_keys = OFF');
     const db = drizzle({ client, schema, casing: 'snake_case' });
-    migrate(db, { migrationsFolder });
+    if (migrationsFolder !== null) migrate(db, { migrationsFolder });
     const broken = client.pragma('foreign_key_check') as { table: string; parent: string }[];
     if (broken[0]) {
       const { table, parent } = broken[0];

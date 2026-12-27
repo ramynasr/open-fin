@@ -142,7 +142,6 @@ const heldIn = (fields: Locator) =>
 for (const { name, path, open, fill, submit, sends } of cases) {
   test(`nothing can be changed in the form of ${name} while it is saved`, async ({
     page,
-    freshApp,
     consoleErrors,
   }) => {
     const answer = Promise.withResolvers<void>();
@@ -157,7 +156,8 @@ for (const { name, path, open, fill, submit, sends } of cases) {
         json: { error: { code: 'refused', message: 'Not like that' } },
       });
     });
-    await page.goto(`${freshApp.url}${path}`);
+    // The save is intercepted and refused, so this case never changes the worker's records.
+    await page.goto(path);
     await open(page);
     const form = page.getByRole('dialog');
     await fill(page, form);

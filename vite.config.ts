@@ -41,7 +41,10 @@ export default defineConfig({
   test: {
     root: '.',
     // Vitest would otherwise start one worker per core. CI keeps that default.
-    maxWorkers: process.env.CI ? undefined : Number(process.env.OPENFIN_TEST_WORKERS) || 4,
+    maxWorkers:
+      process.env.CI && process.platform !== 'darwin'
+        ? undefined
+        : Number(process.env.OPENFIN_TEST_WORKERS) || 2,
     // For a machine that is busy with other work. Only a test that hangs takes this long.
     testTimeout: 30_000,
     hookTimeout: 30_000,

@@ -1,12 +1,18 @@
-import { type Database, type Db, openDatabase } from '../../db/client.ts';
+import { type Database, type Db, openDatabase, openMemoryCopy } from '../../db/client.ts';
 import * as schema from '../../db/schema/index.ts';
 import { named } from '../../shared/names.ts';
 import { type AppOptions, createApp } from '../app.ts';
 import { registerListener } from './hooks.ts';
 import { type ChangedBy, createTransaction, type NewTransaction } from './transactions.ts';
 
-/** An empty database in memory with the real migrations applied. One per test file or test. */
-export const createTestDb = () => openDatabase(':memory:');
+// Vitest isolates modules by file. Capture the empty database before the first caller changes it.
+let template: Buffer | undefined;
+export function createTestDb() {
+  if (template) return openMemoryCopy(template);
+  const db = openDatabase(':memory:');
+  template = db.$client.serialize();
+  return db;
+}
 
 /** The API on a test database. Send requests with `app.request('/api/...')`. */
 export function testApp(options: Partial<AppOptions> & { db?: Database } = {}) {

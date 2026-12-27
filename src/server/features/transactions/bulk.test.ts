@@ -24,7 +24,7 @@ import {
   type createTestDb,
   testApp,
 } from '../../lib/testing.ts';
-import { updateTransactions } from '../../lib/transactions.ts';
+import { createTransactions, updateTransactions } from '../../lib/transactions.ts';
 import { linkLines } from '../transfers/link.ts';
 import { changeInBulk } from './bulk.ts';
 
@@ -807,10 +807,21 @@ describe('deleting', () => {
 
 it('changes 40,000 rows at once, and only those', { timeout: 180_000 }, async () => {
   const count = 40_000;
+  // Keep the same rows and tags, but read the category tree only once per batch.
+  const batch = 1000;
   db.transaction((tx) => {
-    for (let index = 0; index < count; index += 1) {
-      const values = { accountId: everyday, amount: -index - 1, categoryId: food };
-      addTransaction(tx, index % 100 === 0 ? { ...values, tagIds: [work] } : values);
+    for (let start = 0; start < count; start += batch) {
+      const rows = Array.from({ length: Math.min(batch, count - start) }, (_, offset) => {
+        const index = start + offset;
+        const values = {
+          accountId: everyday,
+          date: '2026-03-10',
+          amount: -index - 1,
+          categoryId: food,
+        };
+        return index % 100 === 0 ? { ...values, tagIds: [work] } : values;
+      });
+      createTransactions(tx, rows, 'import');
     }
   });
   const others = [add({ categoryId: home }), add({ categoryId: food })];

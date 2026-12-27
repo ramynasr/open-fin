@@ -15,7 +15,8 @@ export default function globalSetup() {
   mkdirSync('data/e2e', { recursive: true });
   const scratch = mkdtempSync(join(resolve('data/e2e'), 'run-'));
   process.env[scratchVariable] = scratch;
-  execSync('pnpm build', { stdio: ['ignore', 'ignore', 'inherit'] });
+  // The e2e command already owns the Mac's check lock. Do not queue a nested build.
+  execSync('pnpm exec vite build', { stdio: ['ignore', 'ignore', 'inherit'] });
   execSync('pnpm seed', {
     stdio: ['ignore', 'ignore', 'inherit'],
     env: { ...process.env, OPENFIN_DB: templateDatabase() },

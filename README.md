@@ -153,12 +153,16 @@ Read [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) first. Before the first `pnp
 | `pnpm db:check` | The committed migrations match the schema |
 | `pnpm test` | Unit and API tests; `pnpm test goals` runs only the files with that in their name |
 | `pnpm build` | The web app for production |
-| `pnpm e2e` | Browser tests against the built app, so build first; `pnpm e2e goals.spec` runs one file |
+| `pnpm e2e` | Builds the app and runs browser tests. `pnpm e2e goals.spec` runs one file |
 
-All six together are the full gates:
+On macOS these commands run one at a time across this user's checkouts, at background priority.
+They wait for at least 40% idle CPU and normal memory pressure before starting. The defaults are
+two Vitest workers and one Playwright worker. See [Testing and gates](docs/ARCHITECTURE.md#testing-and-gates).
+
+Run all six checks with one build:
 
 ```
-pnpm typecheck && pnpm lint && pnpm db:check && pnpm test && pnpm build && pnpm e2e
+pnpm typecheck && pnpm lint && pnpm db:check && pnpm test && pnpm e2e
 ```
 
 **Stable versions.** The full gates run on `main` after every few merges, not for each one, so the latest commit

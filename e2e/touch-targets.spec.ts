@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs';
 import type { Locator, Page } from '@playwright/test';
 import { addressOf, appPages, settle, standStill, uploadStatement } from './pages';
 import { expectNoSidewaysScroll, register } from './register';
-import { expect, test } from './test';
+import { desktopOnly, expect, phoneOnly, test } from './test';
 
 // What a finger reaches: not the size a control is drawn at, but the area that answers a tap.
 
@@ -150,30 +150,31 @@ const chartsThatOpen = (page: Page) =>
     })),
   );
 
-const isPhone = () => test.info().project.name === 'phone';
-
-test('every control of every page is large enough for a finger', async ({ page, freshApp }) => {
-  test.skip(!isPhone(), 'A mouse needs no more than it can see.');
-  // It goes through every page, on a machine that may be slow.
-  test.setTimeout(240_000);
-  await uploadStatement(page, freshApp.url);
-  let count = 0;
-  for (const appPage of appPages()) {
-    const { path } = addressOf(appPage, freshApp.databasePath);
-    await page.goto(freshApp.url + path);
-    await settle(page);
-    expect.soft(await tooSmall(page), path).toEqual([]);
-    const charts = await chartsThatOpen(page);
-    count += charts.length;
-    expect
-      .soft(
-        charts.filter(({ hasButton }) => !hasButton),
-        `charts of ${path}`,
-      )
-      .toEqual([]);
-  }
-  expect(count, 'there are charts that open something').toBeGreaterThan(5);
-});
+test(
+  'every control of every page is large enough for a finger',
+  phoneOnly,
+  async ({ page, freshApp }) => {
+    // It goes through every page, on a machine that may be slow.
+    test.setTimeout(240_000);
+    await uploadStatement(page, freshApp.url);
+    let count = 0;
+    for (const appPage of appPages()) {
+      const { path } = addressOf(appPage, freshApp.databasePath);
+      await page.goto(freshApp.url + path);
+      await settle(page);
+      expect.soft(await tooSmall(page), path).toEqual([]);
+      const charts = await chartsThatOpen(page);
+      count += charts.length;
+      expect
+        .soft(
+          charts.filter(({ hasButton }) => !hasButton),
+          `charts of ${path}`,
+        )
+        .toEqual([]);
+    }
+    expect(count, 'there are charts that open something').toBeGreaterThan(5);
+  },
+);
 
 async function expectLargeEnough(page: Page, what: string, area = 'body') {
   await expect(page.locator(area).last()).toBeVisible();
@@ -181,35 +182,36 @@ async function expectLargeEnough(page: Page, what: string, area = 'body') {
   expect.soft(await tooSmall(page, area), what).toEqual([]);
 }
 
-test('the register is large enough for a finger with rows selected, filters and menus', async ({
-  page,
-}) => {
-  test.skip(!isPhone(), 'A mouse needs no more than it can see.');
-  test.slow();
-  await page.goto('/transactions');
-  await settle(page);
-  const close = async (what: string) => {
-    await page.keyboard.press('Escape');
-    await expect(page.locator(what)).toBeHidden();
-  };
+test(
+  'the register is large enough for a finger with rows selected, filters and menus',
+  phoneOnly,
+  async ({ page }) => {
+    test.slow();
+    await page.goto('/transactions');
+    await settle(page);
+    const close = async (what: string) => {
+      await page.keyboard.press('Escape');
+      await expect(page.locator(what)).toBeHidden();
+    };
 
-  await page.getByRole('button', { name: /^To review/ }).click();
-  await expect(page.getByRole('button', { name: /^Remove .*To review$/ })).toBeVisible();
-  await register(page).getByRole('checkbox').nth(1).click();
-  await expect(page.getByRole('button', { name: 'Clear selection' })).toBeVisible();
-  await expectLargeEnough(page, 'a filter and the bar of the selected rows');
+    await page.getByRole('button', { name: /^To review/ }).click();
+    await expect(page.getByRole('button', { name: /^Remove .*To review$/ })).toBeVisible();
+    await register(page).getByRole('checkbox').nth(1).click();
+    await expect(page.getByRole('button', { name: 'Clear selection' })).toBeVisible();
+    await expectLargeEnough(page, 'a filter and the bar of the selected rows');
 
-  await page.getByRole('button', { name: 'More', exact: true }).click();
-  await expectLargeEnough(page, 'the menu of the selected rows', '[role=menu]');
-  await close('[role=menu]');
-  await page.getByRole('combobox', { name: 'Sort by' }).click();
-  await expectLargeEnough(page, 'the options of a select', '[role=listbox]');
-  await close('[role=listbox]');
-  await page.getByRole('button', { name: 'Filters' }).click();
-  await expectLargeEnough(page, 'the filters', '[role=dialog]');
-  await page.getByRole('button', { name: /^Dates?: / }).click();
-  await expectLargeEnough(page, 'the choice of dates', '[data-slot=popover-content]');
-});
+    await page.getByRole('button', { name: 'More', exact: true }).click();
+    await expectLargeEnough(page, 'the menu of the selected rows', '[role=menu]');
+    await close('[role=menu]');
+    await page.getByRole('combobox', { name: 'Sort by' }).click();
+    await expectLargeEnough(page, 'the options of a select', '[role=listbox]');
+    await close('[role=listbox]');
+    await page.getByRole('button', { name: 'Filters' }).click();
+    await expectLargeEnough(page, 'the filters', '[role=dialog]');
+    await page.getByRole('button', { name: /^Dates?: / }).click();
+    await expectLargeEnough(page, 'the choice of dates', '[data-slot=popover-content]');
+  },
+);
 
 /** What the buttons at the top of the pages open. */
 const forms: [path: string, button: string][] = [
@@ -228,8 +230,7 @@ const forms: [path: string, button: string][] = [
   ['/settings/rules', 'Add from templates…'],
 ];
 
-test('every form is large enough for a finger', async ({ page }) => {
-  test.skip(!isPhone(), 'A mouse needs no more than it can see.');
+test('every form is large enough for a finger', phoneOnly, async ({ page }) => {
   test.slow();
   for (const [path, button] of forms) {
     await page.goto(path);
@@ -243,94 +244,100 @@ test('every form is large enough for a finger', async ({ page }) => {
   }
 });
 
-test('what a message offers is large enough for a finger', async ({ page, freshApp }) => {
-  test.skip(!isPhone(), 'A mouse needs no more than it can see.');
-  await page.goto(`${freshApp.url}/transactions`);
-  await register(page).getByRole('checkbox').nth(1).click();
-  await page.getByRole('button', { name: 'Mark reviewed' }).click();
-  await expect(page.getByRole('button', { name: 'Undo' })).toBeVisible();
-  await expectLargeEnough(page, 'a message', '[data-sonner-toast]');
-});
+test(
+  'what a message offers is large enough for a finger',
+  phoneOnly,
+  async ({ page, freshApp }) => {
+    await page.goto(`${freshApp.url}/transactions`);
+    await register(page).getByRole('checkbox').nth(1).click();
+    await page.getByRole('button', { name: 'Mark reviewed' }).click();
+    await expect(page.getByRole('button', { name: 'Undo' })).toBeVisible();
+    await expectLargeEnough(page, 'a message', '[data-sonner-toast]');
+  },
+);
 
-test('the menu of the app is large enough for a finger', async ({ page }) => {
-  test.skip(!isPhone(), 'A mouse needs no more than it can see.');
+test('the menu of the app is large enough for a finger', phoneOnly, async ({ page }) => {
   await page.goto('/goals');
   await settle(page);
   await page.getByRole('button', { name: 'Open menu' }).click();
   await expectLargeEnough(page, 'the menu', '[role=dialog]');
 });
 
-test('tables and the sidebar are large enough for a finger on a tablet', async ({ page }) => {
-  test.skip(!isPhone(), 'A mouse needs no more than it can see.');
-  test.slow();
-  await page.setViewportSize({ width: 1024, height: 768 });
-  const paths = [
-    '/transactions',
-    '/accounts',
-    '/settings/rules',
-    '/settings/payees',
-    '/recurring',
-    '/spending',
-  ];
-  for (const path of [...paths, '/net-worth', '/calendar?view=month', '/reports']) {
-    await page.goto(path);
-    await settle(page);
-    await expectLargeEnough(page, path);
-  }
-  // A link counts as text above, but in the sidebar it is what a page is worked with.
-  const links = page.getByRole('navigation', { name: 'Main' }).getByRole('link');
-  const lowest = () =>
-    links.evaluateAll((all) => Math.min(...all.map((link) => link.getBoundingClientRect().height)));
-  expect.soft(await lowest(), 'with the names').toBeGreaterThanOrEqual(MAIN);
-  await page.getByRole('button', { name: 'Collapse sidebar' }).click();
-  expect.soft(await lowest(), 'with the icons alone').toBeGreaterThanOrEqual(MAIN);
+test(
+  'tables and the sidebar are large enough for a finger on a tablet',
+  phoneOnly,
+  async ({ page }) => {
+    test.slow();
+    await page.setViewportSize({ width: 1024, height: 768 });
+    const paths = [
+      '/transactions',
+      '/accounts',
+      '/settings/rules',
+      '/settings/payees',
+      '/recurring',
+      '/spending',
+    ];
+    for (const path of [...paths, '/net-worth', '/calendar?view=month', '/reports']) {
+      await page.goto(path);
+      await settle(page);
+      await expectLargeEnough(page, path);
+    }
+    // A link counts as text above, but in the sidebar it is what a page is worked with.
+    const links = page.getByRole('navigation', { name: 'Main' }).getByRole('link');
+    const lowest = () =>
+      links.evaluateAll((all) =>
+        Math.min(...all.map((link) => link.getBoundingClientRect().height)),
+      );
+    expect.soft(await lowest(), 'with the names').toBeGreaterThanOrEqual(MAIN);
+    await page.getByRole('button', { name: 'Collapse sidebar' }).click();
+    expect.soft(await lowest(), 'with the icons alone').toBeGreaterThanOrEqual(MAIN);
 
-  // Between a phone and a tablet there are tables too, and no sidebar.
-  await page.setViewportSize({ width: 700, height: 900 });
-  for (const path of ['/transactions', '/accounts', '/settings/rules', '/settings/payees']) {
-    await page.goto(path);
-    await settle(page);
-    await expectLargeEnough(page, `${path} at 700`);
-  }
-});
+    // Between a phone and a tablet there are tables too, and no sidebar.
+    await page.setViewportSize({ width: 700, height: 900 });
+    for (const path of ['/transactions', '/accounts', '/settings/rules', '/settings/payees']) {
+      await page.goto(path);
+      await settle(page);
+      await expectLargeEnough(page, `${path} at 700`);
+    }
+  },
+);
 
-test('the choice when an import is undone is large enough for a finger', async ({
-  page,
-  freshApp,
-}) => {
-  test.skip(!isPhone(), 'A mouse needs no more than it can see.');
-  const send = async (path: string, options: Parameters<typeof page.request.post>[1]) => {
-    const response = await page.request.post(`${freshApp.url}/api/${path}`, options);
-    expect(response.ok()).toBe(true);
-    return (await response.json()) as { id: string };
-  };
-  const { id: accountId } = await send('accounts', { data: { name: 'Heron', type: 'chequing' } });
-  const file = {
-    ...{ name: 'bank-sgml.ofx', mimeType: 'application/x-ofx' },
-    buffer: readFileSync('fixtures/imports/bank-sgml.ofx'),
-  };
-  const { id } = await send('imports', { multipart: { accountId, file } });
-  await page.goto(`${freshApp.url}/settings/import/${id}`);
-  await page.getByRole('button', { name: 'Import 4 transactions' }).click();
-  await expect(page.getByText('4 added.')).toBeVisible();
-  // It only asks about transactions that were changed since.
-  await page.route('**/api/imports/*/undo', async (route) => {
-    const response = await route.fetch();
-    await route.fulfill({ response, json: { ...(await response.json()), edited: 1 } });
-  });
-  // From this width on, only the finger makes a choice this high.
-  for (const width of [1024, 390]) {
-    await page.setViewportSize({ width, height: 844 });
-    await page.goto(`${freshApp.url}/settings/import`);
-    await page.getByRole('button', { name: 'Undo bank-sgml.ofx' }).click();
-    const choice = page.getByRole('group', { name: 'Transactions you have changed' });
-    await expect(choice.getByRole('radio')).toHaveCount(2);
-    await expectLargeEnough(page, `at ${width}`, '[role=alertdialog]');
-  }
-});
+test(
+  'the choice when an import is undone is large enough for a finger',
+  phoneOnly,
+  async ({ page, freshApp }) => {
+    const send = async (path: string, options: Parameters<typeof page.request.post>[1]) => {
+      const response = await page.request.post(`${freshApp.url}/api/${path}`, options);
+      expect(response.ok()).toBe(true);
+      return (await response.json()) as { id: string };
+    };
+    const { id: accountId } = await send('accounts', { data: { name: 'Heron', type: 'chequing' } });
+    const file = {
+      ...{ name: 'bank-sgml.ofx', mimeType: 'application/x-ofx' },
+      buffer: readFileSync('fixtures/imports/bank-sgml.ofx'),
+    };
+    const { id } = await send('imports', { multipart: { accountId, file } });
+    await page.goto(`${freshApp.url}/settings/import/${id}`);
+    await page.getByRole('button', { name: 'Import 4 transactions' }).click();
+    await expect(page.getByText('4 added.')).toBeVisible();
+    // It only asks about transactions that were changed since.
+    await page.route('**/api/imports/*/undo', async (route) => {
+      const response = await route.fetch();
+      await route.fulfill({ response, json: { ...(await response.json()), edited: 1 } });
+    });
+    // From this width on, only the finger makes a choice this high.
+    for (const width of [1024, 390]) {
+      await page.setViewportSize({ width, height: 844 });
+      await page.goto(`${freshApp.url}/settings/import`);
+      await page.getByRole('button', { name: 'Undo bank-sgml.ofx' }).click();
+      const choice = page.getByRole('group', { name: 'Transactions you have changed' });
+      await expect(choice.getByRole('radio')).toHaveCount(2);
+      await expectLargeEnough(page, `at ${width}`, '[role=alertdialog]');
+    }
+  },
+);
 
-test('the days of a calendar are large enough for a finger', async ({ page }) => {
-  test.skip(!isPhone(), 'A mouse needs no more than it can see.');
+test('the days of a calendar are large enough for a finger', phoneOnly, async ({ page }) => {
   await page.goto('/transactions');
   await settle(page);
   await page.getByRole('button', { name: 'Add transaction' }).click();
@@ -340,8 +347,7 @@ test('the days of a calendar are large enough for a finger', async ({ page }) =>
   await expect(page.locator('[data-slot=popover-content]')).toBeInViewport({ ratio: 1 });
 });
 
-test('a mouse keeps the smaller look', async ({ page }) => {
-  test.skip(isPhone(), 'A phone has no mouse.');
+test('a mouse keeps the smaller look', desktopOnly, async ({ page }) => {
   await page.goto('/transactions');
   await settle(page);
   const height = async (control: Locator) => (await control.first().boundingBox())?.height;

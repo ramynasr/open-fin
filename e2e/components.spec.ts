@@ -1,11 +1,10 @@
 import { readdir, readFile } from 'node:fs/promises';
 import type { Page } from '@playwright/test';
-import { expect, test } from './test';
+import { desktopOnly, expect, test } from './test';
 
 // Each test runs at 1280 px and at 390 px, and fails on any console error: see e2e/test.ts.
 
 const table = (page: Page) => page.getByRole('treegrid', { name: 'Demo transactions' });
-const isPhone = (page: Page) => (page.viewportSize()?.width ?? 0) < 640;
 
 const tableState = (page: Page, name: string) =>
   page.getByRole('group', { name: 'Table state' }).getByRole('radio', { name }).check();
@@ -93,17 +92,20 @@ test('a key press on an active row out of view shows the row before it acts', as
   await expect(page.getByText('1 row selected')).toBeVisible();
 });
 
-test('a note is saved when its row scrolls away while it is typed', async ({ page }) => {
-  test.skip(isPhone(page), 'cards have no notes');
-  await tableState(page, 'All 5,000');
-  const row = table(page).locator('tr[data-row="t0"]');
-  await row.getByRole('button', { name: /^Edit Note/ }).click();
-  await page.keyboard.type('Birthday cake');
-  await scrollTo(page, 9000);
-  await expect(row).toHaveCount(0);
-  await scrollTo(page, 0);
-  await expect(row.getByRole('button', { name: 'Edit Note: Birthday cake' })).toBeVisible();
-});
+test(
+  'a note is saved when its row scrolls away while it is typed',
+  desktopOnly,
+  async ({ page }) => {
+    await tableState(page, 'All 5,000');
+    const row = table(page).locator('tr[data-row="t0"]');
+    await row.getByRole('button', { name: /^Edit Note/ }).click();
+    await page.keyboard.type('Birthday cake');
+    await scrollTo(page, 9000);
+    await expect(row).toHaveCount(0);
+    await scrollTo(page, 0);
+    await expect(row.getByRole('button', { name: 'Edit Note: Birthday cake' })).toBeVisible();
+  },
+);
 
 test('the table works from the keyboard and keeps the active row in view', async ({ page }) => {
   await tableState(page, 'All 5,000');
@@ -138,8 +140,7 @@ test('scrolling to the end of a batch loads the next one', async ({ page }) => {
   await expect.poll(lastRow).toBeGreaterThan(300);
 });
 
-test('columns sort, hide and stay hidden after a reload', async ({ page }) => {
-  test.skip(isPhone(page), 'cards have no columns');
+test('columns sort, hide and stay hidden after a reload', desktopOnly, async ({ page }) => {
   const firstRow = table(page).locator('tr[data-row]').first();
   await table(page).getByRole('button', { name: 'Amount' }).click();
   await expect(firstRow).toContainText('Fernhill Studio');
