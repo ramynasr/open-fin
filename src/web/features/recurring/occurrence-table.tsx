@@ -30,6 +30,8 @@ interface OccurrenceTableProps {
   namesSeries?: boolean;
   onAsk: Ask;
   onOpen?: (occurrence: Occurrence) => void;
+  /** They are still those of the days asked for before. */
+  stale?: boolean;
   loading: boolean;
   error: ReactNode;
   empty: ReactNode;

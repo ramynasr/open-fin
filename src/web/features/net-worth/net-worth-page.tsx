@@ -5,12 +5,12 @@ import { Scale } from 'lucide-react';
 import type { ReactNode } from 'react';
 import { type NetWorthSection, netOf, netWorthRanges } from '@/shared/net-worth';
 import { DeltaBadge } from '@/web/components/delta-badge';
+import { Figures } from '@/web/components/figures';
 import { Money } from '@/web/components/money';
 import { PageShell } from '@/web/components/page-shell';
 import { SegmentedControl } from '@/web/components/segmented-control';
-import { EmptyState, ErrorState, LoadingState } from '@/web/components/states';
-import { Button, buttonVariants } from '@/web/components/ui/button';
-import { findPage, useKeptFocus } from '@/web/features/accounts/use-kept-focus';
+import { EmptyState } from '@/web/components/states';
+import { buttonVariants } from '@/web/components/ui/button';
 import { Setting } from '@/web/features/reports/report-controls';
 import { currencyNames } from '@/web/features/reports/report-search';
 import { formatDate } from '@/web/lib/date-text';
@@ -31,12 +31,10 @@ import { useNetWorthChange } from './use-net-worth-change';
 export function NetWorthPage() {
   const state = readSearch(useSearch({ from: '/net-worth' }));
   const navigate = useNavigate();
-  const { data, isError, isPlaceholderData, refetch } = useQuery({
+  const netWorth = useQuery({
     ...netWorthQueryOptions(useToday(), state.range),
     placeholderData: keepPreviousData,
   });
-  // For the button that goes once the figures are here again.
-  const keepsFocus = useKeptFocus([isError], findPage);
   const set = (change: Partial<typeof state>) =>
     void navigate({
       to: '/net-worth',
@@ -74,51 +72,38 @@ export function NetWorthPage() {
           />
         </Setting>
       </section>
-      {isError && data && (
-        <div
-          role="alert"
-          {...keepsFocus}
-          className="mb-4 flex flex-wrap items-center gap-3 text-destructive"
-        >
-          These figures could not be refreshed, so they may be out of date.
-          <Button variant="outline" size="sm" onClick={() => void refetch()}>
-            Try again
-          </Button>
-        </div>
-      )}
-      {data ? (
-        <div
-          // What is still shown belongs to the range from before.
-          inert={isPlaceholderData}
-          aria-busy={isPlaceholderData}
-          className={cn('space-y-10', isPlaceholderData && 'opacity-60')}
-        >
-          {data.currencies.map((section) => (
-            <CurrencySection
-              key={section.currency}
-              section={section}
-              mode={state.chart}
-              asked={data.asked}
-            />
-          ))}
-          {data.currencies.length === 0 && (
-            <EmptyState
-              icon={Scale}
-              title="No accounts yet"
-              description="Net worth is what your accounts hold less what they owe. Add the first one to see it."
-              action={
-                <Link to="/accounts" className={buttonVariants()}>
-                  Go to your accounts
-                </Link>
-              }
-            />
-          )}
-        </div>
-      ) : isError ? (
-        <ErrorState title="Your net worth could not load" onRetry={() => void refetch()} />
-      ) : (
-        <LoadingState label="Loading your net worth" />
-      )}
+      <Figures
+        of={netWorth}
+        data={netWorth.data}
+        title="Your net worth could not load"
+        label="Loading your net worth"
+        className="space-y-10"
+      >
+        {(data) => (
+          <>
+            {data.currencies.map((section) => (
+              <CurrencySection
+                key={section.currency}
+                section={section}
+                mode={state.chart}
+                asked={data.asked}
+              />
+            ))}
+            {data.currencies.length === 0 && (
+              <EmptyState
+                icon={Scale}
+                title="No accounts yet"
+                description="Net worth is what your accounts hold less what they owe. Add the first one to see it."
+                action={
+                  <Link to="/accounts" className={buttonVariants()}>
+                    Go to your accounts
+                  </Link>
+                }
+              />
+            )}
+          </>
+        )}
+      </Figures>
     </PageShell>
   );
 }
@@ -137,7 +122,7 @@ function CurrencySection({ section, mode, asked }: SectionProps) {
       <h2 className="text-lg">{currencyNames[currency]}</h2>
       {points.length > 0 ? (
         <div className="space-y-5 rounded-xl border bg-card p-4 sm:p-5">
-          <Figures section={section} />
+          <NetFigures section={section} />
           <NetWorthChart section={section} mode={mode} />
           <Notes section={section} asked={asked} />
         </div>
@@ -160,7 +145,7 @@ function CurrencySection({ section, mode, asked }: SectionProps) {
 }
 
 /** The net as the sum it is: what is held, less what is owed. */
-function Figures({
+function NetFigures({
   section: { currency, range, points, partlySince },
 }: {
   section: NetWorthSection;

@@ -4,9 +4,10 @@ import { ArrowLeft, Plus, SearchX } from 'lucide-react';
 import { type ReactNode, useMemo } from 'react';
 import { type Goal, type GoalEntry, setAsideBy } from '@/shared/goals';
 import { type DataColumn, DataTable } from '@/web/components/data-table';
+import { FailedRefresh, FirstLoad } from '@/web/components/figures';
 import { Money } from '@/web/components/money';
 import { PageShell } from '@/web/components/page-shell';
-import { EmptyState, ErrorState, LoadingState } from '@/web/components/states';
+import { EmptyState } from '@/web/components/states';
 import { Button, buttonVariants } from '@/web/components/ui/button';
 import { ApiError } from '@/web/lib/api';
 import { formatDate } from '@/web/lib/date-text';
@@ -19,15 +20,17 @@ import { type AskGoal, GoalMenu, useGoalDialogs } from './use-goal-dialogs';
 
 /** Give it the goal as its `key`. */
 export function GoalPage({ goalId }: { goalId: string }) {
-  const { data, error, refetch } = useQuery(goalQuery(goalId));
+  const found = useQuery(goalQuery(goalId));
+  const { data, error } = found;
   const navigate = useNavigate();
   const { ask, dialogs } = useGoalDialogs(async () => {
     await navigate({ to: '/goals' });
     focusPage();
   });
 
+  const status = error instanceof ApiError ? error.status : null;
   // An id that is not one gets a 400, which to the owner is the same.
-  const isMissing = error instanceof ApiError && (error.status === 404 || error.status === 400);
+  const isMissing = status === 404 || (status === 400 && !data);
   if (!data || isMissing) {
     return (
       <PageShell title="Goal">
@@ -42,10 +45,8 @@ export function GoalPage({ goalId }: { goalId: string }) {
               </Link>
             }
           />
-        ) : error ? (
-          <ErrorState description={error.message} onRetry={() => void refetch()} />
         ) : (
-          <LoadingState label="Loading the goal" />
+          <FirstLoad of={[found]} title="The goal could not load" label="Loading the goal" />
         )}
       </PageShell>
     );
@@ -72,6 +73,7 @@ export function GoalPage({ goalId }: { goalId: string }) {
         </>
       }
     >
+      <FailedRefresh of={[found]} />
       <div className="grid grid-cols-1 gap-4 lg:grid-cols-[1fr_22rem] lg:items-start">
         <div className="min-w-0 space-y-4">
           <Progress goal={goal} />

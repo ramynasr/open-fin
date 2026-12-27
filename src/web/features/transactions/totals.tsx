@@ -2,6 +2,7 @@ import { useQuery } from '@tanstack/react-query';
 import { cn } from 'cn';
 import type { RegisterFilter, TransactionTotals } from '@/shared/transactions';
 import { Money } from '@/web/components/money';
+import { Button } from '@/web/components/ui/button';
 import { countRows, totalsQuery } from './queries';
 
 const sums = [
@@ -12,13 +13,13 @@ const sums = [
 
 /** What all rows that match add up to, loaded or not. */
 export function RegisterTotals({ filter }: { filter: RegisterFilter }) {
-  const { data, isPlaceholderData, isError } = useQuery(totalsQuery(filter));
+  const { data, isPlaceholderData, isError, refetch } = useQuery(totalsQuery(filter));
   return (
     // biome-ignore lint/a11y/useSemanticElements: a fieldset is for the controls of a form
     <div
       role="group"
       aria-label="Totals"
-      aria-busy={!data || isPlaceholderData}
+      aria-busy={isPlaceholderData || (!data && !isError)}
       className={cn(
         'flex flex-wrap items-baseline justify-between gap-x-8 gap-y-1.5',
         isPlaceholderData && 'opacity-60',
@@ -27,8 +28,13 @@ export function RegisterTotals({ filter }: { filter: RegisterFilter }) {
       {data ? (
         <Sums totals={data} />
       ) : (
-        <span className="text-muted-foreground">
+        <span className="flex flex-wrap items-center gap-3 text-muted-foreground">
           {isError ? 'The totals could not load' : 'Adding up…'}
+          {isError && (
+            <Button variant="outline" size="sm" onClick={() => void refetch()}>
+              Try again
+            </Button>
+          )}
         </span>
       )}
     </div>

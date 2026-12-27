@@ -4,10 +4,11 @@ import { Flag, Plus } from 'lucide-react';
 import { type FocusEvent, type ReactNode, useId, useRef, useState } from 'react';
 import type { Goal } from '@/shared/goals';
 import { formatMoney } from '@/shared/money';
+import { FailedRefresh, FirstLoad } from '@/web/components/figures';
 import { hiddenAmount, Money, useAmountsHidden } from '@/web/components/money';
 import { PageShell } from '@/web/components/page-shell';
 import { ProgressBar } from '@/web/components/progress-bar';
-import { EmptyState, ErrorState, LoadingState } from '@/web/components/states';
+import { EmptyState } from '@/web/components/states';
 import { Button } from '@/web/components/ui/button';
 import { Label } from '@/web/components/ui/label';
 import { Switch } from '@/web/components/ui/switch';
@@ -17,7 +18,8 @@ import { goalsQuery } from './queries';
 import { type AskGoal, GoalMenu, menuId, useGoalDialogs } from './use-goal-dialogs';
 
 export function GoalsPage() {
-  const { data, error, refetch } = useQuery(goalsQuery);
+  const list = useQuery(goalsQuery);
+  const { data } = list;
   const [showArchived, setShowArchived] = useState(false);
   const { ask, dialogs } = useGoalDialogs();
   const switchId = useId();
@@ -50,16 +52,9 @@ export function GoalsPage() {
       description="What you are saving for, and how close you are."
       actions={goals.length > 0 && add}
     >
+      <FailedRefresh of={[list]} />
       {!data ? (
-        error ? (
-          <ErrorState
-            title="Your goals could not load"
-            description={error.message}
-            onRetry={() => void refetch()}
-          />
-        ) : (
-          <LoadingState label="Loading your goals" />
-        )
+        <FirstLoad of={[list]} title="Your goals could not load" label="Loading your goals" />
       ) : goals.length === 0 ? (
         <EmptyState
           icon={Flag}

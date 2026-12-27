@@ -4,6 +4,7 @@ import { cn } from 'cn';
 import type { ReactNode } from 'react';
 import type { Currency } from '@/shared/money';
 import { useIsLate } from '@/web/lib/use-is-late';
+import { FailedRefresh } from './figures';
 import { Money } from './money';
 import { ErrorState, LoadingState } from './states';
 
@@ -24,7 +25,7 @@ interface OverviewCardProps<Data> extends CardProps {
   note?: (data: Data) => ReactNode;
   /** The one request of the card, made with `featureQuery`. */
   query: Pick<UseQueryResult<Data>, 'data' | 'isError' | 'refetch'> &
-    Partial<Pick<UseQueryResult<Data>, 'failureCount'>>;
+    Partial<Pick<UseQueryResult<Data>, 'failureCount' | 'error' | 'isFetching'>>;
   isEmpty?: (data: Data) => boolean;
   /** Says what will be here, and how to get there. */
   empty?: ReactNode;
@@ -41,12 +42,13 @@ export function OverviewCard<Data>({
   title,
   link,
   note,
-  query: { data, isError, failureCount = 0, refetch },
+  query,
   isEmpty,
   empty,
   reserve,
   children,
 }: OverviewCardProps<Data>) {
+  const { data, isError, failureCount = 0, refetch } = query;
   const hasNothing = data !== undefined && isEmpty?.(data);
   // It says so after the first failure, and not only when every attempt has failed.
   const hasFailed = isError || failureCount > 0;
@@ -59,6 +61,7 @@ export function OverviewCard<Data>({
         isLoading && reserve,
       )}
     >
+      <FailedRefresh of={[query]} />
       <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-0.5">
         <h2 className="text-base">
           <Link {...link} className={cardLink}>
@@ -78,7 +81,11 @@ export function OverviewCard<Data>({
       ) : isLoading ? (
         <Loading title={title} />
       ) : isError ? (
-        <ErrorState title={`${title} could not load`} onRetry={() => void refetch()} />
+        <ErrorState
+          title={`${title} could not load`}
+          error={query.error}
+          onRetry={() => void refetch()}
+        />
       ) : (
         <ErrorState title={`${title} could not load`} description="Trying again…" />
       )}

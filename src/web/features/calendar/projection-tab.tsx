@@ -39,7 +39,7 @@ export function ProjectionTab({ search, onChange }: ProjectionTabProps) {
         overdue={isCurrent ? (answer.data?.overdue ?? 0) : 0}
         onChange={onChange}
       />
-      <Answer {...answer} label="Loading what is to come" onChange={onChange}>
+      <Answer answer={answer} label="Loading what is to come" onChange={onChange}>
         {(data, isStale) => (
           <Projections
             data={data}

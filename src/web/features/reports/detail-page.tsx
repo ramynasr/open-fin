@@ -5,10 +5,11 @@ import { type DetailGrouping, type DetailType, detailTypes } from '@/shared/deta
 import { none, ownPrefix } from '@/shared/filters';
 import type { Reference } from '@/shared/reference';
 import { DateRangePicker } from '@/web/components/date-range-picker';
+import { Figures, FirstLoad } from '@/web/components/figures';
 import { FilterBar } from '@/web/components/filter-bar';
 import { PageShell } from '@/web/components/page-shell';
 import { SegmentedControl } from '@/web/components/segmented-control';
-import { EmptyState, ErrorState, LoadingState } from '@/web/components/states';
+import { EmptyState } from '@/web/components/states';
 import { buttonVariants } from '@/web/components/ui/button';
 import { Switch } from '@/web/components/ui/switch';
 import { filterTypes } from '@/web/lib/filter-chips';
@@ -36,7 +37,8 @@ const noneOpen: OwnParams = { currency: undefined, month: undefined };
 
 /** Everything about one category, payee or tag. Give it both parts of the address as its `key`. */
 export function DetailPage({ by, detailKey }: { by: string; detailKey: string }) {
-  const { data: reference, isError, refetch } = useReference();
+  const names = useReference();
+  const { data: reference } = names;
   const { back } = useSearch({ from: '/reports/$by/$key' });
   const item = reference && findItem(by, detailKey, reference);
   if (item) return <ItemPage item={item} reference={reference} />;
@@ -55,10 +57,8 @@ export function DetailPage({ by, detailKey }: { by: string; detailKey: string })
             </Link>
           }
         />
-      ) : isError ? (
-        <ErrorState onRetry={() => void refetch()} />
       ) : (
-        <LoadingState />
+        <FirstLoad of={[names]} title="This page could not load" label="Loading" />
       )}
     </PageShell>
   );
@@ -113,34 +113,33 @@ function ItemPage({ item, reference }: { item: DetailItem; reference: Reference 
         isTypeFixed={item.type !== undefined}
         onChange={(next, own) => change(next, { ...own, ...noneOpen })}
       />
-      {data ? (
-        <div
-          // What is still shown belongs to the settings from before.
-          inert={detail.isPlaceholderData}
-          aria-busy={detail.isPlaceholderData}
-          className={cn('space-y-10', detail.isPlaceholderData && 'opacity-60')}
-        >
-          {data.config.excluded === 'show' && <LeftOutNotice report={data} />}
-          {data.currencies.map((section) => (
-            <DetailSection
-              key={section.currency}
-              {...{ item, reference, detail: data, section, target }}
-              onOpenMonth={(month) => show({ currency: section.currency, month })}
-            />
-          ))}
-          {data.currencies.length === 0 && (
-            <EmptyState
-              icon={ChartColumn}
-              title="Nothing in these months"
-              description={`There is no ${type} here${monthsOf(data)}. Try other dates or fewer filters.`}
-            />
-          )}
-        </div>
-      ) : detail.isError ? (
-        <ErrorState title="The figures could not load" onRetry={() => void detail.refetch()} />
-      ) : (
-        <LoadingState label={`Loading ${name}`} />
-      )}
+      <Figures
+        of={detail}
+        data={data}
+        title="The figures could not load"
+        label={`Loading ${name}`}
+        className="space-y-10"
+      >
+        {(data) => (
+          <>
+            {data.config.excluded === 'show' && <LeftOutNotice report={data} />}
+            {data.currencies.map((section) => (
+              <DetailSection
+                key={section.currency}
+                {...{ item, reference, detail: data, section, target }}
+                onOpenMonth={(month) => show({ currency: section.currency, month })}
+              />
+            ))}
+            {data.currencies.length === 0 && (
+              <EmptyState
+                icon={ChartColumn}
+                title="Nothing in these months"
+                description={`There is no ${type} here${monthsOf(data)}. Try other dates or fewer filters.`}
+              />
+            )}
+          </>
+        )}
+      </Figures>
       {data && (
         <LinesPanel
           title={name}

@@ -1,4 +1,5 @@
 import type { ReactNode } from 'react';
+import { RefreshNotices } from './figures';
 
 interface PageShellProps {
   title: string;
@@ -19,7 +20,7 @@ export function PageShell({ title, description, actions, children }: PageShellPr
         </div>
         {actions && <div className="flex flex-wrap items-center gap-2">{actions}</div>}
       </header>
-      {children}
+      <RefreshNotices>{children}</RefreshNotices>
     </div>
   );
 }

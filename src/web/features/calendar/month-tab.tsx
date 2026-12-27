@@ -44,7 +44,7 @@ export function MonthTab({ search: asked, onChange }: MonthTabProps) {
         )}
       </div>
       <div {...area}>
-        <Answer {...answer} label="Loading the calendar" onChange={onChange}>
+        <Answer answer={answer} label="Loading the calendar" onChange={onChange}>
           {(data, isStale) => (
             <Month
               data={data}

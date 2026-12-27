@@ -369,10 +369,10 @@ it('keeps a switch as it was saved when the figures cannot be had again, and say
   open();
   await section();
   fireEvent.click(counts('Savings'));
-  const alert = await screen.findByText(/^These figures could not be refreshed/);
+  await screen.findByText(/^These figures could not be refreshed/);
   expect(isOn('Savings')).toBe('false');
   isDown = false;
-  const again = within(alert).getByRole('button', { name: 'Try again' });
+  const again = screen.getByRole('button', { name: 'Try again' });
   act(() => again.focus());
   fireEvent.click(again);
   await waitFor(async () => expect(await figure(/^Net worth today/)).toMatch(/^\$950\.00/));

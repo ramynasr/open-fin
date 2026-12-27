@@ -10,6 +10,7 @@ import {
 } from '@/shared/accounts';
 import { Sparkline } from '@/web/components/charts/sparkline';
 import { type DataColumn, DataTable } from '@/web/components/data-table';
+import { FailedRefresh } from '@/web/components/figures';
 import { Money } from '@/web/components/money';
 import { MoveHandle } from '@/web/components/move-handle';
 import { PageShell } from '@/web/components/page-shell';
@@ -30,7 +31,8 @@ const noGroups: AccountGroup[] = [];
 
 export function AccountsPage() {
   const [showHidden, setShowHidden] = useState(false);
-  const { data, error, isPending, refetch } = useQuery(accountsQuery(showHidden));
+  const list = useQuery(accountsQuery(showHidden));
+  const { data, error, isPlaceholderData } = list;
   const [form, setForm] = useState({ key: 0, open: false });
   const [announcement, setAnnouncement] = useState('');
   const { groups, hold, place, save } = useReorder(data?.groups ?? noGroups);
@@ -144,6 +146,7 @@ export function AccountsPage() {
         className="outline-none"
         {...keepsFocus}
       >
+        <FailedRefresh of={[list]} />
         <DataTable
           label="Accounts"
           rows={rows}
@@ -153,14 +156,16 @@ export function AccountsPage() {
           density="comfortable"
           // Every account shows at once, so the page scrolls and not the table.
           className="max-h-none overscroll-auto"
-          loading={isPending}
+          stale={isPlaceholderData}
+          // That every account is hidden is no answer to a look at the hidden ones.
+          loading={list.isPending || (isPlaceholderData && rows.length === 0)}
           error={
             error &&
             !data && (
               <ErrorState
                 title="Your accounts could not load"
-                description={error.message}
-                onRetry={() => void refetch()}
+                error={error}
+                onRetry={() => void list.refetch()}
               />
             )
           }

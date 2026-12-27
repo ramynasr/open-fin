@@ -7,6 +7,7 @@ import { filterToParams } from '@/shared/filters';
 import type { PlanDrill, PlanRegister } from '@/shared/plan';
 import type { PlanLine } from '@/shared/plan-api';
 import { type DataColumn, DataTable } from '@/web/components/data-table';
+import { FailedRefresh, RefreshNotices } from '@/web/components/figures';
 import { Money } from '@/web/components/money';
 import { EmptyState, ErrorState } from '@/web/components/states';
 import { Button, buttonVariants } from '@/web/components/ui/button';
@@ -156,40 +157,47 @@ function Lines({ month, drill, title, register }: Opened) {
         )}
       </div>
       <div className="min-h-0 flex-1 overflow-y-auto px-5 py-4">
-        <DataTable
-          label={`Lines of ${title}`}
-          rows={rows}
-          columns={columns.list}
-          getRowId={({ id }) => id}
-          getRowLabel={payeeOf}
-          density="comfortable"
-          keyHelp={isMarkable ? 'B counts the line as a bill.' : undefined}
-          loading={lines.isPending}
-          error={
-            lines.isError &&
-            rows.length === 0 &&
-            (isMissing ? (
+        <RefreshNotices>
+          <FailedRefresh of={[lines]} />
+          <DataTable
+            label={`Lines of ${title}`}
+            rows={rows}
+            columns={columns.list}
+            getRowId={({ id }) => id}
+            getRowLabel={payeeOf}
+            density="comfortable"
+            keyHelp={isMarkable ? 'B counts the line as a bill.' : undefined}
+            loading={lines.isPending}
+            error={
+              lines.isError &&
+              !lines.data &&
+              (isMissing ? (
+                <EmptyState
+                  icon={SearchX}
+                  title="Nothing is under this link"
+                  description="What it was for may have been deleted, or the link is not complete."
+                />
+              ) : (
+                <ErrorState
+                  title="The lines could not load"
+                  error={lines.error}
+                  onRetry={() => void lines.refetch()}
+                />
+              ))
+            }
+            empty={
               <EmptyState
-                icon={SearchX}
-                title="Nothing is under this link"
-                description="What it was for may have been deleted, or the link is not complete."
+                icon={ReceiptText}
+                title="No transactions here"
+                description="Nothing has come in or gone out for this figure."
               />
-            ) : (
-              <ErrorState title="The lines could not load" onRetry={() => void lines.refetch()} />
-            ))
-          }
-          empty={
-            <EmptyState
-              icon={ReceiptText}
-              title="No transactions here"
-              description="Nothing has come in or gone out for this figure."
-            />
-          }
-          more={moreRows(lines)}
-          onEndReached={() => void lines.fetchNextPage()}
-          renderCard={columns.card}
-          className="max-h-[calc(100dvh-14rem)]"
-        />
+            }
+            more={moreRows(lines)}
+            onEndReached={() => void lines.fetchNextPage()}
+            renderCard={columns.card}
+            className="max-h-[calc(100dvh-14rem)]"
+          />
+        </RefreshNotices>
       </div>
       {register && first && first.total.count > 0 && (
         <div className="flex flex-wrap items-center gap-x-3 gap-y-2 border-t bg-muted/50 px-5 py-3">

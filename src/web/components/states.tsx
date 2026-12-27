@@ -2,6 +2,7 @@ import { type LucideIcon, TriangleAlert } from 'lucide-react';
 import type { ReactNode } from 'react';
 import { Button } from '@/web/components/ui/button';
 import { Skeleton } from '@/web/components/ui/skeleton';
+import { ApiError } from '@/web/lib/api';
 
 interface EmptyStateProps {
   icon: LucideIcon;
@@ -39,12 +40,17 @@ export function LoadingState({ label = 'Loading' }: { label?: string }) {
 interface ErrorStateProps {
   title?: string;
   description?: string;
+  /** What went wrong. The server's own reason is shown instead of the advice, when it gave one. */
+  error?: Error | null;
   onRetry?: () => void;
 }
 
 export function ErrorState({
   title = 'This page could not load',
-  description = 'Check that the Open Fin server is running, then try again.',
+  error,
+  description = error instanceof ApiError && error.status !== 0
+    ? error.message
+    : 'Check that the Open Fin server is running, then try again.',
   onRetry,
 }: ErrorStateProps) {
   return (

@@ -4,6 +4,7 @@ import { CalendarCheck, CalendarSync, Plus } from 'lucide-react';
 import { useMemo, useRef } from 'react';
 import { addDays } from '@/shared/dates';
 import { type Occurrence, seriesKinds } from '@/shared/recurring';
+import { FailedRefresh } from '@/web/components/figures';
 import { PageShell } from '@/web/components/page-shell';
 import { SegmentedControl } from '@/web/components/segmented-control';
 import { EmptyState, ErrorState } from '@/web/components/states';
@@ -86,7 +87,7 @@ export function RecurringPage() {
   const error = failed && (
     <ErrorState
       title="What repeats could not load"
-      description={failed.error?.message}
+      error={failed.error}
       onRetry={() => {
         for (const query of [series, occurrences]) if (query.isError) void query.refetch();
       }}
@@ -156,6 +157,8 @@ export function RecurringPage() {
       description="Bills, subscriptions and income that repeat."
       actions={!isEmpty && add}
     >
+      {/* What was found is an offer, and only one view has it. */}
+      <FailedRefresh of={[series, occurrences, ...(view === 'found' ? [detected] : [])]} />
       {series.data && !isEmpty && (
         <RecurringTotals totals={series.data.totals} today={series.data.today} />
       )}
@@ -186,7 +189,7 @@ export function RecurringPage() {
               !detected.data && (
                 <ErrorState
                   title="Your payments could not be searched"
-                  description={detected.error.message}
+                  error={detected.error}
                   onRetry={() => void detected.refetch()}
                 />
               )
@@ -208,6 +211,7 @@ export function RecurringPage() {
             }}
             onAsk={ask}
             onOpen={({ seriesId }) => toSeries(seriesId)}
+            stale={occurrences.isPlaceholderData}
             loading={
               series.isPending ||
               occurrences.isPending ||

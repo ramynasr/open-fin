@@ -1,6 +1,5 @@
 import { useInfiniteQuery, useQuery } from '@tanstack/react-query';
 import { Link, useNavigate, useRouter, useSearch } from '@tanstack/react-router';
-import { cn } from 'cn';
 import { ArrowLeft, SearchX } from 'lucide-react';
 import type { ReactNode } from 'react';
 import { type DateRange, periodRange } from '@/shared/dates';
@@ -18,10 +17,11 @@ import {
 import { BarSeries } from '@/web/components/charts/charts';
 import { type DataColumn, DataTable } from '@/web/components/data-table';
 import { DeltaBadge } from '@/web/components/delta-badge';
+import { FailedRefresh, FirstLoad, Kept } from '@/web/components/figures';
 import { Money } from '@/web/components/money';
 import { PageShell } from '@/web/components/page-shell';
 import { StatCard } from '@/web/components/stat-card';
-import { EmptyState, ErrorState, LoadingState } from '@/web/components/states';
+import { EmptyState } from '@/web/components/states';
 import { Button, buttonVariants } from '@/web/components/ui/button';
 import { findPage, focusPage } from '@/web/features/accounts/use-kept-focus';
 import { LinesPanel, LinesTable, RegisterLink } from '@/web/features/reports/lines-panel';
@@ -56,7 +56,7 @@ const allTrackers = (
 /** Everything about one tracker. Give it the tracker as its `key`. */
 export function TrackerPage({ trackerId }: { trackerId: string }) {
   const found = useQuery(trackerQuery(useToday(), trackerId));
-  const { data, isPlaceholderData } = found;
+  const { data } = found;
   const names = useReference();
   const { data: reference } = names;
   const navigate = useNavigate();
@@ -88,18 +88,14 @@ export function TrackerPage({ trackerId }: { trackerId: string }) {
       </PageShell>
     );
   }
-  function retry() {
-    if (found.isError) void found.refetch();
-    if (names.isError) void names.refetch();
-  }
   if (!data || !reference) {
     return (
       <PageShell title="Tracker" actions={allTrackers}>
-        {found.isError || names.isError ? (
-          <ErrorState title="The tracker could not load" onRetry={retry} />
-        ) : (
-          <LoadingState label="Loading the tracker" />
-        )}
+        <FirstLoad
+          of={[found, names]}
+          title="The tracker could not load"
+          label="Loading the tracker"
+        />
       </PageShell>
     );
   }
@@ -122,12 +118,9 @@ export function TrackerPage({ trackerId }: { trackerId: string }) {
         </>
       }
     >
-      <div
-        // Until the figures of a new day are here, they are those of the day before.
-        inert={isPlaceholderData}
-        aria-busy={isPlaceholderData}
-        className={cn('space-y-6', isPlaceholderData && 'opacity-60')}
-      >
+      <FailedRefresh of={[found]} />
+      {/* Until the figures of a new day are here, they are those of the day before. */}
+      <Kept isStale={found.isPlaceholderData} className="space-y-6">
         <div className="space-y-1.5 empty:hidden">
           <TrackerNotes tracker={tracker} isDetail />
         </div>
@@ -139,7 +132,7 @@ export function TrackerPage({ trackerId }: { trackerId: string }) {
             reference={reference}
           />
         )}
-      </div>
+      </Kept>
       {dialogs}
     </PageShell>
   );

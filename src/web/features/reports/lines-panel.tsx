@@ -20,6 +20,7 @@ import {
   registerFilter,
 } from '@/shared/reports';
 import { type DataColumn, DataTable } from '@/web/components/data-table';
+import { FailedRefresh, RefreshNotices } from '@/web/components/figures';
 import { Money } from '@/web/components/money';
 import { ErrorState } from '@/web/components/states';
 import { buttonVariants } from '@/web/components/ui/button';
@@ -93,12 +94,14 @@ function Lines({ title, config, filter, drill }: LinesProps) {
         )}
       </div>
       <div className="min-h-0 flex-1 overflow-y-auto px-5 py-4">
-        <LinesTable
-          label={`Lines of ${title}`}
-          currency={currency}
-          lines={lines}
-          className="max-h-[calc(100dvh-14rem)]"
-        />
+        <RefreshNotices>
+          <LinesTable
+            label={`Lines of ${title}`}
+            currency={currency}
+            lines={lines}
+            className="max-h-[calc(100dvh-14rem)]"
+          />
+        </RefreshNotices>
       </div>
       {first && (
         <div className="flex flex-wrap items-center gap-x-3 gap-y-2 border-t bg-muted/50 px-5 py-3 empty:hidden">
@@ -185,32 +188,39 @@ export function LinesTable({ label, currency, lines, className }: LinesTableProp
   }
 
   return (
-    <DataTable
-      label={label}
-      rows={rows}
-      columns={columns}
-      getRowId={({ id }) => id}
-      getRowLabel={payeeOf}
-      // Without the names of categories, every line would look as if it had none.
-      loading={lines.isPending || reference.isPending}
-      error={
-        ((lines.isError && rows.length === 0) || (reference.isError && !reference.data)) && (
-          <ErrorState title="The lines could not load" onRetry={retry} />
-        )
-      }
-      more={moreRows(lines)}
-      onEndReached={() => void lines.fetchNextPage()}
-      renderCard={(line) => (
-        <div className="flex justify-between gap-3">
-          <div className="min-w-0">
-            <div className="truncate">{payeeCell(line)}</div>
-            <div className="text-xs text-muted-foreground">{formatDate(line.date)}</div>
+    <>
+      <FailedRefresh of={[lines]} />
+      <DataTable
+        label={label}
+        rows={rows}
+        columns={columns}
+        getRowId={({ id }) => id}
+        getRowLabel={payeeOf}
+        // Without the names of categories, every line would look as if it had none.
+        loading={lines.isPending || reference.isPending}
+        error={
+          ((lines.isError && !lines.data) || (reference.isError && !reference.data)) && (
+            <ErrorState
+              title="The lines could not load"
+              error={lines.error ?? reference.error}
+              onRetry={retry}
+            />
+          )
+        }
+        more={moreRows(lines)}
+        onEndReached={() => void lines.fetchNextPage()}
+        renderCard={(line) => (
+          <div className="flex justify-between gap-3">
+            <div className="min-w-0">
+              <div className="truncate">{payeeCell(line)}</div>
+              <div className="text-xs text-muted-foreground">{formatDate(line.date)}</div>
+            </div>
+            <Money amount={line.amount} currency={currency} tone="direction" />
           </div>
-          <Money amount={line.amount} currency={currency} tone="direction" />
-        </div>
-      )}
-      className={className}
-    />
+        )}
+        className={className}
+      />
+    </>
   );
 }
 

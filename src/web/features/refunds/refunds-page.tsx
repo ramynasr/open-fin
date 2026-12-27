@@ -5,6 +5,7 @@ import { Link2, Plus, Undo2 } from 'lucide-react';
 import { useMemo, useRef } from 'react';
 import type { Refund } from '@/shared/refunds';
 import { type DataColumn, DataTable } from '@/web/components/data-table';
+import { FailedRefresh } from '@/web/components/figures';
 import { Money } from '@/web/components/money';
 import { PageShell } from '@/web/components/page-shell';
 import { EmptyState, ErrorState } from '@/web/components/states';
@@ -60,6 +61,7 @@ export function RefundsPage() {
         className="outline-none"
         {...keepsFocus}
       >
+        <FailedRefresh of={[refunds]} />
         <RefundTable
           rows={rows}
           today={refunds.data?.today ?? currentDay}
@@ -70,7 +72,7 @@ export function RefundsPage() {
             !refunds.data && (
               <ErrorState
                 title="Your refunds could not load"
-                description={refunds.error.message}
+                error={refunds.error}
                 onRetry={() => void refunds.refetch()}
               />
             )

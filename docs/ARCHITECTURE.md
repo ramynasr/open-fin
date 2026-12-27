@@ -1412,6 +1412,13 @@ rule about writing transactions, and there because the helper keeps from happeni
   result, not missing, or the router keeps the refused text.
 - Every page renders inside `PageShell` (title, actions, content) and must work at 390 px width.
 - Empty states, loading states and error states are required for every list and chart.
+- Every page with figures treats the states of their query alike, with `src/web/components/figures.tsx`:
+  - The first load runs, or failed: `LoadingState`, or an `ErrorState` titled "The report could not load", with the
+    reason that the server gave and "Try again".
+  - The figures are still those of the filter or period before (`isPlaceholderData`): they stay, faded and `inert`.
+    What chooses the filter stays in use.
+  - A refresh failed: the figures stay in use, and one notice at the top of the page says so, with "Try again", until
+    a refresh succeeds. A page never replaces figures that it has by an error.
 - Charts use the shared `chart` wrapper and theme tokens; no hard-coded colours.
 - The value axis of a chart takes cents: it writes them with `formatTick`, or with `formatValue` when a step
   is no whole amount. Bars that are all zero give the empty state, and so do lines with `isZeroEmpty`,
@@ -1443,6 +1450,7 @@ invented data in all its states.
 | `FormDialog` | Creating and editing. `variant="sheet"` for long forms or editing beside a list. One press counts at a time (`useOnePress`), if `onSubmit` returns the promise of `handleSubmit`. `pending` while the record is saved: the dialog is held and its fields are locked (`FormFields`), as what is typed by then would be lost. After "Discard changes" nothing may be written, so a form that waits for something before it sends the record gives `checking={formState.isSubmitting}` too, which holds the dialog but leaves the fields in use. A form outside of a dialog puts its fields in `FormFields` itself. With `dirty`, closing asks first, and so does Back in the browser. What the server refused goes once something is changed: a control without a `change` event of its own tells that with `useFormEdited()`, and a button that changes a value is an `EditButton` |
 | `Field` | A control in a form with its label, a hint, and what is wrong with it. An amount or a date that cannot be read says so there by itself |
 | `ConfirmDialog` | Asking before an action; `typeToConfirm` when it cannot be undone |
+| `Figures` | The figures of a page in every state of their query: the first load, one that failed, those of the filter before, and those that could not be refreshed. What it is made of is there for a page that needs only a part: `FirstLoad`, `Kept`, and `FailedRefresh`, which has the notice of the page shown. `PageShell` has the place for that notice; a panel with figures of its own is wrapped in `RefreshNotices` |
 | `StatCard`, `DeltaBadge` | One headline figure; how a figure compares, and whether that is good |
 | `OverviewCard`, `OtherCurrencies` | The frame of a card on the overview; its figures in further currencies. See "Overview" below |
 | `MoveHandle` | Moving a row of a list by dragging, by touch or with the arrow keys, and to either end with Home and End. Each key press is one move to save. The row carries `data-row`. In a `DataTable` it gets a `shortcut`. Leave it out while a search hides some of the list |
@@ -1523,7 +1531,7 @@ invented data in all its states.
   refreshes without some of its rows. A list with pages may do so too if a refresh loads as many pages
   as before. Give the query as `queryKey` too, so that the table goes back to
   its top when it changes. While the rows are still those of the query before (`isPlaceholderData`),
-  give `stale`: the rows and the header box are then `inert`, and the headings stay in use.
+  give `stale`: the rows and the header box are then faded and `inert`, and the headings stay in use.
 - A list with pages gives `more={moreRows(list)}`, from `src/web/lib/more-rows.ts`. The next page waits while the
   list refreshes (`isFetching`, not `isFetchingNextPage`): asking for it would stop the refresh and leave the rows
   above as they were. A button for more is disabled for that long too. Only the earlier imports work it out
