@@ -1,7 +1,8 @@
 import { act, cleanup, fireEvent, screen, waitFor } from '@testing-library/react';
-import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { toast } from 'sonner';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { today } from '@/shared/dates';
-import type { TransactionRow } from '@/shared/transactions';
+import type { TransactionRow, TransferLink } from '@/shared/transactions';
 import { Toaster } from '@/web/components/ui/sonner';
 import {
   browserAhead,
@@ -9,6 +10,7 @@ import {
   renderWithReference,
   testId,
   typeInto,
+  withRestore,
 } from '@/web/lib/testing';
 import { refusal, type SentRequest, stubServer, testRow } from './testing';
 import { TransactionDialog } from './transaction-dialog';
@@ -18,6 +20,7 @@ beforeEach(() => {
   sent = stubServer(() => testRow(100));
 });
 afterEach(() => {
+  toast.dismiss();
   cleanup();
   vi.unstubAllGlobals();
 });
@@ -302,6 +305,56 @@ it('does not offer to try again when it was deleted for good since', async () =>
   fireEvent.click(await screen.findByRole('button', { name: 'Undo' }));
   expect(await screen.findByText('Nothing was left to restore')).toBeTruthy();
   expect(screen.queryByRole('button', { name: 'Try again' })).toBeNull();
+});
+
+it('does not offer to try again in other records than it was deleted from', async () => {
+  sent = stubServer(({ method }) => (method === 'DELETE' ? null : testRow(100)));
+  const server = await withRestore();
+  open(testRow(100));
+  press('Delete');
+  const undo = await screen.findByRole('button', { name: 'Undo' });
+  server.restore();
+  fireEvent.click(undo);
+  expect(await screen.findByText(/^Other records were restored/)).toBeTruthy();
+  expect(screen.queryByRole('button', { name: 'Try again' })).toBeNull();
+  expect(server.changed).toEqual([]);
+});
+
+describe('the undo of deleting both sides of a transfer', () => {
+  const transfer: TransferLink = {
+    ...{ id: testId(200), transactionId: testId(110), partId: null, accountId: testId(3) },
+    mirrorsAmount: true,
+  };
+  /** Deletes both sides, of which the server still has these. */
+  async function deleteBoth(ids: string[]) {
+    sent = stubServer(({ path }) =>
+      path === 'transactions/bulk/delete'
+        ? { ids, missing: 2 - ids.length, transferSides: 0 }
+        : { changed: ids.length, unlinked: 0 },
+    );
+    const onOpenChange = open(testRow(100, { transfer }));
+    press('Delete');
+    fireEvent.click(await screen.findByRole('button', { name: 'Delete both sides' }));
+    await waitFor(() => expect(onOpenChange).toHaveBeenCalledWith(false));
+    expect(sent[0]?.body).toEqual({ target: { kind: 'rows', ids: [testId(100), testId(110)] } });
+  }
+
+  it.each([
+    ['both', [testId(100), testId(110)]],
+    ['only the one that was still there', [testId(100)]],
+  ])('brings back %s', async (_, ids) => {
+    await deleteBoth(ids);
+    fireEvent.click(await screen.findByRole('button', { name: 'Undo' }));
+    await waitFor(() =>
+      expect(sent.at(-1)).toMatchObject({ path: 'transactions/bulk/restore', body: { ids } }),
+    );
+  });
+
+  it('is not offered when neither was still there', async () => {
+    await deleteBoth([]);
+    expect(await screen.findByText('Nothing was left to delete')).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Undo' })).toBeNull();
+  });
 });
 
 it('says when a transfer comes back without its link', async () => {

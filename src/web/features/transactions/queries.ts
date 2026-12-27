@@ -336,6 +336,7 @@ async function undo(client: QueryClient, restore: () => Promise<string | false |
 }
 
 const nothingLeft = 'Nothing was left to restore';
+const nothingToDelete = 'Nothing was left to delete';
 
 /** Brings transactions back from the bin, and gives what the owner should know about it, if anything. */
 export async function restoreAll(ids: string[]) {
@@ -366,13 +367,34 @@ interface Deletion {
 export function useDeleteTransaction() {
   const client = useQueryClient();
 
-  async function restore({ transaction, alsoIds = [] }: Deletion) {
+  /**
+   * Takes the balances out of the accounts that it changes, until the refresh has the new ones: only the
+   * server can work those out.
+   */
+  function hideBalances({ transaction, alsoIds = [] }: Deletion) {
+    const { accountId, transfer, parts } = transaction;
+    const links = [transfer, ...parts.map((part) => part.transfer)];
+    const others = links.filter((link) => link && alsoIds.includes(link.transactionId));
+    const accounts = new Set([accountId, ...others.map((link) => link?.accountId)]);
+    updateRows(client, (rows) =>
+      rows.map((row) =>
+        row.balance !== null && accounts.has(row.accountId) ? { ...row, balance: null } : row,
+      ),
+    );
+  }
+
+  /** `ids` are those that the deletion removed. Another side can have been deleted before it. */
+  async function restore(deletion: Deletion, ids: string[]) {
+    const { transaction, alsoIds = [] } = deletion;
     if (alsoIds.length > 0) {
-      return (await restoreAll([transaction.id, ...alsoIds])).note;
+      const { changed, note } = await restoreAll(ids);
+      if (changed > 0) hideBalances(deletion);
+      return note;
     }
     const param = { id: transaction.id };
     try {
       const { unlinked } = await send(api.transactions[':id'].restore.$post({ param }));
+      hideBalances(deletion);
       return (
         unlinked &&
         `${nameOf(transaction)} is back, but no longer linked to its transfer: one of its sides has changed since.`
@@ -385,25 +407,29 @@ export function useDeleteTransaction() {
   }
 
   return useMutation({
-    // In one request, so that never only one of them goes.
+    // In one request, so that never only one of them goes. Gives the ids of those that it removed.
     async mutationFn({ transaction: { id }, alsoIds = [] }: Deletion) {
       if (alsoIds.length === 0) {
         await send(api.transactions[':id'].$delete({ param: { id } }));
-        return;
+        return [id];
       }
       const json = { target: { kind: 'rows' as const, ids: [id, ...alsoIds] } };
-      await send(api.transactions.bulk.delete.$post({ json }));
+      return (await send(api.transactions.bulk.delete.$post({ json }))).ids;
     },
-    onSuccess: (_, deletion) => {
+    onSuccess: (ids, deletion) => {
       const { transaction, alsoIds = [], note } = deletion;
       const isAlone = alsoIds.length === 0;
-      toast(isAlone ? `${nameOf(transaction)} is deleted` : 'The whole transfer is deleted', {
-        description: describeAfter(isAlone, note),
-        duration: undoTime,
-        action: { label: 'Undo', onClick: () => void undo(client, () => restore(deletion)) },
-      });
+      if (ids.length === 0) toast(nothingToDelete);
+      else {
+        toast(isAlone ? `${nameOf(transaction)} is deleted` : 'The whole transfer is deleted', {
+          description: describeAfter(isAlone, note),
+          duration: undoTime,
+          action: { label: 'Undo', onClick: () => void undo(client, () => restore(deletion, ids)) },
+        });
+      }
       const gone = new Set([transaction.id, ...alsoIds]);
       updateRows(client, (rows) => rows.filter(({ id }) => !gone.has(id)));
+      hideBalances(deletion);
       void refresh(client);
     },
   });
@@ -521,7 +547,7 @@ export function useBulkDelete() {
     mutationFn: ({ target }: BulkCallbacks & { target: BulkTarget }) =>
       send(api.transactions.bulk.delete.$post({ json: { target } })),
     async onSuccess({ ids, transferSides }, { onSaved }) {
-      if (ids.length === 0) toast('Nothing was left to delete');
+      if (ids.length === 0) toast(nothingToDelete);
       else {
         toast(`${countRows(ids.length)} deleted`, {
           description: describeAfter(ids.length === 1, describeLeftSides(transferSides)),

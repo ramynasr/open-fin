@@ -4,7 +4,9 @@ import {
   type QueryClient,
   QueryClientProvider,
 } from '@tanstack/react-query';
-import { act, cleanup, renderHook, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, renderHook, screen, waitFor } from '@testing-library/react';
+import type { ReactNode } from 'react';
+import { toast } from 'sonner';
 import { afterEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import type {
   RegisterFilter,
@@ -14,15 +16,24 @@ import type {
   TransactionRow,
   TransactionUpdate,
 } from '@/shared/transactions';
+import { Toaster } from '@/web/components/ui/sonner';
 import { createQueryClient } from '@/web/lib/api';
-import { testId } from '@/web/lib/testing';
-import { type RowChanges, transactionsQuery, useEditRow, useSaveTransaction } from './queries';
-import { refusal, stubServer, testPart, testRow } from './testing';
+import { letMessagesGo, testId } from '@/web/lib/testing';
+import {
+  type RowChanges,
+  transactionsQuery,
+  useDeleteTransaction,
+  useEditRow,
+  useSaveTransaction,
+} from './queries';
+import { refusal, type SentRequest, stubServer, testPart, testRow } from './testing';
 
 afterEach(() => {
+  toast.dismiss();
   cleanup();
   vi.unstubAllGlobals();
 });
+letMessagesGo();
 
 const [own, savings, card] = [testId(1), testId(2), testId(3)];
 const listOf = (account: string) =>
@@ -55,7 +66,7 @@ async function balancesAfter(
       <QueryClientProvider client={client}>{children}</QueryClientProvider>
     ),
   });
-  await act(() => result.current.mutateAsync(json));
+  await act(() => result.current.mutateAsync({ json }));
   return [own, savings, card].map((account) =>
     client
       .getQueryData<InfiniteData<TransactionPage>>(listOf(account))
@@ -115,6 +126,81 @@ describe('the balances after a save, until the list is back', () => {
     const parts = [testPart(140, { transfer: link(card) }), testPart(141)];
     const part = await balancesAfter(testId(100), { date: '2026-03-01' }, { parts });
     expect(part).toEqual([none, [5000], [null]]);
+  });
+});
+
+describe('the balances after a delete and its undo, until the list is back', () => {
+  /** A list of each account, with its balances. The server has no newer one to give. */
+  function openLists(answer: (request: SentRequest) => object | null) {
+    const sent = stubServer((request) =>
+      request.method === 'GET' ? refusal(400, 'validation', 'No list') : answer(request),
+    );
+    const client = createQueryClient();
+    const setBalances = () => {
+      for (const [index, accountId] of [own, savings, card].entries()) {
+        const items = [0, 1].map((row) =>
+          testRow(100 + index * 10 + row, { accountId, balance: 1000 * (row + 1) }),
+        );
+        const pages = [{ items, nextCursor: null }];
+        client.setQueryData(listOf(accountId), { pages, pageParams: [] });
+      }
+    };
+    setBalances();
+    const wrapper = ({ children }: { children: ReactNode }) => (
+      <QueryClientProvider client={client}>
+        {children}
+        <Toaster />
+      </QueryClientProvider>
+    );
+    const { result } = renderHook(() => useDeleteTransaction(), { wrapper });
+    const balances = () =>
+      [own, savings, card].map((account) =>
+        client
+          .getQueryData<InfiniteData<TransactionPage>>(listOf(account))
+          ?.pages.flatMap(({ items }) => items.map(({ balance }) => balance)),
+      );
+    const undo = async () =>
+      fireEvent.click((await screen.findAllByRole('button', { name: 'Undo' }))[0] as HTMLElement);
+    return { sent, remove: result, balances, setBalances, undo };
+  }
+  const all = [1000, 2000];
+
+  it('go for its account', async () => {
+    const { remove, balances, setBalances, undo } = openLists(({ method }) =>
+      method === 'DELETE' ? null : testRow(100),
+    );
+    await act(() => remove.current.mutateAsync({ transaction: testRow(100) }));
+    expect(balances()).toEqual([[null], all, all]);
+    // As if the list had come back meanwhile.
+    act(setBalances);
+    await undo();
+    await waitFor(() => expect(balances()).toEqual([[null, null], all, all]));
+  });
+
+  it('go for the accounts of both sides when the whole transfer goes', async () => {
+    const [id, otherId] = [testId(100), testId(110)];
+    const { remove, balances, setBalances, undo } = openLists(({ path }) =>
+      path.endsWith('delete')
+        ? { ids: [id, otherId], missing: 0, transferSides: 0 }
+        : { changed: 2, unlinked: 0 },
+    );
+    const transaction = testRow(100, { transfer: link(savings) });
+    await act(() => remove.current.mutateAsync({ transaction, alsoIds: [otherId] }));
+    expect(balances()).toEqual([[null], [null], all]);
+    act(setBalances);
+    await undo();
+    await waitFor(() => expect(balances()).toEqual([[null, null], [null, null], all]));
+  });
+
+  it('stay when nothing was left to restore', async () => {
+    const { remove, balances, setBalances, undo } = openLists(({ method }) =>
+      method === 'DELETE' ? null : refusal(404, 'not_found', 'No such transaction'),
+    );
+    await act(() => remove.current.mutateAsync({ transaction: testRow(100) }));
+    act(setBalances);
+    await undo();
+    expect(await screen.findByText('Nothing was left to restore')).toBeTruthy();
+    expect(balances()).toEqual([all, all, all]);
   });
 });
 
@@ -191,7 +277,7 @@ describe('the pages of the register after an edit', () => {
   it('are not asked for again for a note that is saved in the form', async () => {
     const { client, shown, asked } = await loaded(20_000);
     const save = hook(client, () => useSaveTransaction(shown(150)?.id, () => {}));
-    await act(() => save.current.mutateAsync({ notes: 'Bread' }));
+    await act(() => save.current.mutateAsync({ json: { notes: 'Bread' } }));
     await settled(client);
     expect(shown(150)?.notes).toBe('Bread');
     expect(asked()).toBe(0);
@@ -237,7 +323,7 @@ describe('the pages of the register after an edit', () => {
   ])('are asked for again after %o is saved, found by %o', async (json, filter) => {
     const { client, shown, asked } = await loaded(450, { filter });
     const save = hook(client, () => useSaveTransaction(shown(1)?.id, () => {}));
-    await act(() => save.current.mutateAsync(json));
+    await act(() => save.current.mutateAsync({ json }));
     await settled(client);
     expect(asked()).toBe(3);
   });

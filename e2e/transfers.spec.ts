@@ -438,6 +438,33 @@ test('deleting one side asks about the other', async ({ page, app }) => {
   expect(stored(app.databasePath, to.id)).toMatchObject([{ amount: 8000 }]);
 });
 
+test('the undo of deleting both sides leaves one alone that was deleted before', async ({
+  page,
+  app,
+}) => {
+  const { from, to, date, payee, payeeId } = twoAccounts(app.databasePath, 'Quarry');
+  const otherId = changeDatabase(
+    app.databasePath,
+    (db) => addTransaction(db, { accountId: to.id, date, amount: 8000, payeeId }).id,
+  );
+  await page.goto(`/transactions?account=${from.id}.${to.id}`);
+  await page.getByRole('checkbox', { name: 'Select all loaded rows' }).click();
+  await page.getByRole('button', { name: 'More' }).click();
+  await page.getByRole('menuitem', { name: 'Link as transfer' }).click();
+  await expect(page.getByText('Linked as a transfer')).toBeVisible();
+  await row(page, '-$80.00').getByText(payee).click();
+  await editor(page).getByRole('button', { name: 'Delete' }).click();
+  // As in another tab, while the question is open.
+  expect((await page.request.delete(`/api/transactions/${otherId}`)).ok()).toBe(true);
+  await page.getByRole('button', { name: 'Delete both sides' }).click();
+  await expect(register(page).locator('tr[data-row]')).toHaveCount(0);
+  const message = page.getByRole('listitem').filter({ hasText: 'The whole transfer is deleted' });
+  await message.getByRole('button', { name: 'Undo' }).click();
+  await expect(row(page, '-$80.00')).toHaveCount(1);
+  expect(stored(app.databasePath, from.id)).toHaveLength(1);
+  expect(stored(app.databasePath, to.id)).toEqual([]);
+});
+
 test('two quick clicks on a suggestion are for one pair', async ({ page, freshApp }) => {
   await page.goto(`${freshApp.url}/transactions/transfers`);
   const pairs = page.getByRole('list', { name: 'Suggested transfers' }).getByRole('listitem');
