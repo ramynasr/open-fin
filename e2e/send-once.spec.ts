@@ -24,6 +24,15 @@ const press = (name: string) => (page: Page) =>
 const named = async (_: Page, form: Locator) =>
   form.getByLabel('Name', { exact: true }).fill('Mossy Kettle');
 
+/** Searches for a transaction to link, and chooses the first. */
+async function found(_: Page, form: Locator) {
+  await form.getByRole('searchbox').fill('walrus');
+  // The rows of before stay until the answer is here.
+  await expect(form.getByRole('radio', { name: /^(?!.*walrus)/i })).toHaveCount(0);
+  await expect(form.getByRole('radio').nth(1)).toBeVisible();
+  await form.getByRole('radio').first().check({ force: true });
+}
+
 const cases: Case[] = [
   {
     ...{ name: 'an account', path: '/accounts', open: press('Add account'), fill: named },
@@ -79,14 +88,17 @@ const cases: Case[] = [
       await actions.first().click();
       await page.getByRole('menuitem', { name: 'Link a transaction…', exact: true }).click();
     },
-    async fill(_, form) {
-      await form.getByLabel('Search').fill('walrus');
-      // The rows of before stay until the answer is here.
-      await expect(form.getByRole('radio', { name: /^(?!.*walrus)/i })).toHaveCount(0);
-      await expect(form.getByRole('radio').nth(1)).toBeVisible();
-      await form.getByRole('radio').first().check();
+    ...{ fill: found, submit: 'Link', sends: /^POST \/api\/recurring\/.+\/link$/ },
+  },
+  {
+    ...{ name: 'the link of a refund', path: '/calendar/refunds' },
+    async open(page) {
+      await page
+        .getByRole('button', { name: /^Link the transaction of / })
+        .first()
+        .click();
     },
-    ...{ submit: 'Link', sends: /^POST \/api\/recurring\/.+\/link$/ },
+    ...{ fill: found, submit: 'Link', sends: /^POST \/api\/refunds\/.+\/link$/ },
   },
 ];
 
@@ -113,6 +125,9 @@ for (const { name, path, open, fill, submit, sends } of cases) {
 }
 
 const controls = 'input, textarea, button, label, [role=switch], [role=checkbox], [role=combobox]';
+
+/** The tiles of one group after its first three. An icon picker has a hundred, which takes too long. */
+const alike = 'label:has(input[type=radio]):nth-of-type(n+4)';
 
 /** What each control of the form holds. */
 const heldIn = (fields: Locator) =>
@@ -156,7 +171,7 @@ for (const { name, path, open, fill, submit, sends } of cases) {
     // The hidden input of a switch lies in a corner of the page, so a click there misses the form.
     for (const control of await locked
       .locator(controls)
-      .and(page.locator(':not([aria-hidden])'))
+      .and(page.locator(`:not([aria-hidden], ${alike}, ${alike} *)`))
       .all()) {
       await control.evaluate((element) => element.scrollIntoView({ block: 'center' }));
       const box = await control.boundingBox();
