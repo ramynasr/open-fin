@@ -422,6 +422,17 @@ describe('what another feature saves alongside an import', () => {
     await expect(commitBatch(db, id, { check, alongside })).rejects.toThrow('outdated');
     isUntouched();
   });
+
+  it('can refuse before the import looks at what is still open', async () => {
+    const { id, blockers } = await upload('signed.csv');
+    expect(blockers).not.toEqual([]);
+    const alongside = () => {
+      throw new Error('outdated');
+    };
+    // A sync reads the bank again after its own refusal, and not after one about open questions.
+    await expect(commitBatch(db, id, { alongside })).rejects.toThrow('outdated');
+    await expect(commitBatch(db, id)).rejects.toMatchObject({ code: 'open_questions' });
+  });
 });
 
 describe('questions about a file', () => {
