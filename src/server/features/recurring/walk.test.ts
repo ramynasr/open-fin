@@ -4,6 +4,7 @@ import { transactions } from '../../../db/schema/index.ts';
 import { addDays } from '../../../shared/dates.ts';
 import { occurrencesBetween, type Schedule } from '../../../shared/recurrence.ts';
 import type { Occurrence, OccurrenceList, Series } from '../../../shared/recurring.ts';
+import { seeds } from '../../lib/test-mode.ts';
 import { addAccount, addPayee, addTransaction, requester, testApp } from '../../lib/testing.ts';
 import { daysApart } from './matching.ts';
 import { keepUp } from './series.ts';
@@ -51,7 +52,7 @@ interface Known {
   dropped: Set<string>;
 }
 
-it.each(Array.from({ length: walks }, (_, walk) => walk))('holds in walk %i', async (walk) => {
+it.each(seeds(walks))('holds in walk %i', async (walk) => {
   const random = randomFrom(walk);
   const pick = <T>(items: readonly T[]) => items[random(items.length)] as T;
   let today = pick(['2026-03-10', '2027-01-31', '2028-02-29', '2026-12-31']);

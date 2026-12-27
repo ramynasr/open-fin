@@ -13,6 +13,7 @@ import type { ImportBatch, ImportPreview, ImportProfile } from '../../../shared/
 import { saveAnchor } from '../../lib/anchors.ts';
 import { registerListener } from '../../lib/hooks.ts';
 import { accountBalance } from '../../lib/ledger.ts';
+import { quick } from '../../lib/test-mode.ts';
 import { addAccount, addCategory, addPayee, addTag, testApp } from '../../lib/testing.ts';
 import { createTransaction, setParts, updateTransactions } from '../../lib/transactions.ts';
 import { deleteAccount } from '../accounts/service.ts';
@@ -827,7 +828,7 @@ it('refuses a file of a byte too many', async () => {
   expect(allowed.status).toBe(422);
 });
 
-it('takes 50,000 rows and not one more', { timeout: 180_000 }, async () => {
+it('takes 50,000 rows and not one more', { timeout: 180_000, skip: quick }, async () => {
   const { send } = importCalls(() => ({ app, accountId }));
   const text = (count: number) =>
     `Date,Description,Amount\n${Array.from({ length: count }, (_, i) => `2026-01-02,ROW ${i} X,-1.00\n`).join('')}`;

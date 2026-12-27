@@ -2569,6 +2569,30 @@ none yet.
 
 ## Testing and gates
 
+### Test modes
+
+- **Quick** runs `pnpm test:quick` against files Vitest finds affected since the common ancestor with
+  the local `origin/main`, including staged, unstaged and untracked changes. Without that reference it
+  uses `HEAD`. On a clean checkout at the base it checks money, import detection and sync histories.
+  A change with no related tests can select zero. Changes to the package or Vite config can select
+  every file. Use `pnpm test:quick goals` to select matching files directly. Browser tests stay separate.
+- Quick samples the first, middle and last seeds of each sync, recurring and import ledger series.
+  It keeps every opening of the transaction bin walks and uses smaller bulk and undo datasets.
+  CSV detection checks a sample plus every file where the balance proves the sign, so the rate of
+  unnecessary questions is measured on the same cases. Quick skips the 50,000-row import limit,
+  the SQLite parameter limit for rules and the complete ledger snapshot. Pass a filename to
+  `pnpm test` to run it at full size.
+- **Full** runs `pnpm test:full` for all Vitest tests followed by `pnpm e2e` at both widths. The first
+  failure stops the sequence. CI runs the same suites in separate jobs. The ordinary `pnpm test`
+  and CI commands never opt into sampling.
+- **Stress** runs `pnpm test:stress` with one Vitest worker. The file list in `scripts/tests.sh`
+  covers import limits, repeated edits, sync histories, bulk operations, rule evaluation and ledger
+  queries with all their original cases. The overlapping reads test uses two accounts with 1,000 rows
+  each and 25 rounds of four requests. It targets a private in-memory app. Regular runs check one
+  round with 25 rows per account. Neither mode generates unrelated CPU load.
+
+### Verification gates
+
 The six gates:
 
 ```

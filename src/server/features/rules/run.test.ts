@@ -14,6 +14,7 @@ import {
   ruleCreate,
 } from '../../../shared/rules.ts';
 import { type DraftTransaction, emit } from '../../lib/hooks.ts';
+import { quick } from '../../lib/test-mode.ts';
 import {
   addAccount,
   addCategory,
@@ -378,7 +379,10 @@ describe('rows on their way in', () => {
   });
 });
 
-it('changes more rows at once than SQLite takes parameters', { timeout: 180_000 }, async () => {
+it('changes more rows at once than SQLite takes parameters', {
+  timeout: 180_000,
+  skip: quick,
+}, async () => {
   const db = createTestDb();
   const accountId = addAccount(db).id;
   const categoryId = addCategory(db, 'Food').id;

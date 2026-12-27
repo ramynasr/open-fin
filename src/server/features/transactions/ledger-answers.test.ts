@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto';
 import { beforeAll, expect, it } from 'vitest';
 import { sortKeys, sortOrders } from '../../../shared/transactions.ts';
 import { type LedgerFilter, ledgerLines, matchedTransactions } from '../../lib/ledger.ts';
+import { quick } from '../../lib/test-mode.ts';
 import { createTestDb } from '../../lib/testing.ts';
 import { fillLedger } from '../../lib/testing-ledger.ts';
 import { listTransactions, recentTransactions, totalTransactions } from './read.ts';
@@ -11,8 +12,11 @@ import { listTransactions, recentTransactions, totalTransactions } from './read.
  * written by the queries before they were made to use the indexes (#238, #239), so faster queries have to
  * give the very same rows. `vitest -u` writes it again: do so only when the answers are meant to change.
  */
-const db = createTestDb();
-beforeAll(() => fillLedger(db, 4000));
+let db: ReturnType<typeof createTestDb>;
+beforeAll(() => {
+  db = createTestDb();
+  fillLedger(db, 4000);
+});
 
 const dates = (from: string, to: string) => ({ from, to });
 const march = dates('2025-03-01', '2025-03-31');
@@ -142,6 +146,7 @@ const patience = 120_000;
 
 it('gives the same lines, transactions, pages and totals as before', {
   timeout: patience,
+  skip: quick,
 }, async () => {
   const answers: string[] = [];
   const note = (what: string, answer: string) => answers.push(`${what}: ${answer}`);
