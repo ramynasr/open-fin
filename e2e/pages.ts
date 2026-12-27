@@ -118,3 +118,37 @@ export async function settle(page: Page) {
   await expect(page.getByRole('status').filter({ hasText: /loading/i })).toHaveCount(0);
   await standStill(page);
 }
+
+/** The requests that failed, with their address, which the console leaves out. */
+function failedRequests(page: Page): string[] {
+  const failed: string[] = [];
+  page.on('response', (response) => {
+    if (response.status() < 400) return;
+    failed.push(`${response.status()} ${response.request().method()} ${response.url()}`);
+  });
+  page.on('requestfailed', (request) => {
+    // The page itself gave up on this one, for example because it has moved on to another address.
+    const reason = request.failure()?.errorText;
+    if (reason !== 'net::ERR_ABORTED')
+      failed.push(`${reason} ${request.method()} ${request.url()}`);
+  });
+  return failed;
+}
+
+/** Opens a page and looks at what is the same for all: that it is there, whole, and fits. */
+export async function openWhole(page: Page, address: string, name: string | null) {
+  const failed = failedRequests(page);
+  await page.goto(address);
+  await settle(page);
+  const heading = page.getByRole('heading', { level: 1 });
+  await expect(heading).toHaveCount(1);
+  await expect(heading).toHaveText(name ?? /\S/);
+  await expect(page.getByRole('heading', { name: /not found/i })).toHaveCount(0);
+  // The whole page, or a part of it.
+  await expect(page.getByText(/could not (load|be (shown|checked|searched))/)).toHaveCount(0);
+  const overflow = await page.evaluate(
+    () => document.documentElement.scrollWidth - document.documentElement.clientWidth,
+  );
+  expect(overflow, 'sideways scroll').toBe(0);
+  expect(failed, 'failed requests').toEqual([]);
+}

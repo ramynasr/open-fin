@@ -122,9 +122,12 @@ export async function stop(child: ChildProcess, limit = 10_000) {
     isKilled = true;
     process.kill(-pid, 'SIGKILL');
   }, limit);
-  process.kill(-pid, 'SIGTERM');
-  await exited;
-  clearTimeout(timer);
+  try {
+    process.kill(-pid, 'SIGTERM');
+    await exited;
+  } finally {
+    clearTimeout(timer);
+  }
   if (isKilled) throw new Error(`Process ${pid} did not stop within ${limit / 1000} s`);
 }
 

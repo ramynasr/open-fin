@@ -14,6 +14,55 @@ interface Requests {
  */
 const longestRest = 500;
 
+declare global {
+  interface Window {
+    /** Whether the page reads an answer, or has a timer that runs out within half a second. */
+    isBusy?: () => boolean;
+  }
+}
+
+/** Makes a page tell what it is busy with. Pages get this function alone, so it uses no other. */
+function tellBusy() {
+  const { setTimeout, clearTimeout, clearInterval } = window;
+  const now = performance.now.bind(performance);
+  /** When each timer runs out. */
+  const due = new Map<unknown, number>();
+  window.setTimeout = ((work: TimerHandler, delay = 0, ...values: unknown[]) => {
+    if (typeof work !== 'function') return setTimeout(work, delay, ...values);
+    const timer = setTimeout(() => {
+      due.delete(timer);
+      work(...values);
+    }, delay);
+    due.set(timer, now() + delay);
+    return timer;
+  }) as typeof window.setTimeout;
+  // Either of them ends a timer of both kinds.
+  window.clearTimeout = ((timer?: number) => {
+    due.delete(timer);
+    clearTimeout(timer);
+  }) as typeof window.clearTimeout;
+  window.clearInterval = ((timer?: number) => {
+    due.delete(timer);
+    clearInterval(timer);
+  }) as typeof window.clearInterval;
+
+  let reading = 0;
+  for (const name of ['arrayBuffer', 'blob', 'bytes', 'formData', 'json', 'text'] as const) {
+    const read = Response.prototype[name] as () => Promise<never>;
+    Response.prototype[name] = function (this: Response) {
+      const all = read.call(this);
+      const done = () => {
+        reading -= 1;
+      };
+      reading += 1;
+      all.then(done, done);
+      return all;
+    };
+  }
+
+  window.isBusy = () => reading > 0 || [...due.values()].some((time) => time - now() <= 500);
+}
+
 const requestsOf = new WeakMap<Page, Requests>();
 
 /** Keeps count of what every page of this browser asks for, for `quiet`. */
@@ -35,13 +84,19 @@ export function watchRequests(browser: Browser) {
     page.on('requestfinished', (request) => requests.open.delete(request));
     page.on('requestfailed', (request) => requests.open.delete(request));
   };
-  browser.on('context', (context) => context.on('page', watch));
+  browser.on('context', (context) => {
+    context.on('page', watch);
+    // Sent before anything a test can ask of the context. `quiet` fails on a page without it.
+    context.addInitScript(tellBusy).catch(() => {});
+  });
 }
 
 /**
  * Waits until every request of a page is answered and the page is through with the answers: it has drawn
- * them, has nothing left to do, and asked for nothing more. It can be called again on the same page, unlike
- * `waitForLoadState('networkidle')`, which waits once for each address that is opened and then never again.
+ * them, asked for nothing more, and has no `setTimeout` left that runs out within half a second. It can be
+ * called again on the same page, unlike `waitForLoadState('networkidle')`, which waits once for each address
+ * that is opened and then never again. It does not see what a `setInterval` or a longer timer will do,
+ * nor the timers of a page whose clock the test has taken over with `clock.install`.
  */
 export async function quiet(page: Page, limit = 15_000) {
   const requests = requestsOf.get(page);
@@ -57,19 +112,23 @@ export async function quiet(page: Page, limit = 15_000) {
       continue;
     }
     const before = requests.begun;
-    await page.evaluate(async () => {
+    const isBusy = await page.evaluate(async () => {
       // An answer is told, drawn and acted on one after the other.
       for (let turn = 0; turn < 3; turn += 1) {
         await new Promise(requestAnimationFrame);
         await new Promise((done) => requestIdleCallback(done, { timeout: 1000 }));
       }
+      if (!window.isBusy) throw new Error('This page does not tell whether it is busy');
+      return window.isBusy();
     });
-    if (requests.begun === before) return;
+    if (!isBusy && requests.begun === before) return;
   }
   const left = unanswered().map((request) => `${request.method()} ${request.url()}`);
   throw new Error(
     `The page was not quiet within ${limit / 1000} s. ${
-      left.length > 0 ? `No answer yet to:\n${left.join('\n')}` : 'It goes on asking for more.'
+      left.length > 0
+        ? `No answer yet to:\n${left.join('\n')}`
+        : 'It goes on asking for more, reading an answer or setting short timers.'
     }`,
   );
 }
