@@ -140,8 +140,8 @@ test('a row dropped beside its handle does not open the account', async ({ page,
   await expect(page.getByRole('figure', { name: 'Balance over time' })).toBeVisible();
 });
 
-test('a refused save keeps the focus in the form', async ({ page, freshApp }) => {
-  await page.goto(`${freshApp.url}/accounts`);
+test('a refused save keeps the focus in the form', async ({ page }) => {
+  await page.goto('/accounts');
   await act(page, 'Bills Chequing', 'Edit…');
   const form = page.getByRole('dialog', { name: 'Edit account' });
   const name = form.getByRole('textbox', { name: 'Name' });
@@ -258,9 +258,9 @@ test('another currency for an account with transactions is confirmed first', asy
   expect(consoleErrors.splice(0)).toEqual(Array(2).fill(expect.stringContaining('status of 409')));
 });
 
-test('a form outlives a turn of the phone', async ({ page, freshApp }) => {
+test('a form outlives a turn of the phone', async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
-  await page.goto(`${freshApp.url}/accounts`);
+  await page.goto('/accounts');
   await act(page, 'Bills Chequing', 'Edit…');
   const form = page.getByRole('dialog', { name: 'Edit account' });
   await form.getByRole('textbox', { name: 'Name' }).fill('Household');

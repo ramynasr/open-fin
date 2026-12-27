@@ -1,6 +1,6 @@
 import type { Page } from '@playwright/test';
 import { mainNav, settingsNav } from '../src/web/lib/nav';
-import { expect, test } from './test';
+import { expect, phoneOnly, test } from './test';
 
 async function openFromMenu(page: Page, label: string) {
   const menuButton = page.getByRole('button', { name: 'Open menu' });
@@ -217,17 +217,20 @@ test.describe('another page', () => {
     await expect(announced(page)).toHaveText('Recurring');
   });
 
-  test('chosen from the menu although it is open already has the focus too', async ({ page }) => {
-    await page.goto('/spending');
-    await expect(heading(page, 'Spending')).toBeVisible();
-    const menuButton = page.getByRole('button', { name: 'Open menu' });
-    test.skip(!(await menuButton.isVisible()), 'Only a phone has a menu that closes.');
-    await menuButton.press('Enter');
-    const menu = page.getByRole('navigation', { name: 'Main' });
-    await menu.getByRole('link', { name: 'Spending' }).press('Enter');
-    await expect(page.getByRole('dialog')).toHaveCount(0);
-    await expect(main(page)).toBeFocused();
-  });
+  test(
+    'chosen from the menu although it is open already has the focus too',
+    phoneOnly,
+    async ({ page }) => {
+      await page.goto('/spending');
+      await expect(heading(page, 'Spending')).toBeVisible();
+      const menuButton = page.getByRole('button', { name: 'Open menu' });
+      await menuButton.press('Enter');
+      const menu = page.getByRole('navigation', { name: 'Main' });
+      await menu.getByRole('link', { name: 'Spending' }).press('Enter');
+      await expect(page.getByRole('dialog')).toHaveCount(0);
+      await expect(main(page)).toBeFocused();
+    },
+  );
 
   test('of a record is announced by the name of the record', async ({ page }) => {
     await page.goto('/goals');

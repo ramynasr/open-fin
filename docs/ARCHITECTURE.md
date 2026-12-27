@@ -2576,8 +2576,8 @@ pnpm typecheck    # tsc --noEmit
 pnpm lint         # biome check
 pnpm db:check     # the committed migrations match the schema
 pnpm test         # vitest run (unit + API)
-pnpm build        # vite build
-pnpm e2e          # playwright, against the built app and seeded scratch databases
+pnpm build        # standalone production build, already included in pnpm e2e
+pnpm e2e          # build once, then run Playwright with seeded scratch databases
 ```
 
 - **A new worktree has no `node_modules`**, and neither has one that was made again. Run
@@ -2586,8 +2586,7 @@ pnpm e2e          # playwright, against the built app and seeded scratch databas
   stops when a tool is not installed. The other two download and run whatever package has that name: `biome` on
   npm is not our linter, which is `@biomejs/biome`.
 - **Before a push**: typecheck, lint, `db:check` if the schema is touched, and only the unit tests and e2e specs of
-  what the change touches, once: `pnpm test goals --maxWorkers=2`, `pnpm e2e goals.spec --workers=2`. A spec runs
-  against `dist/`, so build first if you run one. No full suite and no fresh clone.
+  what the change touches, once: `pnpm test goals`, `pnpm e2e goals.spec`. Playwright builds `dist/` itself. No full suite and no fresh clone.
 - **After merging `main` into a branch**: typecheck and the touched tests. A merge without conflicts may still not
   compile, for example when one side moved a file that the other imports.
 - **On `main`, after every few merges**: all six gates, in a fresh clone. A green run gets the tag
@@ -2596,13 +2595,21 @@ pnpm e2e          # playwright, against the built app and seeded scratch databas
 - **CI** runs all six on a PR and on `main`, in jobs beside each other (`.github/workflows/ci.yml`). The job `gates`
   passes when all of them did, and a PR is merged only then. Its machines can be five times slower
   than a fast desktop: a test that needs long there sets its own limit in its file.
-- Use at most 2 workers on a machine that others share, as above. Without the options, the caps outside CI are 4
-  Vitest and 3 Playwright workers; `OPENFIN_TEST_WORKERS` and `OPENFIN_E2E_WORKERS` change them. Each Playwright
-  worker has its own server, database and browser, about 0.7 GB together.
+- On macOS, use the package scripts above. `scripts/check.sh` queues them and `pnpm routes` across all
+  checkouts under the same user. A kernel lock in the user's temporary directory releases automatically
+  on exit. Direct tool invocations bypass this queue. A nested step must call its underlying tool directly.
+- The first job in line samples CPU usage over one second and checks macOS memory pressure. It waits
+  15 seconds between retries until at least 40% of CPU is idle and pressure is normal. Once started,
+  the job runs at background priority with two Go and Rayon threads per pool. New load does not suspend it.
+  Cancel a queued check with Ctrl-C.
+- Local defaults are 2 Vitest workers and 1 Playwright worker, including on a Mac with `CI` set.
+  `OPENFIN_TEST_WORKERS` and `OPENFIN_E2E_WORKERS` override them. The Linux CI runners keep their defaults.
+  Each Playwright worker has its own server, database and browser, about 0.7 GB together.
 - Pure domain logic (money, recurrence, matching, plan math, report aggregation) gets unit tests
   with worked examples.
 - API routes are tested in-process with `app.request()` against an in-memory database that runs
-  the real migrations: `const { app, db } = testApp()` from `src/server/lib/testing.ts`, which also
+  the real migrations once per test file and gives each caller an independent copy. Use
+  `const { app, db } = testApp()` from `src/server/lib/testing.ts`, which also
   has `createTestDb()` and helpers that add accounts, categories, payees, tags and transactions, and
   `requester(app, '/api/tags')` for sending JSON.
 - Each feature adds one Playwright spec covering its acceptance checks with seeded data.
@@ -2615,6 +2622,8 @@ pnpm e2e          # playwright, against the built app and seeded scratch databas
 - A spec that changes seeded records, app-wide settings or the whole database (restore, reset) uses
   the `freshApp` fixture instead: its own server and database for that one test, opened with
   `page.goto(freshApp.url)`. It costs a server start, so use it only for those cases.
+- For cases that apply to just one project, import `desktopOnly` or `phoneOnly` from `e2e/test.ts`
+  and pass it as the second argument to `test`. The other project filters it out before starting fixtures.
 - One e2e run per checkout: a second one at the same time would delete the first one's databases.
 - `e2e/crawl.spec.ts` opens every page of the router at both widths, and fails on an error, a failed request,
   a missing record or heading, and sideways scroll. A new page is in it without being listed. One with a

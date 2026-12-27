@@ -45,7 +45,7 @@ with the default currency shown first.
 
 Once merged, these stay true for every later PR:
 
-1. `pnpm typecheck && pnpm lint && pnpm test && pnpm build && pnpm e2e` pass on `main`.
+1. `pnpm typecheck && pnpm lint && pnpm test && pnpm e2e` pass on `main`.
 2. `pnpm seed` builds a demo database from nothing, and every nav section renders with it
    without console errors at 1280 px and 390 px.
 3. Money stays in integer minor units end to end; no float arithmetic on money.

@@ -19,7 +19,10 @@ if (clockShift) {
 // Each worker starts its own server, database and browser (see e2e/test.ts), about 0.7 GB apiece.
 // Playwright would otherwise start one per two cores, which several checkouts running at once
 // cannot afford. CI keeps Playwright's default.
-const workers = process.env.CI ? undefined : Number(process.env.OPENFIN_E2E_WORKERS) || 3;
+const workers =
+  process.env.CI && process.platform !== 'darwin'
+    ? undefined
+    : Number(process.env.OPENFIN_E2E_WORKERS) || 1;
 
 export default defineConfig({
   testDir: './e2e',
@@ -33,10 +36,12 @@ export default defineConfig({
   projects: [
     {
       name: 'desktop',
+      grepInvert: /@phone-only\b/,
       use: { ...devices['Desktop Chrome'], viewport: { width: 1280, height: 800 } },
     },
     {
       name: 'phone',
+      grepInvert: /@desktop-only\b/,
       testIgnore: ['**/serving.spec.ts', '**/harness.spec.ts'],
       use: { ...devices['Desktop Chrome'], viewport: { width: 390, height: 844 }, hasTouch: true },
     },

@@ -11,18 +11,18 @@
   },
   "scripts": {
     "dev": "node src/server/check-port.ts && exec concurrently --kill-others --names api,web \"node --watch src/server/index.ts\" vite",
-    "build": "vite build",
+    "build": "sh scripts/check.sh vite build",
     "start": "NODE_ENV=production node src/server/index.ts",
-    "routes": "tsr generate",
-    "typecheck": "pnpm routes && tsc --noEmit",
-    "lint": "biome check",
+    "routes": "sh scripts/check.sh tsr generate",
+    "typecheck": "sh scripts/check.sh sh -c 'tsr generate && exec tsc --noEmit \"$@\"' --",
+    "lint": "sh scripts/check.sh biome check",
     "format": "biome check --write",
-    "test": "vitest run",
-    "e2e": "playwright test",
+    "test": "sh scripts/check.sh vitest run",
+    "e2e": "sh scripts/check.sh playwright test",
     "reset-password": "node src/server/reset-password.ts",
     "seed": "node src/db/seed/index.ts",
     "db:generate": "drizzle-kit generate",
-    "db:check": "drizzle-kit generate --name missing </dev/null | tee /dev/stderr | grep -q 'No schema changes' && test -z \"$(git status --porcelain -- drizzle)\""
+    "db:check": "sh scripts/check.sh drizzle-kit generate --name missing </dev/null | tee /dev/stderr | grep -q 'No schema changes' && test -z \"$(git status --porcelain -- drizzle)\""
   },
   "dependencies": {
     "@base-ui/react": "^1.10.0",

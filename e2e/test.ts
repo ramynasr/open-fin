@@ -125,4 +125,8 @@ export const test = base.extend<TestFixtures, WorkerFixtures>({
   ],
 });
 
+// Filter at collection time, before a page, dev server or fresh database is requested.
+export const desktopOnly = { tag: '@desktop-only' } as const;
+export const phoneOnly = { tag: '@phone-only' } as const;
+
 export { expect };

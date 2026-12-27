@@ -1,7 +1,7 @@
 import type { Locator, Page } from '@playwright/test';
 import { addressOf, appPages, settle, uploadStatement } from './pages';
 import { changeDatabase, expectNoSidewaysScroll, register } from './register';
-import { expect, test } from './test';
+import { desktopOnly, expect, test } from './test';
 
 // A name may be 80 characters without one space, and has to fit wherever it is written.
 const tables = [
@@ -148,45 +148,45 @@ test('a long question can be answered on a low screen', async ({ page, freshApp 
   await expect(question).toHaveCount(0);
 });
 
-test('on a tablet, the date, payee and amount of the register are in sight', async ({
-  page,
-  freshApp,
-}) => {
-  test.skip(isPhone(), 'A phone has cards.');
-  await page.setViewportSize({ width: 768, height: 1024 });
-  const account = appPages().find(({ record }) => record === 'account');
-  if (!account) throw new Error('There is no page for an account');
-  for (const path of ['/transactions', addressOf(account, freshApp.databasePath).path]) {
-    await page.goto(freshApp.url + path);
-    const headings = register(page).getByRole('columnheader');
-    for (const name of ['Date', 'Payee', 'Amount']) {
-      await expect(headings.filter({ hasText: name })).toBeInViewport({ ratio: 1 });
+test(
+  'on a tablet, the date, payee and amount of the register are in sight',
+  desktopOnly,
+  async ({ page, freshApp }) => {
+    await page.setViewportSize({ width: 768, height: 1024 });
+    const account = appPages().find(({ record }) => record === 'account');
+    if (!account) throw new Error('There is no page for an account');
+    for (const path of ['/transactions', addressOf(account, freshApp.databasePath).path]) {
+      await page.goto(freshApp.url + path);
+      const headings = register(page).getByRole('columnheader');
+      for (const name of ['Date', 'Payee', 'Amount']) {
+        await expect(headings.filter({ hasText: name })).toBeInViewport({ ratio: 1 });
+      }
     }
-  }
 
-  // The owner can have the names back, and they stay.
-  await page.getByRole('button', { name: 'Expand sidebar' }).click();
-  await page.reload();
-  await expect(page.getByRole('button', { name: 'Collapse sidebar' })).toBeVisible();
-  await page.setViewportSize({ width: 1280, height: 800 });
-  await expect(page.getByRole('button', { name: 'Collapse sidebar' })).toBeVisible();
-});
+    // The owner can have the names back, and they stay.
+    await page.getByRole('button', { name: 'Expand sidebar' }).click();
+    await page.reload();
+    await expect(page.getByRole('button', { name: 'Collapse sidebar' })).toBeVisible();
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await expect(page.getByRole('button', { name: 'Collapse sidebar' })).toBeVisible();
+  },
+);
 
-test('the print view keeps every column on the paper beside a long name', async ({
-  page,
-  freshApp,
-}) => {
-  test.skip(isPhone(), 'The paper is as wide on every screen.');
-  lengthenNames(freshApp.databasePath);
-  for (const search of ['compare=prior', 'view=matrix', 'refunds=separate&compare=prior']) {
-    await page.goto(`${freshApp.url}/reports/print?by=payee&date=recent-12-month&${search}`);
-    await settle(page);
-    const sheet = page.getByRole('article');
-    await expect(sheet.getByRole('table').first()).toBeVisible();
-    const overflow = await sheet.evaluate((paper) => paper.scrollWidth - paper.clientWidth);
-    expect(overflow, search).toBeLessThanOrEqual(0);
-  }
-});
+test(
+  'the print view keeps every column on the paper beside a long name',
+  desktopOnly,
+  async ({ page, freshApp }) => {
+    lengthenNames(freshApp.databasePath);
+    for (const search of ['compare=prior', 'view=matrix', 'refunds=separate&compare=prior']) {
+      await page.goto(`${freshApp.url}/reports/print?by=payee&date=recent-12-month&${search}`);
+      await settle(page);
+      const sheet = page.getByRole('article');
+      await expect(sheet.getByRole('table').first()).toBeVisible();
+      const overflow = await sheet.evaluate((paper) => paper.scrollWidth - paper.clientWidth);
+      expect(overflow, search).toBeLessThanOrEqual(0);
+    }
+  },
+);
 
 for (const by of ['payee', 'account']) {
   test(`every bar by ${by} has its name under it`, async ({ page }) => {

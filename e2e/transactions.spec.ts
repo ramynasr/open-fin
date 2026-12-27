@@ -6,7 +6,7 @@ import { addDays, addMonths, today } from '../src/shared/dates';
 import { formatMoney } from '../src/shared/money';
 import { holdFades, letGo } from './fade';
 import { changeDatabase, expectNoSidewaysScroll, tabTo, withDatabase } from './register';
-import { expect, test } from './test';
+import { desktopOnly, expect, test } from './test';
 
 const rows = (page: Page) => page.locator('tr[data-row]');
 const row = (page: Page, text: string) => rows(page).filter({ hasText: text });
@@ -195,134 +195,134 @@ test('what was deleted waits in the bin, to be restored or deleted for good', as
   await expect(totals(page)).toContainText('1 transaction');
 });
 
-test('the bin is worked by key, and the focus stays with what is left', async ({
-  page,
-  freshApp,
-}) => {
-  test.skip(isPhone(), 'Its cards have no headings to stop at.');
-  changeDatabase(freshApp.databasePath, (db) => {
-    const accountId = addAccount(db, { name: 'Marigold Account' }).id;
-    // The last deleted comes first.
-    const names = ['Aster', 'Birch', 'Clover', 'Daisy', 'Elder', 'Fern', 'Gorse'];
-    for (const [index, name] of names.entries()) {
-      const deletedAt = `${addDays(today(), -index)}T12:00:00.000Z`;
-      addTransaction(db, { accountId, amount: -100, payeeId: addPayee(db, name).id, deletedAt });
+test(
+  'the bin is worked by key, and the focus stays with what is left',
+  desktopOnly,
+  async ({ page, freshApp }) => {
+    changeDatabase(freshApp.databasePath, (db) => {
+      const accountId = addAccount(db, { name: 'Marigold Account' }).id;
+      // The last deleted comes first.
+      const names = ['Aster', 'Birch', 'Clover', 'Daisy', 'Elder', 'Fern', 'Gorse'];
+      for (const [index, name] of names.entries()) {
+        const deletedAt = `${addDays(today(), -index)}T12:00:00.000Z`;
+        addTransaction(db, { accountId, amount: -100, payeeId: addPayee(db, name).id, deletedAt });
+      }
+    });
+    await page.goto(`${freshApp.url}/transactions/deleted`);
+    await expect(rows(page)).toHaveCount(7);
+    const grid = page.getByRole('grid', { name: 'Deleted transactions' });
+    const focused = page.locator(':focus');
+    const press = async (...keys: string[]) => {
+      for (const key of keys) await page.keyboard.press(key);
+    };
+    const expectActive = (name: string) => expect(row(page, name)).toHaveAttribute('data-active');
+
+    const stops = [
+      page.getByRole('link', { name: 'All transactions' }),
+      page.getByRole('button', { name: 'Empty the bin…' }),
+      grid,
+      page.getByRole('checkbox', { name: 'Select all loaded rows' }),
+      ...['Date', 'Payee', 'Amount', 'Account', 'Deleted'].map((name) =>
+        grid.getByRole('button', { name, exact: true }),
+      ),
+    ];
+    await page.locator('main').focus();
+    for (const stop of stops) {
+      await press('Tab');
+      await expect(stop).toBeFocused();
     }
-  });
-  await page.goto(`${freshApp.url}/transactions/deleted`);
-  await expect(rows(page)).toHaveCount(7);
-  const grid = page.getByRole('grid', { name: 'Deleted transactions' });
-  const focused = page.locator(':focus');
-  const press = async (...keys: string[]) => {
-    for (const key of keys) await page.keyboard.press(key);
-  };
-  const expectActive = (name: string) => expect(row(page, name)).toHaveAttribute('data-active');
-
-  const stops = [
-    page.getByRole('link', { name: 'All transactions' }),
-    page.getByRole('button', { name: 'Empty the bin…' }),
-    grid,
-    page.getByRole('checkbox', { name: 'Select all loaded rows' }),
-    ...['Date', 'Payee', 'Amount', 'Account', 'Deleted'].map((name) =>
-      grid.getByRole('button', { name, exact: true }),
-    ),
-  ];
-  await page.locator('main').focus();
-  for (const stop of stops) {
     await press('Tab');
-    await expect(stop).toBeFocused();
-  }
-  await press('Tab');
-  await expect(page.locator('main').locator(':focus'), 'no row is a stop').toHaveCount(0);
+    await expect(page.locator('main').locator(':focus'), 'no row is a stop').toHaveCount(0);
 
-  await grid.focus();
-  await press('ArrowDown', 'ArrowDown');
-  await expectActive('Clover');
-  const question = page.getByRole('alertdialog', { name: 'Delete Clover for good?' });
-  const askAbout = async () => {
-    await press('m');
-    await expect(page.getByRole('menuitem', { name: 'Restore' })).toBeFocused();
-    await press('End', 'Enter');
-    await expect(question.getByRole('button', { name: 'Cancel' })).toBeFocused();
-  };
-  await askAbout();
-  await press('Escape');
-  await expect(question).toHaveCount(0);
-  await expect(grid).toBeFocused();
-  await expectActive('Clover');
-  await askAbout();
-  await press('Tab');
-  await expect(focused).toHaveText('Delete for good');
-  await press('Enter');
-  await expect(rows(page)).toHaveCount(6);
-  await expect(question).toHaveCount(0);
-  await expect(grid).toBeFocused();
-  // The keys go on from the rows in view.
-  await expectActive('Aster');
-
-  const restore = async () => {
-    await press('m');
-    await expect(page.getByRole('menuitem', { name: 'Restore' })).toBeFocused();
+    await grid.focus();
+    await press('ArrowDown', 'ArrowDown');
+    await expectActive('Clover');
+    const question = page.getByRole('alertdialog', { name: 'Delete Clover for good?' });
+    const askAbout = async () => {
+      await press('m');
+      await expect(page.getByRole('menuitem', { name: 'Restore' })).toBeFocused();
+      await press('End', 'Enter');
+      await expect(question.getByRole('button', { name: 'Cancel' })).toBeFocused();
+    };
+    await askAbout();
+    await press('Escape');
+    await expect(question).toHaveCount(0);
+    await expect(grid).toBeFocused();
+    await expectActive('Clover');
+    await askAbout();
+    await press('Tab');
+    await expect(focused).toHaveText('Delete for good');
     await press('Enter');
-  };
-  // The row can be gone before its menu has faded out, and takes that along.
-  const fades = await holdFades(page);
-  await restore();
-  await expect(rows(page)).toHaveCount(5);
-  await expect(page.locator('[role=menu]')).toHaveCount(0);
-  await expect(grid).toBeFocused();
-  await expectActive('Birch');
-  await fades.evaluate((style) => style.parentNode?.removeChild(style));
+    await expect(rows(page)).toHaveCount(6);
+    await expect(question).toHaveCount(0);
+    await expect(grid).toBeFocused();
+    // The keys go on from the rows in view.
+    await expectActive('Aster');
 
-  // Or after it, when the server takes its time. Then the next key shows a row, and does nothing to it.
-  let answer = () => {};
-  const isAnswered = new Promise<void>((resolve) => {
-    answer = resolve;
-  });
-  const isChange = (url: URL) => url.pathname.startsWith('/api/transactions');
-  await page.route(isChange, async (route) => {
-    if (route.request().method() !== 'GET') await isAnswered;
-    await route.continue();
-  });
-  await restore();
-  await expect(page.locator('[role=menu]')).toHaveCount(0);
-  await expect(grid).toBeFocused();
-  await expect(rows(page)).toHaveCount(5);
-  answer();
-  await expect(rows(page)).toHaveCount(4);
-  await expect(grid).toBeFocused();
-  await expect(page.locator('tr[data-active]')).toHaveCount(0);
-  await press('Space');
-  await expectActive('Daisy');
-  await expect(row(page, 'Daisy')).toHaveAttribute('aria-selected', 'false');
+    const restore = async () => {
+      await press('m');
+      await expect(page.getByRole('menuitem', { name: 'Restore' })).toBeFocused();
+      await press('Enter');
+    };
+    // The row can be gone before its menu has faded out, and takes that along.
+    const fades = await holdFades(page);
+    await restore();
+    await expect(rows(page)).toHaveCount(5);
+    await expect(page.locator('[role=menu]')).toHaveCount(0);
+    await expect(grid).toBeFocused();
+    await expectActive('Birch');
+    await fades.evaluate((style) => style.parentNode?.removeChild(style));
 
-  // The buttons for a selection go along with its rows.
-  await press('Space', 'ArrowDown', 'Space');
-  await tabTo(page, page.getByRole('button', { name: 'Restore', exact: true }));
-  await press('Enter');
-  await expect(rows(page)).toHaveCount(2);
-  await expect(grid).toBeFocused();
-  await expectActive('Fern');
-  await press('Space');
-  const purge = page.getByRole('button', { name: 'Delete for good…', exact: true });
-  await tabTo(page, purge);
-  await press('Enter');
-  await expect(focused).toHaveText('Cancel');
-  await press('Escape');
-  await expect(page.getByRole('alertdialog')).toHaveCount(0);
-  await expect(purge).toBeFocused();
-  await press('Enter');
-  await expect(focused).toHaveText('Cancel');
-  await press('Tab', 'Enter');
-  await expect(rows(page)).toHaveCount(1);
-  await expect(page.getByRole('alertdialog')).toHaveCount(0);
-  await expect(grid).toBeFocused();
+    // Or after it, when the server takes its time. Then the next key shows a row, and does nothing to it.
+    let answer = () => {};
+    const isAnswered = new Promise<void>((resolve) => {
+      answer = resolve;
+    });
+    const isChange = (url: URL) => url.pathname.startsWith('/api/transactions');
+    await page.route(isChange, async (route) => {
+      if (route.request().method() !== 'GET') await isAnswered;
+      await route.continue();
+    });
+    await restore();
+    await expect(page.locator('[role=menu]')).toHaveCount(0);
+    await expect(grid).toBeFocused();
+    await expect(rows(page)).toHaveCount(5);
+    answer();
+    await expect(rows(page)).toHaveCount(4);
+    await expect(grid).toBeFocused();
+    await expect(page.locator('tr[data-active]')).toHaveCount(0);
+    await press('Space');
+    await expectActive('Daisy');
+    await expect(row(page, 'Daisy')).toHaveAttribute('aria-selected', 'false');
 
-  // Without a table, what is around it has the focus.
-  await restore();
-  await expect(page.getByRole('heading', { name: 'The bin is empty' })).toBeVisible();
-  await expect(page.getByRole('region', { name: 'The bin' })).toBeFocused();
-});
+    // The buttons for a selection go along with its rows.
+    await press('Space', 'ArrowDown', 'Space');
+    await tabTo(page, page.getByRole('button', { name: 'Restore', exact: true }));
+    await press('Enter');
+    await expect(rows(page)).toHaveCount(2);
+    await expect(grid).toBeFocused();
+    await expectActive('Fern');
+    await press('Space');
+    const purge = page.getByRole('button', { name: 'Delete for good…', exact: true });
+    await tabTo(page, purge);
+    await press('Enter');
+    await expect(focused).toHaveText('Cancel');
+    await press('Escape');
+    await expect(page.getByRole('alertdialog')).toHaveCount(0);
+    await expect(purge).toBeFocused();
+    await press('Enter');
+    await expect(focused).toHaveText('Cancel');
+    await press('Tab', 'Enter');
+    await expect(rows(page)).toHaveCount(1);
+    await expect(page.getByRole('alertdialog')).toHaveCount(0);
+    await expect(grid).toBeFocused();
+
+    // Without a table, what is around it has the focus.
+    await restore();
+    await expect(page.getByRole('heading', { name: 'The bin is empty' })).toBeVisible();
+    await expect(page.getByRole('region', { name: 'The bin' })).toBeFocused();
+  },
+);
 
 test('every row can be scrolled to, and few are drawn at once', async ({ page, app }) => {
   await page.goto('/transactions?order=asc');
@@ -448,76 +448,76 @@ test('a message in the dialog leaves its title and buttons free', async ({ page 
   expect(message?.y).toBeGreaterThan((title?.y ?? 0) + (title?.height ?? 0));
 });
 
-test('messages below a bar stay where they are when the mouse is on them', async ({
-  page,
-  app,
-}) => {
-  test.skip(isPhone(), 'there is no mouse to point with');
-  const others = Array.from({ length: 8 }, (_, index) => `Number ${index}`);
-  const account = changeDatabase(app.databasePath, (db) => {
-    const accountId = addAccount(db, { name: 'Hover Account' }).id;
-    for (const name of ['Alder', 'Birch', 'Cedar', ...others]) {
-      const payeeId = addPayee(db, `${name} Hover`).id;
-      addTransaction(db, { accountId, amount: -500, payeeId, date: today() });
+test(
+  'messages below a bar stay where they are when the mouse is on them',
+  desktopOnly,
+  async ({ page, app }) => {
+    const others = Array.from({ length: 8 }, (_, index) => `Number ${index}`);
+    const account = changeDatabase(app.databasePath, (db) => {
+      const accountId = addAccount(db, { name: 'Hover Account' }).id;
+      for (const name of ['Alder', 'Birch', 'Cedar', ...others]) {
+        const payeeId = addPayee(db, `${name} Hover`).id;
+        addTransaction(db, { accountId, amount: -500, payeeId, date: today() });
+      }
+      return accountId;
+    });
+    await page.goto(`/transactions?account=${account}`);
+    await expect(rows(page)).toHaveCount(11);
+    for (const name of ['Alder', 'Birch']) {
+      await row(page, name).getByRole('checkbox').click();
+      await page.getByRole('button', { name: 'More' }).click();
+      await page.getByRole('menuitem', { name: 'Delete' }).click();
+      await expect(row(page, name)).toHaveCount(0);
     }
-    return accountId;
-  });
-  await page.goto(`/transactions?account=${account}`);
-  await expect(rows(page)).toHaveCount(11);
-  for (const name of ['Alder', 'Birch']) {
-    await row(page, name).getByRole('checkbox').click();
-    await page.getByRole('button', { name: 'More' }).click();
-    await page.getByRole('menuitem', { name: 'Delete' }).click();
-    await expect(row(page, name)).toHaveCount(0);
-  }
-  await row(page, 'Cedar').getByRole('checkbox').click();
+    await row(page, 'Cedar').getByRole('checkbox').click();
 
-  const messages = page.locator('[data-sonner-toast]');
-  const settled = () =>
-    messages.evaluateAll((all) =>
-      Promise.all(all.flatMap((one) => one.getAnimations().map((a) => a.finished))),
-    );
-  await expect(messages).toHaveCount(2);
-  await settled();
-  // The messages fit under the bar while they are stacked, and not once they are spread.
-  const bar = await page.locator('[data-bottom-bar]').boundingBox();
-  const front = await messages.first().boundingBox();
-  if (!bar || !front) throw new Error('The bar or the message is not on screen');
-  const spread = 2 * (front.height + 14);
-  expect(bar.y + bar.height).toBeLessThan(800 - 16 - front.height - 14);
-  expect(bar.y + bar.height).toBeGreaterThan(800 - 16 - spread);
+    const messages = page.locator('[data-sonner-toast]');
+    const settled = () =>
+      messages.evaluateAll((all) =>
+        Promise.all(all.flatMap((one) => one.getAnimations().map((a) => a.finished))),
+      );
+    await expect(messages).toHaveCount(2);
+    await settled();
+    // The messages fit under the bar while they are stacked, and not once they are spread.
+    const bar = await page.locator('[data-bottom-bar]').boundingBox();
+    const front = await messages.first().boundingBox();
+    if (!bar || !front) throw new Error('The bar or the message is not on screen');
+    const spread = 2 * (front.height + 14);
+    expect(bar.y + bar.height).toBeLessThan(800 - 16 - front.height - 14);
+    expect(bar.y + bar.height).toBeGreaterThan(800 - 16 - spread);
 
-  await page.mouse.move(front.x + 20, front.y + front.height / 2);
-  const places = await messages.first().evaluate(async (message) => {
-    const seen = new Set<number>();
-    const until = performance.now() + 700;
-    while (performance.now() < until) {
-      await new Promise(requestAnimationFrame);
-      seen.add(Math.round(message.getBoundingClientRect().bottom));
+    await page.mouse.move(front.x + 20, front.y + front.height / 2);
+    const places = await messages.first().evaluate(async (message) => {
+      const seen = new Set<number>();
+      const until = performance.now() + 700;
+      while (performance.now() < until) {
+        await new Promise(requestAnimationFrame);
+        seen.add(Math.round(message.getBoundingClientRect().bottom));
+      }
+      return [...seen];
+    });
+    expect(places).toEqual([Math.round(front.y + front.height)]);
+    // The older one is further up, and both take a click where they are.
+    for (const left of [1, 0]) {
+      // The last one fits under the bar, and only goes there in the frame after the other one is gone.
+      const rests = left === 1 ? front.y + front.height : 800 - 16;
+      await expect
+        .poll(async () => {
+          await settled();
+          const box = await messages.first().boundingBox();
+          return box && Math.round(box.y + box.height);
+        })
+        .toBe(Math.round(rests));
+      const undo = await messages.last().getByRole('button', { name: 'Undo' }).boundingBox();
+      if (!undo) throw new Error('There is no Undo');
+      await page.mouse.move(undo.x + undo.width / 2, undo.y + undo.height / 2, { steps: 5 });
+      await page.mouse.down();
+      await page.mouse.up();
+      await expect(messages).toHaveCount(left);
     }
-    return [...seen];
-  });
-  expect(places).toEqual([Math.round(front.y + front.height)]);
-  // The older one is further up, and both take a click where they are.
-  for (const left of [1, 0]) {
-    // The last one fits under the bar, and only goes there in the frame after the other one is gone.
-    const rests = left === 1 ? front.y + front.height : 800 - 16;
-    await expect
-      .poll(async () => {
-        await settled();
-        const box = await messages.first().boundingBox();
-        return box && Math.round(box.y + box.height);
-      })
-      .toBe(Math.round(rests));
-    const undo = await messages.last().getByRole('button', { name: 'Undo' }).boundingBox();
-    if (!undo) throw new Error('There is no Undo');
-    await page.mouse.move(undo.x + undo.width / 2, undo.y + undo.height / 2, { steps: 5 });
-    await page.mouse.down();
-    await page.mouse.up();
-    await expect(messages).toHaveCount(left);
-  }
-  await expect(rows(page)).toHaveCount(11);
-});
+    await expect(rows(page)).toHaveCount(11);
+  },
+);
 
 test('three rows get another category and a tag in bulk', async ({ page, app }) => {
   // More rows than fit, so that the selection bar is at the bottom of the screen.
@@ -647,41 +647,43 @@ test('a filter that finds one part of a split changes that part only', async ({ 
   await expect(rows(page)).toHaveCount(1);
 });
 
-test('category, tags and review are changed in the table with the keyboard', async ({
-  page,
-  app,
-}) => {
-  test.skip((page.viewportSize()?.width ?? 0) < 640, 'cards have no cells to edit');
-  const account = addRows(app.databasePath, `Finch Garden ${test.info().project.name}`, 2);
-  await page.goto(`/transactions?account=${account}`);
-  await expect(rows(page)).toHaveCount(2);
-  const grid = page.getByRole('treegrid', { name: 'Transactions' });
-  await grid.focus();
-  await page.keyboard.press('ArrowDown');
-  await page.keyboard.press('c');
-  await expect(page.getByRole('combobox', { name: 'Search: Category' })).toBeFocused();
-  await page.keyboard.type('groc');
-  await expect(page.getByRole('option').first()).toHaveAttribute('data-highlighted');
-  await page.keyboard.press('Enter');
-  await expect(rows(page).nth(1)).toContainText('Groceries');
-  await expect(grid).toBeFocused();
+test(
+  'category, tags and review are changed in the table with the keyboard',
+  desktopOnly,
+  async ({ page, app }) => {
+    const account = addRows(app.databasePath, `Finch Garden ${test.info().project.name}`, 2);
+    await page.goto(`/transactions?account=${account}`);
+    await expect(rows(page)).toHaveCount(2);
+    const grid = page.getByRole('treegrid', { name: 'Transactions' });
+    await grid.focus();
+    await page.keyboard.press('ArrowDown');
+    await page.keyboard.press('c');
+    await expect(page.getByRole('combobox', { name: 'Search: Category' })).toBeFocused();
+    await page.keyboard.type('groc');
+    await expect(page.getByRole('option').first()).toHaveAttribute('data-highlighted');
+    await page.keyboard.press('Enter');
+    await expect(rows(page).nth(1)).toContainText('Groceries');
+    await expect(grid).toBeFocused();
 
-  await page.keyboard.press('t');
-  await expect(page.getByRole('combobox', { name: 'Search: Tags' })).toBeFocused();
-  await page.keyboard.type('cott');
-  await expect(page.getByRole('option').first()).toHaveAttribute('data-highlighted');
-  await page.keyboard.press('Enter');
-  await page.keyboard.press('Escape');
-  await expect(rows(page).nth(1)).toContainText('Cottage');
-  await expect(grid).toBeFocused();
+    await page.keyboard.press('t');
+    await expect(page.getByRole('combobox', { name: 'Search: Tags' })).toBeFocused();
+    await page.keyboard.type('cott');
+    await expect(page.getByRole('option').first()).toHaveAttribute('data-highlighted');
+    await page.keyboard.press('Enter');
+    await page.keyboard.press('Escape');
+    await expect(rows(page).nth(1)).toContainText('Cottage');
+    await expect(grid).toBeFocused();
 
-  await page.keyboard.press('r');
-  await expect(rows(page).nth(1)).toContainText('Reviewed');
-  const state = "c.name || ' ' || t.reviewed";
-  await expect
-    .poll(() => counts(app.databasePath, state, `t.account_id = '${account}' and c.id is not null`))
-    .toEqual({ 'Groceries 1': 1 });
-});
+    await page.keyboard.press('r');
+    await expect(rows(page).nth(1)).toContainText('Reviewed');
+    const state = "c.name || ' ' || t.reviewed";
+    await expect
+      .poll(() =>
+        counts(app.databasePath, state, `t.account_id = '${account}' and c.id is not null`),
+      )
+      .toEqual({ 'Groceries 1': 1 });
+  },
+);
 
 test('what is reviewed leaves the list of what is left to review', async ({ page, app }) => {
   const account = addRows(app.databasePath, `Moss Tailor ${test.info().project.name}`, 3);
@@ -708,30 +710,33 @@ test('what is reviewed leaves the list of what is left to review', async ({ page
   await expect(totals(page)).toContainText('1 transaction');
 });
 
-test('Shift and a click from elsewhere leave the list where it is', async ({ page }) => {
-  test.skip(isPhone(), 'Its list scrolls with the page, and what is above it goes out of sight.');
-  await page.goto('/transactions');
-  await selectRow(page, 0);
-  await expect(page.getByText('1 row selected')).toBeVisible();
-  const frame = page.getByRole('treegrid', { name: 'Transactions' }).locator('..');
-  const place = () => frame.evaluate((element) => element.scrollTop);
-  await frame.evaluate((element) => element.scrollTo(0, 1500));
-  await page.getByRole('combobox', { name: 'Search transactions' }).click();
-  /** The row in the middle of what is in sight, once the rows of this place are drawn. */
-  const inMiddle = () =>
-    frame.evaluate((element) => {
-      const { left, top, height } = element.getBoundingClientRect();
-      const row = document.elementFromPoint(left + 200, top + height / 2)?.closest('tr');
-      return row?.dataset.row ?? '';
-    });
-  await expect.poll(inMiddle).not.toBe('');
-  await page
-    .locator(`tr[data-row="${await inMiddle()}"]`)
-    .getByRole('checkbox')
-    .click({ modifiers: ['Shift'] });
-  await expect(page.getByText(/^\d\d rows selected/)).toBeVisible();
-  expect(await place()).toBe(1500);
-});
+test(
+  'Shift and a click from elsewhere leave the list where it is',
+  desktopOnly,
+  async ({ page }) => {
+    await page.goto('/transactions');
+    await selectRow(page, 0);
+    await expect(page.getByText('1 row selected')).toBeVisible();
+    const frame = page.getByRole('treegrid', { name: 'Transactions' }).locator('..');
+    const place = () => frame.evaluate((element) => element.scrollTop);
+    await frame.evaluate((element) => element.scrollTo(0, 1500));
+    await page.getByRole('combobox', { name: 'Search transactions' }).click();
+    /** The row in the middle of what is in sight, once the rows of this place are drawn. */
+    const inMiddle = () =>
+      frame.evaluate((element) => {
+        const { left, top, height } = element.getBoundingClientRect();
+        const row = document.elementFromPoint(left + 200, top + height / 2)?.closest('tr');
+        return row?.dataset.row ?? '';
+      });
+    await expect.poll(inMiddle).not.toBe('');
+    await page
+      .locator(`tr[data-row="${await inMiddle()}"]`)
+      .getByRole('checkbox')
+      .click({ modifiers: ['Shift'] });
+    await expect(page.getByText(/^\d\d rows selected/)).toBeVisible();
+    expect(await place()).toBe(1500);
+  },
+);
 
 test('in a low window the keyboard acts on no row under the bars at the bottom', async ({
   page,
@@ -778,33 +783,36 @@ test('a payee changed in bulk is put back with Undo', async ({ page, app }) => {
   await expect(row(page, 'Wrong Shop')).toHaveCount(0);
 });
 
-test('with the oldest first, the balances run on into what is pending', async ({ page, app }) => {
-  test.skip(isPhone(), 'cards have no balance');
-  const account = changeDatabase(app.databasePath, (db) => {
-    const { id } = addAccount(db, { name: 'Juniper Account' });
-    setOpeningBalance(db, id, addMonths(today(), -3), 100_000);
-    const add = (months: number, status: 'pending' | 'cleared') =>
-      addTransaction(db, {
-        accountId: id,
-        amount: -1000,
-        date: addMonths(today(), months),
-        status,
-      });
-    add(-2, 'cleared');
-    add(-1, 'cleared');
-    add(0, 'pending');
-    return id;
-  });
-  await page.goto(`/transactions?account=${account}&order=asc`);
-  await page.getByRole('button', { name: 'Columns' }).click();
-  await page.getByRole('checkbox', { name: 'Balance' }).click();
-  await page.keyboard.press('Escape');
-  await expect(rows(page)).toHaveCount(3);
-  const lines = await page.getByRole('treegrid').getByRole('row').allInnerTexts();
-  const balances = lines.flatMap((line) => /\$9\d\d\.00/.exec(line) ?? []);
-  expect(balances.map(String)).toEqual(['$990.00', '$980.00', '$970.00']);
-  expect(lines.at(-2)?.trim()).toBe('Pending');
-});
+test(
+  'with the oldest first, the balances run on into what is pending',
+  desktopOnly,
+  async ({ page, app }) => {
+    const account = changeDatabase(app.databasePath, (db) => {
+      const { id } = addAccount(db, { name: 'Juniper Account' });
+      setOpeningBalance(db, id, addMonths(today(), -3), 100_000);
+      const add = (months: number, status: 'pending' | 'cleared') =>
+        addTransaction(db, {
+          accountId: id,
+          amount: -1000,
+          date: addMonths(today(), months),
+          status,
+        });
+      add(-2, 'cleared');
+      add(-1, 'cleared');
+      add(0, 'pending');
+      return id;
+    });
+    await page.goto(`/transactions?account=${account}&order=asc`);
+    await page.getByRole('button', { name: 'Columns' }).click();
+    await page.getByRole('checkbox', { name: 'Balance' }).click();
+    await page.keyboard.press('Escape');
+    await expect(rows(page)).toHaveCount(3);
+    const lines = await page.getByRole('treegrid').getByRole('row').allInnerTexts();
+    const balances = lines.flatMap((line) => /\$9\d\d\.00/.exec(line) ?? []);
+    expect(balances.map(String)).toEqual(['$990.00', '$980.00', '$970.00']);
+    expect(lines.at(-2)?.trim()).toBe('Pending');
+  },
+);
 
 test('nothing can be done with the rows of the filter before while the next ones load', async ({
   page,
@@ -885,74 +893,74 @@ async function openBalances(page: Page, path: string, name: string) {
   return { first, second, holdRows };
 }
 
-test('a balance that a save made wrong is gone until the new one is there', async ({
-  page,
-  app,
-}) => {
-  test.skip(isPhone(), 'cards have no balance');
-  const { first, second, holdRows } = await openBalances(page, app.databasePath, 'Yarrow');
-  const release = holdRows();
-  await row(page, first).getByText(first).click();
-  const editor = page.getByRole('dialog', { name: 'Edit transaction' });
-  await editor.getByLabel('Amount', { exact: true }).fill('100');
-  await editor.getByRole('button', { name: 'Save' }).click();
-  await expect(editor).toHaveCount(0);
-  await expect(row(page, first)).toContainText('-$100.00');
-  await expect(row(page, first)).not.toContainText('$990.00');
-  await expect(row(page, second)).not.toContainText('$980.00');
-  release();
-  await expect(row(page, first)).toContainText('$900.00');
-  await expect(row(page, second)).toContainText('$890.00');
-});
+test(
+  'a balance that a save made wrong is gone until the new one is there',
+  desktopOnly,
+  async ({ page, app }) => {
+    const { first, second, holdRows } = await openBalances(page, app.databasePath, 'Yarrow');
+    const release = holdRows();
+    await row(page, first).getByText(first).click();
+    const editor = page.getByRole('dialog', { name: 'Edit transaction' });
+    await editor.getByLabel('Amount', { exact: true }).fill('100');
+    await editor.getByRole('button', { name: 'Save' }).click();
+    await expect(editor).toHaveCount(0);
+    await expect(row(page, first)).toContainText('-$100.00');
+    await expect(row(page, first)).not.toContainText('$990.00');
+    await expect(row(page, second)).not.toContainText('$980.00');
+    release();
+    await expect(row(page, first)).toContainText('$900.00');
+    await expect(row(page, second)).toContainText('$890.00');
+  },
+);
 
-test('a balance that a delete or its undo made wrong is gone until the new one is there', async ({
-  page,
-  app,
-}) => {
-  test.skip(isPhone(), 'cards have no balance');
-  const { first, second, holdRows } = await openBalances(page, app.databasePath, 'Tansy');
-  let release = holdRows();
-  await row(page, first).getByText(first).click();
-  await page.getByRole('dialog').getByRole('button', { name: 'Delete' }).click();
-  await expect(row(page, first)).toHaveCount(0);
-  await expect(row(page, second)).toContainText('-$10.00');
-  await expect(row(page, second)).not.toContainText('$980.00');
-  release();
-  await expect(row(page, second)).toContainText('$990.00');
+test(
+  'a balance that a delete or its undo made wrong is gone until the new one is there',
+  desktopOnly,
+  async ({ page, app }) => {
+    const { first, second, holdRows } = await openBalances(page, app.databasePath, 'Tansy');
+    let release = holdRows();
+    await row(page, first).getByText(first).click();
+    await page.getByRole('dialog').getByRole('button', { name: 'Delete' }).click();
+    await expect(row(page, first)).toHaveCount(0);
+    await expect(row(page, second)).toContainText('-$10.00');
+    await expect(row(page, second)).not.toContainText('$980.00');
+    release();
+    await expect(row(page, second)).toContainText('$990.00');
 
-  release = holdRows();
-  await page.getByRole('button', { name: 'Undo' }).click();
-  await expect(row(page, second)).not.toContainText('$990.00');
-  await expect(row(page, second)).toContainText('-$10.00');
-  release();
-  await expect(row(page, first)).toContainText('$990.00');
-  await expect(row(page, second)).toContainText('$980.00');
-});
+    release = holdRows();
+    await page.getByRole('button', { name: 'Undo' }).click();
+    await expect(row(page, second)).not.toContainText('$990.00');
+    await expect(row(page, second)).toContainText('-$10.00');
+    release();
+    await expect(row(page, first)).toContainText('$990.00');
+    await expect(row(page, second)).toContainText('$980.00');
+  },
+);
 
-test('a balance that a delete in bulk or its undo made wrong is gone until the new one is there', async ({
-  page,
-  app,
-}) => {
-  test.skip(isPhone(), 'cards have no balance');
-  const { first, second, holdRows } = await openBalances(page, app.databasePath, 'Sorrel');
-  let release = holdRows();
-  await row(page, first).getByRole('checkbox').click();
-  await page.getByRole('button', { name: 'More', exact: true }).click();
-  await page.getByRole('menuitem', { name: 'Delete' }).click();
-  await expect(row(page, first)).toHaveCount(0);
-  await expect(row(page, second)).toContainText('-$10.00');
-  await expect(row(page, second)).not.toContainText('$980.00');
-  release();
-  await expect(row(page, second)).toContainText('$990.00');
+test(
+  'a balance that a delete in bulk or its undo made wrong is gone until the new one is there',
+  desktopOnly,
+  async ({ page, app }) => {
+    const { first, second, holdRows } = await openBalances(page, app.databasePath, 'Sorrel');
+    let release = holdRows();
+    await row(page, first).getByRole('checkbox').click();
+    await page.getByRole('button', { name: 'More', exact: true }).click();
+    await page.getByRole('menuitem', { name: 'Delete' }).click();
+    await expect(row(page, first)).toHaveCount(0);
+    await expect(row(page, second)).toContainText('-$10.00');
+    await expect(row(page, second)).not.toContainText('$980.00');
+    release();
+    await expect(row(page, second)).toContainText('$990.00');
 
-  release = holdRows();
-  await page.getByRole('button', { name: 'Undo' }).click();
-  await expect(row(page, second)).not.toContainText('$990.00');
-  await expect(row(page, second)).toContainText('-$10.00');
-  release();
-  await expect(row(page, first)).toContainText('$990.00');
-  await expect(row(page, second)).toContainText('$980.00');
-});
+    release = holdRows();
+    await page.getByRole('button', { name: 'Undo' }).click();
+    await expect(row(page, second)).not.toContainText('$990.00');
+    await expect(row(page, second)).toContainText('-$10.00');
+    release();
+    await expect(row(page, first)).toContainText('$990.00');
+    await expect(row(page, second)).toContainText('$980.00');
+  },
+);
 
 /** How light a strip of the screen is, from 0 to 255. */
 const lightness = async (
@@ -971,52 +979,52 @@ const lightness = async (
   }, image);
 };
 
-test('at 1280 by 800 only the list scrolls, and it shows that there are more columns', async ({
-  page,
-  app,
-}) => {
-  test.skip(isPhone(), 'cards have no columns');
-  const account = addRows(app.databasePath, 'Larkspur Garden Centre and Nursery Supplies', 30);
-  await page.goto(`/transactions?account=${account}`);
-  await expect(rows(page).first()).toBeVisible();
-  await expect(totals(page)).toContainText('30 transactions');
-  const top = async (name: string) =>
-    (await page.getByRole('button', { name, exact: true }).boundingBox())?.y;
-  expect(await top('Columns')).toBe(await top('Filters'));
-  const hidden = await page.evaluate(
-    () => document.documentElement.scrollHeight - document.documentElement.clientHeight,
-  );
-  expect(hidden).toBe(0);
-  await expect(totals(page)).toBeInViewport({ ratio: 1 });
-  await expect(
-    rows(page)
-      .first()
-      .getByTitle(/^Larkspur/),
-  ).toHaveAttribute('title', 'Larkspur Garden Centre and Nursery Supplies');
+test(
+  'at 1280 by 800 only the list scrolls, and it shows that there are more columns',
+  desktopOnly,
+  async ({ page, app }) => {
+    const account = addRows(app.databasePath, 'Larkspur Garden Centre and Nursery Supplies', 30);
+    await page.goto(`/transactions?account=${account}`);
+    await expect(rows(page).first()).toBeVisible();
+    await expect(totals(page)).toContainText('30 transactions');
+    const top = async (name: string) =>
+      (await page.getByRole('button', { name, exact: true }).boundingBox())?.y;
+    expect(await top('Columns')).toBe(await top('Filters'));
+    const hidden = await page.evaluate(
+      () => document.documentElement.scrollHeight - document.documentElement.clientHeight,
+    );
+    expect(hidden).toBe(0);
+    await expect(totals(page)).toBeInViewport({ ratio: 1 });
+    await expect(
+      rows(page)
+        .first()
+        .getByTitle(/^Larkspur/),
+    ).toHaveAttribute('title', 'Larkspur Garden Centre and Nursery Supplies');
 
-  const frame = page.getByRole('treegrid').locator('..');
-  const strip = async (side: 'left' | 'right') => {
-    const box = await frame.boundingBox();
-    if (!box) throw new Error('The list is not on screen');
-    // Between the texts of the first two rows.
-    const x = side === 'left' ? box.x : box.x + box.width - 6;
-    return lightness(page, { x, y: box.y + 36 + 32 + 2, width: 6, height: 5 });
-  };
-  const plain = await strip('right');
-  expect(await strip('left')).toBeCloseTo(plain, 0);
+    const frame = page.getByRole('treegrid').locator('..');
+    const strip = async (side: 'left' | 'right') => {
+      const box = await frame.boundingBox();
+      if (!box) throw new Error('The list is not on screen');
+      // Between the texts of the first two rows.
+      const x = side === 'left' ? box.x : box.x + box.width - 6;
+      return lightness(page, { x, y: box.y + 36 + 32 + 2, width: 6, height: 5 });
+    };
+    const plain = await strip('right');
+    expect(await strip('left')).toBeCloseTo(plain, 0);
 
-  await page.getByRole('button', { name: 'Columns' }).click();
-  for (const name of ['Balance', 'Notes', 'Status', 'Flag']) {
-    await page.getByRole('checkbox', { name, exact: true }).click();
-  }
-  await page.keyboard.press('Escape');
-  await expect(page.getByRole('checkbox', { name: 'Notes' })).toHaveCount(0);
-  await expect.poll(() => strip('right')).toBeLessThan(plain - 10);
-  expect(await strip('left')).toBeCloseTo(plain, 0);
-  await frame.evaluate((element) => element.scrollTo({ left: element.scrollWidth }));
-  await expect.poll(() => strip('left')).toBeLessThan(plain - 10);
-  expect(await strip('right')).toBeCloseTo(plain, 0);
-});
+    await page.getByRole('button', { name: 'Columns' }).click();
+    for (const name of ['Balance', 'Notes', 'Status', 'Flag']) {
+      await page.getByRole('checkbox', { name, exact: true }).click();
+    }
+    await page.keyboard.press('Escape');
+    await expect(page.getByRole('checkbox', { name: 'Notes' })).toHaveCount(0);
+    await expect.poll(() => strip('right')).toBeLessThan(plain - 10);
+    expect(await strip('left')).toBeCloseTo(plain, 0);
+    await frame.evaluate((element) => element.scrollTo({ left: element.scrollWidth }));
+    await expect.poll(() => strip('left')).toBeLessThan(plain - 10);
+    expect(await strip('right')).toBeCloseTo(plain, 0);
+  },
+);
 
 const listHeight = async (page: Page) =>
   (await page.getByRole('treegrid', { name: 'Transactions' }).locator('..').boundingBox())
@@ -1030,75 +1038,80 @@ const hiddenOf = (page: Page) =>
 const manyFilters =
   '/transactions?date=2020-01-01..2030-12-31&amount=1..99999999&direction=out&flagged=no&files=no&kind=expense&counts=expense&reports=yes';
 
-test('with several filters the list is as high as the rows of chips leave it room', async ({
-  page,
-}) => {
-  test.skip(isPhone(), 'Its list scrolls with the page.');
-  const height = () => listHeight(page);
-  const hidden = () => hiddenOf(page);
-  await page.goto('/transactions');
-  await expect(rows(page).first()).toBeVisible();
-  const usual = await height();
+test(
+  'with several filters the list is as high as the rows of chips leave it room',
+  desktopOnly,
+  async ({ page }) => {
+    const height = () => listHeight(page);
+    const hidden = () => hiddenOf(page);
+    await page.goto('/transactions');
+    await expect(rows(page).first()).toBeVisible();
+    const usual = await height();
 
-  await page.goto(manyFilters);
-  await expect(rows(page).first()).toBeVisible();
-  await expect(totals(page)).toBeInViewport({ ratio: 1 });
-  expect(await hidden()).toBe(0);
-  expect(await height()).toBeLessThan(usual);
-  await rows(page).first().getByRole('checkbox').click();
-  await expect(page.getByText('1 row selected')).toBeVisible();
-  expect(await hidden(), 'with the bar of the selected rows').toBe(0);
-
-  await page.getByRole('button', { name: 'Clear all' }).click();
-  await expect.poll(height).toBe(usual);
-});
-
-test('in a low window only the list scrolls, also under three rows of chips', async ({ page }) => {
-  test.skip(isPhone(), 'Its list scrolls with the page.');
-  // With this many chips, the page itself scrolls below a height of 587 px at 1280, and 665 at 800.
-  for (const size of [
-    { width: 1280, height: 600 },
-    { width: 800, height: 700 },
-  ]) {
-    await page.setViewportSize(size);
     await page.goto(manyFilters);
-    await expect(rows(page).nth(2).getByRole('checkbox')).toBeInViewport({ ratio: 1 });
+    await expect(rows(page).first()).toBeVisible();
     await expect(totals(page)).toBeInViewport({ ratio: 1 });
-    await expect.poll(() => hiddenOf(page), `${size.width} by ${size.height}`).toBe(0);
-  }
-  // Where it would scroll anyway, the list is not made lower for it.
-  await page.setViewportSize({ width: 1280, height: 500 });
-  await expect.poll(() => listHeight(page)).toBe(320);
-});
+    expect(await hidden()).toBe(0);
+    expect(await height()).toBeLessThan(usual);
+    await rows(page).first().getByRole('checkbox').click();
+    await expect(page.getByText('1 row selected')).toBeVisible();
+    expect(await hidden(), 'with the bar of the selected rows').toBe(0);
 
-test('the list follows what is above it, in a window that gets narrower and under a longer heading', async ({
-  page,
-}) => {
-  test.skip(isPhone(), 'Its list scrolls with the page.');
-  const [wide, narrow] = [
-    { width: 1280, height: 900 },
-    { width: 800, height: 900 },
-  ];
-  await page.setViewportSize(narrow);
-  await page.goto(manyFilters);
-  await expect(rows(page).first()).toBeVisible();
-  await expect.poll(() => hiddenOf(page)).toBe(0);
-  const height = await listHeight(page);
-  await page.setViewportSize(wide);
-  await page.reload();
-  await expect(rows(page).first()).toBeVisible();
-  await expect.poll(() => listHeight(page)).toBeGreaterThan(height);
-  // The sidebar folds in a moment, and the heading wraps for as long as that takes.
-  await page.setViewportSize(narrow);
-  await expect.poll(() => listHeight(page)).toBe(height);
-  await expect.poll(() => hiddenOf(page)).toBe(0);
+    await page.getByRole('button', { name: 'Clear all' }).click();
+    await expect.poll(height).toBe(usual);
+  },
+);
 
-  // Nothing of the list is drawn again for this, as when a count in a button above it arrives late.
-  await page.locator('main header p').evaluate((text) => {
-    text.style.paddingBottom = '40px';
-  });
-  await expect.poll(() => listHeight(page)).toBe(height - 40);
-});
+test(
+  'in a low window only the list scrolls, also under three rows of chips',
+  desktopOnly,
+  async ({ page }) => {
+    // With this many chips, the page itself scrolls below a height of 587 px at 1280, and 665 at 800.
+    for (const size of [
+      { width: 1280, height: 600 },
+      { width: 800, height: 700 },
+    ]) {
+      await page.setViewportSize(size);
+      await page.goto(manyFilters);
+      await expect(rows(page).nth(2).getByRole('checkbox')).toBeInViewport({ ratio: 1 });
+      await expect(totals(page)).toBeInViewport({ ratio: 1 });
+      await expect.poll(() => hiddenOf(page), `${size.width} by ${size.height}`).toBe(0);
+    }
+    // Where it would scroll anyway, the list is not made lower for it.
+    await page.setViewportSize({ width: 1280, height: 500 });
+    await expect.poll(() => listHeight(page)).toBe(320);
+  },
+);
+
+test(
+  'the list follows what is above it, in a window that gets narrower and under a longer heading',
+  desktopOnly,
+  async ({ page }) => {
+    const [wide, narrow] = [
+      { width: 1280, height: 900 },
+      { width: 800, height: 900 },
+    ];
+    await page.setViewportSize(narrow);
+    await page.goto(manyFilters);
+    await expect(rows(page).first()).toBeVisible();
+    await expect.poll(() => hiddenOf(page)).toBe(0);
+    const height = await listHeight(page);
+    await page.setViewportSize(wide);
+    await page.reload();
+    await expect(rows(page).first()).toBeVisible();
+    await expect.poll(() => listHeight(page)).toBeGreaterThan(height);
+    // The sidebar folds in a moment, and the heading wraps for as long as that takes.
+    await page.setViewportSize(narrow);
+    await expect.poll(() => listHeight(page)).toBe(height);
+    await expect.poll(() => hiddenOf(page)).toBe(0);
+
+    // Nothing of the list is drawn again for this, as when a count in a button above it arrives late.
+    await page.locator('main header p').evaluate((text) => {
+      text.style.paddingBottom = '40px';
+    });
+    await expect.poll(() => listHeight(page)).toBe(height - 40);
+  },
+);
 
 test('a flag is set in the form, and taken off in the table with the keyboard', async ({
   page,
@@ -1131,63 +1144,63 @@ test('a flag is set in the form, and taken off in the table with the keyboard', 
   await expect(grid).toBeFocused();
 });
 
-test('the menus of a row leave the focus to the menu that was opened meanwhile', async ({
-  page,
-  app,
-}) => {
-  test.skip(isPhone(), 'The table with its keys is for wider windows.');
-  const account = addRows(app.databasePath, 'Thistle Books', 2);
-  await page.goto(`/transactions?account=${account}`);
-  await page.getByRole('button', { name: 'Columns' }).click();
-  await page.getByRole('checkbox', { name: 'Flag', exact: true }).click();
-  await page.keyboard.press('Escape');
-  await holdFades(page);
-  const grid = page.getByRole('treegrid', { name: 'Transactions' });
-  const menu = page.locator('[role=menu]');
-  const button = (index: number, name: RegExp) =>
-    rows(page).nth(index).getByRole('button', { name });
-  for (const [name, other] of [
-    [/^Change the flag/, /^Actions for/],
-    [/^Actions for/, /^Change the flag/],
-  ] as const) {
-    await button(0, name).click();
-    await expect(page.locator('[role=menu]:focus-within')).toHaveCount(1);
+test(
+  'the menus of a row leave the focus to the menu that was opened meanwhile',
+  desktopOnly,
+  async ({ page, app }) => {
+    const account = addRows(app.databasePath, 'Thistle Books', 2);
+    await page.goto(`/transactions?account=${account}`);
+    await page.getByRole('button', { name: 'Columns' }).click();
+    await page.getByRole('checkbox', { name: 'Flag', exact: true }).click();
     await page.keyboard.press('Escape');
-    await button(1, other).click();
-    // A menu opened with the mouse has the focus itself, and none of its items.
-    const next = page.locator('[role=menu][data-open]:focus-within');
-    await expect(next).toHaveCount(1);
-    await expect(menu, 'both are there').toHaveCount(2);
-    await letGo(page.locator('[role=menu][data-closed]'));
-    await expect(menu).toHaveCount(1);
-    await expect(next).toHaveCount(1);
-    // With nothing else opened, the keys of the table go on.
-    await page.keyboard.press('Escape');
-    await letGo(menu);
-    await expect(grid).toBeFocused();
-  }
-});
+    await holdFades(page);
+    const grid = page.getByRole('treegrid', { name: 'Transactions' });
+    const menu = page.locator('[role=menu]');
+    const button = (index: number, name: RegExp) =>
+      rows(page).nth(index).getByRole('button', { name });
+    for (const [name, other] of [
+      [/^Change the flag/, /^Actions for/],
+      [/^Actions for/, /^Change the flag/],
+    ] as const) {
+      await button(0, name).click();
+      await expect(page.locator('[role=menu]:focus-within')).toHaveCount(1);
+      await page.keyboard.press('Escape');
+      await button(1, other).click();
+      // A menu opened with the mouse has the focus itself, and none of its items.
+      const next = page.locator('[role=menu][data-open]:focus-within');
+      await expect(next).toHaveCount(1);
+      await expect(menu, 'both are there').toHaveCount(2);
+      await letGo(page.locator('[role=menu][data-closed]'));
+      await expect(menu).toHaveCount(1);
+      await expect(next).toHaveCount(1);
+      // With nothing else opened, the keys of the table go on.
+      await page.keyboard.press('Escape');
+      await letGo(menu);
+      await expect(grid).toBeFocused();
+    }
+  },
+);
 
-test('the button of a menu in a row closes it too, and the keys go on from the row', async ({
-  page,
-  app,
-}) => {
-  test.skip(isPhone(), 'The table with its keys is for wider windows.');
-  const account = addRows(app.databasePath, 'Bramble Books', 2);
-  await page.goto(`/transactions?account=${account}`);
-  await page.getByRole('button', { name: 'Columns' }).click();
-  await page.getByRole('checkbox', { name: 'Flag', exact: true }).click();
-  await page.keyboard.press('Escape');
-  const menu = page.locator('[role=menu]');
-  for (const name of [/^Change the flag/, /^Actions for/]) {
-    const button = rows(page).first().getByRole('button', { name });
-    await button.click();
-    await expect(page.locator('[role=menu]:focus-within')).toHaveCount(1);
-    await button.click();
-    await expect(menu).toHaveCount(0);
-    await expect(page.getByRole('treegrid', { name: 'Transactions' })).toBeFocused();
-    await page.keyboard.press('ArrowDown');
-    await expect(rows(page).nth(1)).toHaveAttribute('data-active');
-    await expect(menu).toHaveCount(0);
-  }
-});
+test(
+  'the button of a menu in a row closes it too, and the keys go on from the row',
+  desktopOnly,
+  async ({ page, app }) => {
+    const account = addRows(app.databasePath, 'Bramble Books', 2);
+    await page.goto(`/transactions?account=${account}`);
+    await page.getByRole('button', { name: 'Columns' }).click();
+    await page.getByRole('checkbox', { name: 'Flag', exact: true }).click();
+    await page.keyboard.press('Escape');
+    const menu = page.locator('[role=menu]');
+    for (const name of [/^Change the flag/, /^Actions for/]) {
+      const button = rows(page).first().getByRole('button', { name });
+      await button.click();
+      await expect(page.locator('[role=menu]:focus-within')).toHaveCount(1);
+      await button.click();
+      await expect(menu).toHaveCount(0);
+      await expect(page.getByRole('treegrid', { name: 'Transactions' })).toBeFocused();
+      await page.keyboard.press('ArrowDown');
+      await expect(rows(page).nth(1)).toHaveAttribute('data-active');
+      await expect(menu).toHaveCount(0);
+    }
+  },
+);
