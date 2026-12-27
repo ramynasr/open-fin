@@ -1,10 +1,10 @@
 import { Autocomplete } from '@base-ui/react/autocomplete';
 import { type ComponentProps, useState } from 'react';
 import { none } from '@/shared/filters';
-import { matchText, nameKey } from '@/shared/names';
 import type { PayeeRef } from '@/shared/reference';
 import { Input } from '@/web/components/ui/input';
 import { useFormEdited } from '@/web/lib/form-edited';
+import { findPayees, payeeNamed } from '@/web/lib/payee-names';
 import { useReference } from '@/web/lib/reference';
 import {
   chosenIn,
@@ -38,15 +38,14 @@ export function PayeeInput({ value, onChange, onBlur, ...props }: PayeeInputProp
   const payees = data?.payees ?? [];
   const onEdit = useFormEdited();
   const [isOpen, setIsOpen] = useState(false);
-  const query = matchText(value.trim());
-  const suggestions = payees.filter(({ name }) => matchText(name).includes(query));
+  const suggestions = findPayees(payees, value, shownAtOnce);
   // An open list hides the rest of the form from screen readers and takes the first Escape, so there
   // is none without anything in it.
   const isListed = isOpen && suggestions.length > 0;
 
   return (
     <Autocomplete.Root<Option>
-      items={suggestions.slice(0, shownAtOnce).map(toOption)}
+      items={suggestions.map(toOption)}
       itemToStringValue={({ label }) => label}
       filter={null}
       open={isListed}
@@ -58,7 +57,7 @@ export function PayeeInput({ value, onChange, onBlur, ...props }: PayeeInputProp
         onEdit();
         // The popup asks to close only a list that is there, and all names would show up now.
         if (name === '') setIsOpen(false);
-        onChange(name, payees.find((payee) => nameKey(payee.name) === nameKey(name)) ?? null);
+        onChange(name, payeeNamed(payees, name));
       }}
     >
       <Autocomplete.Input
