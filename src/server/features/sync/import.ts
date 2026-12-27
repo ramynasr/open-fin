@@ -16,8 +16,8 @@ import { type TransactionChanges, updateEach } from '../../lib/transactions.ts';
 import { commitBatch } from '../imports/commit.ts';
 import { contentKey, keyOf } from '../imports/dedupe.ts';
 import { contentSource } from '../imports/known.ts';
-import { ownerBalance, type ReviewedRow, review } from '../imports/pipeline.ts';
-import { createFromSource, discard, findPreview } from '../imports/service.ts';
+import { ownerBalance, type ReviewedRow } from '../imports/pipeline.ts';
+import { createFromSource, discard } from '../imports/service.ts';
 import { saveTombstones } from '../imports/tombstones.ts';
 import { readLinked } from '../transactions/links.ts';
 import { finishHandover, type Handover, nextHandover } from './handover.ts';
@@ -95,9 +95,7 @@ async function importOne(db: Db, connectionId: string, handover: Handover) {
     ...{ source: 'sync', idSource, eitherSign: handover.eitherSign },
     routes: routes.map((route) => ({ ...route, name: null })),
   });
-  let corrected: string[] = [];
-  let leftOut = 0;
-  let notes: string[] = [];
+  let own: ReturnType<typeof saveOwn> = { corrected: [], leftOut: 0, notes: [] };
   try {
     noteOtherwise(db, connectionId, handover, batchId);
     const held = holdPosted(db, connectionId, handover, batchId);
@@ -110,22 +108,13 @@ async function importOne(db: Db, connectionId: string, handover: Handover) {
       return;
     }
     const counts = await commitBatch(db, batchId, {
-      // This runs in the transaction that saves the import, so both are saved or neither is.
-      check: () => {
-        const reviewed = review(db, findPreview(db, batchId).state);
-        noteIds(db, reviewed, idSource);
-        const posted = postBlocked(db, reviewed, idSource);
-        const result = correctRows(db, connectionId, handover, reviewed);
-        const settled = settleAmounts(db, connectionId, handover, reviewed);
-        corrected = [...posted, ...result.changed, ...settled.changed];
-        leftOut = result.leftOut;
-        notes = [...result.notes, ...settled.notes];
-        finishHandover(db, connectionId, handover, batchId);
+      alongside: (tx, reviewed) => {
+        own = saveOwn(tx, connectionId, handover, batchId, reviewed);
       },
     });
     // The import skips one that posts with another amount when it is split or linked.
-    noteLeftOut(db, runId, leftOut + counts.skipped);
-    for (const message of notes) addProblem(db, runId, { code: 'notice', message });
+    noteLeftOut(db, runId, own.leftOut + counts.skipped);
+    for (const message of own.notes) addProblem(db, runId, { code: 'notice', message });
     countImported(db, connectionId, runId, {
       ...{ added: counts.added, removed: 0 },
       matched: counts.matched + counts.duplicate - known.live,
@@ -134,10 +123,34 @@ async function importOne(db: Db, connectionId: string, handover: Handover) {
     dropPreview(db, batchId);
     throw error;
   }
-  if (corrected.length > 0) {
-    await emit('transactions.changed', { db, transactionIds: corrected, source: 'sync' });
+  if (own.corrected.length > 0) {
+    await emit('transactions.changed', { db, transactionIds: own.corrected, source: 'sync' });
   }
   await clearVanished(db, connectionId, handover);
+}
+
+/**
+ * What a sync changes itself, in the transaction `tx` that saves its import: both are saved or neither
+ * is. The import knows nothing of it, so undoing that takes none of it back: the ids of the bank stay
+ * known, a transaction keeps what was corrected here, and the rows do not come again.
+ */
+function saveOwn(
+  tx: Db,
+  connectionId: string,
+  handover: Handover,
+  batchId: string,
+  reviewed: ReviewedRow[],
+) {
+  noteIds(tx, reviewed, handover.idSource);
+  const posted = postBlocked(tx, reviewed, handover.idSource);
+  const corrections = correctRows(tx, connectionId, handover, reviewed);
+  const settled = settleAmounts(tx, connectionId, handover, reviewed);
+  finishHandover(tx, connectionId, handover, batchId);
+  return {
+    corrected: [...posted, ...corrections.changed, ...settled.changed],
+    leftOut: corrections.leftOut,
+    notes: [...corrections.notes, ...settled.notes],
+  };
 }
 
 function countImported(

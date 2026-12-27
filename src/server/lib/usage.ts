@@ -12,6 +12,7 @@ import {
 import { nameKey } from '../../shared/names.ts';
 import type { Usage } from '../../shared/records.ts';
 import { fail } from './errors.ts';
+import { inIds } from './in-ids.ts';
 import { byNameKey } from './names.ts';
 import { holdsId, readableRules, rulesForPayee, type StoredUse, storedIds } from './reassign.ts';
 
@@ -77,15 +78,31 @@ export function countInBin(db: Db): Map<string, number> {
   return new Map(rows.map(({ payeeId, count }) => [payeeId ?? '', count]));
 }
 
-/** The ids of all payees that anything refers to, as `readUsage` counts it. */
-export function usedPayees(db: Db): Set<string> {
-  const ids = [transactions, recurringSeries, expectedRefunds].flatMap((table) =>
+type Kind = 'category' | 'payee' | 'tag';
+
+/** The columns that refer to a record. With one of them left, it cannot go or would be taken away. */
+const referring = {
+  category: [
+    ...[transactions.categoryId, recurringSeries.categoryId, expectedRefunds.categoryId],
+    ...[payees.defaultCategoryId, plannedItems.categoryId],
+  ],
+  payee: [transactions.payeeId, recurringSeries.payeeId, expectedRefunds.payeeId],
+  tag: [transactionTags.tagId],
+};
+
+/**
+ * The ids of all records of a kind that anything refers to, as `readUsage` counts it, in a few queries
+ * for all of them. Sub-categories do not count as a use of the one they are in. With `among`, only those
+ * ids are looked for in the columns. What comes from stored JSON can have other ids too, of any kind.
+ */
+export function usedRecords(db: Db, kind: Kind, among?: string[]): Set<string> {
+  const ids = referring[kind].flatMap((column) =>
     db
-      .selectDistinct({ id: table.payeeId })
-      .from(table)
-      .where(isNotNull(table.payeeId))
+      .selectDistinct({ id: sql<string>`${column}` })
+      .from(column.table)
+      .where(among ? inIds(column, among) : isNotNull(column))
       .all()
-      .map(({ id }) => id ?? ''),
+      .map(({ id }) => id),
   );
   const stored = storedIds
     .filter(({ countedAs }) => countedAs !== 'not counted')
@@ -96,17 +113,24 @@ export function usedPayees(db: Db): Set<string> {
         .all(),
     )
     .flatMap(({ text }) => text.match(/[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}/g) ?? []);
+  return new Set([...ids, ...stored, ...(kind === 'payee' ? payeesInRules(db) : [])]);
+}
+
+/** A rule keeps the name of a payee, and not its id. */
+function payeesInRules(db: Db): string[] {
   const byName = byNameKey(db.select().from(payees).all());
-  const ruled = readableRules(db).flatMap(({ actions }) =>
+  return readableRules(db).flatMap(({ actions }) =>
     typeof actions?.payeeName === 'string'
       ? (byName.get(nameKey(actions.payeeName))?.id ?? [])
       : [],
   );
-  return new Set([...ids, ...stored, ...ruled]);
 }
 
+/** The ids of all payees that anything refers to. */
+export const usedPayees = (db: Db): Set<string> => usedRecords(db, 'payee');
+
 /** What refers to a category, payee or tag, for asking before it is merged or deleted. */
-export function readUsage(db: Db, kind: 'category' | 'payee' | 'tag', id: string): Usage {
+export function readUsage(db: Db, kind: Kind, id: string): Usage {
   const count = (table: SQLiteTable, ...either: SQL[]) =>
     db
       .select({ value: sql<number>`count(*)` })
@@ -152,7 +176,7 @@ export function readUsage(db: Db, kind: 'category' | 'payee' | 'tag', id: string
 
 /** Refuses to delete a record that more transactions in the bin have than the owner was told of. */
 export function refuseUntold(
-  kind: Parameters<typeof readUsage>[1],
+  kind: Kind,
   { name }: { name: string },
   { inBin }: Usage,
   toldInBin: number,

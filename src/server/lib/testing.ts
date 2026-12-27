@@ -69,6 +69,23 @@ export async function heardDuring(request: () => Promise<unknown>): Promise<stri
   return heard;
 }
 
+/** How many statements the database gets while something runs. Each query is prepared once. */
+export async function statementsDuring(db: Database, run: () => unknown): Promise<number> {
+  const { $client } = db;
+  const prepare = $client.prepare;
+  let count = 0;
+  $client.prepare = ((source: string) => {
+    count += 1;
+    return prepare.call($client, source);
+  }) as typeof prepare;
+  try {
+    await run();
+  } finally {
+    $client.prepare = prepare;
+  }
+  return count;
+}
+
 /**
  * The lines that count, put together without the ledger helper, so that a mistake in either shows.
  * `size` is positive for money spent and for money that came in.

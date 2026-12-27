@@ -400,9 +400,10 @@ name of a payee has one limit wherever it is made or changed: `payeeNameSchema` 
 
 **Unused payees.** `usedPayees` in `src/server/lib/usage.ts` gives those that anything refers to,
 for `isUsed` in the list of payees. It counts as `readUsage` does, with the transactions in the
-bin (`inBin`), which come back with their payee. A new place that keeps a payee's id has to be in both;
-`usage.test.ts` has one test for each. `POST /api/payees/delete` deletes several, and refuses when
-one of them has a transaction. With `onlyUnused`, which the page sends when it says that nothing
+bin (`inBin`), which come back with their payee. `usedRecords` does the same for categories and tags, in a
+few queries for all of them, and undoing an import asks it which of its records to leave. A new place that
+keeps an id has to be in both it and `readUsage`; `usage.test.ts` compares the two.
+`POST /api/payees/delete` deletes several, and refuses when one of them has a transaction. With `onlyUnused`, which the page sends when it says that nothing
 uses them, it refuses when anything does by now. Otherwise the page sends as `usedIds` the ones it
 showed as still used elsewhere, and it refuses when that goes for any other by now.
 
@@ -856,9 +857,11 @@ app never asks for a bank password and never signs in to a bank by itself.
 - **The hand-over**: `nextHandover(db, connectionId)` gives the oldest waiting result as parsed rows
   with their routes, for the accounts whose first rows the owner has agreed with. `importWaiting`
   (`import.ts`) saves them with `createFromSource` and `commitBatch`, right after each sync and as soon as
-  the owner agrees. Its `check` runs in the transaction of the import and calls `finishHandover` there, so both
-  are saved or neither is. `finishHandover` throws when an account or its check has changed since, and then
-  all is read again. What cannot be imported goes on waiting, `lastError` says so, and the next sync tries again.
+  the owner agrees. What the sync changes itself (`saveOwn`: ids, corrected amounts, what waits) goes through
+  `alongside`, which gets the transaction of the import and the rows as they were reviewed, so both are saved or
+  neither is. It runs before the import changes anything and is not in `BatchChanges`, so an undo of the import
+  leaves it. The last step is `finishHandover`, which throws when an account or its check has changed since, and
+  then all is read again. What cannot be imported goes on waiting, `lastError` says so, and the next sync tries again.
 - **A row that comes again under its id** is skipped by the import, even with another amount. `correctRows`
   changes the transaction first, but only when it still has the amount that the bank sent before and is
   not split or linked, and gives it the content key of the new amount. Otherwise it stays as the owner left it, and the run says so (`changed`).
@@ -872,7 +875,7 @@ app never asks for a bank password and never signs in to a bank by itself.
   them changed: what is pending, and what a new row looks the same as. The import gives one transaction to
   one row, so another purchase at the same shop, or a second equal one of the same day, is not taken for one of
   them. That goes for those that were deleted for good too, by their tombstones, and `noteIds` gives those the
-  id of another host as well.
+  id of another host as well. `findImported` reads all of them at once, as an answer can have thousands.
 - **One that posts with another amount while it is split or linked** keeps its amount and gets the id, but is
   no longer pending (`postBlocked`). Otherwise the next purchase at that shop would be taken for it.
 - **Two ids of one transaction in one answer** are two purchases (`tellApart`). That comes about when an answer

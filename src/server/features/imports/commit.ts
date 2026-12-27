@@ -126,8 +126,17 @@ export const usual = {
 };
 
 interface CommitOptions {
-  /** May refuse once it is known what would be saved, before anything is. See `planOf`. */
+  /** May refuse once it is known what would be saved, before anything is. It only looks. See `planOf`. */
   check?: (plan: string) => void;
+  /**
+   * Saves what belongs to the same step in another feature, such as a sync: with the import, or not at
+   * all when either throws. It gets the transaction of the import, which has to be used for all of it,
+   * and the rows as they were reviewed, which are the ones that are saved.
+   *
+   * It runs before the import changes anything. So the import counts what it changed as having been
+   * there before, and `undoBatch` leaves that as it is: only what is in `BatchChanges` is taken back.
+   */
+  alongside?: (tx: Db, rows: ReviewedRow[]) => void;
   /** Remembers the mapping under this name. */
   profileName?: string | undefined;
   /** The owner saves it, after they could look at it. */
@@ -151,11 +160,16 @@ export async function commitBatch(
   return counts;
 }
 
-function save(db: Db, batchId: string, { check, profileName, isByHand = false }: CommitOptions) {
+function save(
+  db: Db,
+  batchId: string,
+  { check, alongside, profileName, isByHand = false }: CommitOptions,
+) {
   const { batch, state } = findPreview(db, batchId);
   const rows = review(db, state);
   const counts = countRows(rows);
   check?.(planOf(db, state, rows));
+  alongside?.(db, rows);
   checkReady(state);
 
   const source = batch.source === 'sync' ? 'sync' : 'import';
