@@ -372,6 +372,14 @@ it.each(['a press', 'a link'])(
   },
 );
 
+it('says how a transfer counts of which only one side is recorded', async () => {
+  serve('/calendar');
+  await rows();
+  expect(document.body.textContent).toContain(
+    'A transfer paid ahead with only one side recorded counts in one account until you enter the other.',
+  );
+});
+
 it('says so when it cannot refresh, and keeps the figures and the focus', async () => {
   const { state } = serve('/calendar');
   const before = await rows();

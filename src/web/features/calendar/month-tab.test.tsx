@@ -127,6 +127,13 @@ const panel = (name: string) => screen.findByRole('dialog', { name });
 const key = (name: string) =>
   fireEvent.keyDown(document.activeElement ?? document.body, { key: name });
 
+it('says how a transfer counts of which only one side is recorded', async () => {
+  serve('/calendar?view=month');
+  await screen.findByText(
+    'A transfer with only one side recorded counts in one account until you enter the other.',
+  );
+});
+
 it('shows the days in weeks from Sunday, with what is on them in words', async () => {
   serve('/calendar?view=month');
   const month = await grid();

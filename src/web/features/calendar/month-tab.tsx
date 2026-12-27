@@ -104,7 +104,7 @@ function Month({ data, isStale, search, onChange, onGoTo, onTurn }: MonthProps) 
       )}
       <MonthLegend />
       <p className="text-xs text-muted-foreground">
-        A transfer that you mark as paid counts in one account until you enter its other side.
+        A transfer with only one side recorded counts in one account until you enter the other.
       </p>
       <MonthDayPanel
         open={days.find(({ date }) => date === search.day) ?? null}
