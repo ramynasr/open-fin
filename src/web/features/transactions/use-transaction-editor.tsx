@@ -1,7 +1,8 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useState } from 'react';
 import { toast } from 'sonner';
 import type { Transaction } from '@/shared/transactions';
 import { api, send } from '@/web/lib/api';
+import { useLateGuard } from '@/web/lib/use-late-guard';
 import { TransactionDialog, type TransactionDialogProps } from './transaction-dialog';
 
 /** The dialog for one page: render `dialog` once, and open it with `add`, `edit` or `open`. */
@@ -11,13 +12,7 @@ export function useTransactionEditor({
   const [{ opened, ...props }, setState] = useState<
     Pick<TransactionDialogProps, 'open' | 'row' | 'accountId'> & { opened: number }
   >({ open: false, opened: 0 });
-  /** Counts what is opened, closed and asked for, so that a late answer can tell it is late. */
-  const turn = useRef(0);
-  const forget = useCallback(() => {
-    turn.current += 1;
-  }, []);
-  // Whoever has left the page has no use for an answer, nor for what went wrong with it.
-  useEffect(() => forget, [forget]);
+  const { ask, forget } = useLateGuard();
   function show(start: Pick<TransactionDialogProps, 'row' | 'accountId'>) {
     forget();
     setState((state) => ({ ...start, open: true, opened: state.opened + 1 }));
@@ -29,9 +24,7 @@ export function useTransactionEditor({
    * It says whether it did.
    */
   function expect(mayReplace = () => true) {
-    forget();
-    const asked = turn.current;
-    const isCurrent = () => turn.current === asked;
+    const isCurrent = ask();
     return {
       isCurrent,
       show(row: Transaction) {

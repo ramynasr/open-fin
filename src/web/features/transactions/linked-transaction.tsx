@@ -14,8 +14,9 @@ interface LinkedTransactionProps {
   onDismiss: () => void;
 }
 
-/** One that fades out is as good as gone. */
-const hasNoDialog = () => !document.querySelector('[role$=dialog][data-open]');
+/** One that fades out is as good as gone, and a popover, which has the same role, is no form to lose. */
+const hasNoDialog = () =>
+  !document.querySelector('[role$=dialog][data-open]:not([data-slot=popover-content])');
 
 /**
  * Opens the transaction that a link to the register names, which may be in no list. It is asked for

@@ -111,6 +111,13 @@ describe('a link to one transaction', () => {
     expect(screen.getByRole('dialog').textContent).toBe('Of the page itself');
   });
 
+  it('opens beside a popover, which holds nothing that could be lost', async () => {
+    const arrive = await openSlowly();
+    render(<div role="dialog" data-open="" data-slot="popover-content" />);
+    await arrive();
+    expect(await dialog()).toBeTruthy();
+  });
+
   it('keeps saying that it could not be opened after another was, until a new try waits', async () => {
     const answers = [refusal(400, 'invalid', 'Not now'), new Promise<object>(() => {})];
     open(() => answers.shift());

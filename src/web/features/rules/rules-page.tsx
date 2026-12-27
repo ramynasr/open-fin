@@ -1,7 +1,7 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useNavigate, useSearch } from '@tanstack/react-router';
 import { LayoutList, ListChecks, Play, Plus, TriangleAlert } from 'lucide-react';
-import { useCallback, useEffect, useEffectEvent, useMemo, useRef, useState } from 'react';
+import { useEffect, useEffectEvent, useMemo, useRef, useState } from 'react';
 import { flushSync } from 'react-dom';
 import { toast } from 'sonner';
 import { toIsoDate } from '@/shared/dates';
@@ -18,6 +18,7 @@ import { DropdownMenuSeparator } from '@/web/components/ui/dropdown-menu';
 import { Switch } from '@/web/components/ui/switch';
 import { formatDate } from '@/web/lib/date-text';
 import { plural } from '@/web/lib/plural';
+import { useLateGuard } from '@/web/lib/use-late-guard';
 import { useKeptFocus } from '../accounts/use-kept-focus';
 import { useDialogs } from '../records/changes';
 import { ListSearch, NoMatches, SearchNote } from '../records/list-search';
@@ -58,13 +59,7 @@ export function RulesPage() {
   /** The rule that was added last, until the owner goes on to something else. */
   const [addedId, setAddedId] = useState<string | null>(null);
 
-  /** Counts what is opened and asked for, so that a late answer can tell it is late. */
-  const asks = useRef(0);
-  const forget = useCallback(() => {
-    asks.current += 1;
-  }, []);
-  // Whoever has left the page has no use for an answer, nor for what went wrong with it.
-  useEffect(() => forget, [forget]);
+  const { ask, forget } = useLateGuard();
 
   function open(dialog: Dialog) {
     forget();
@@ -109,13 +104,12 @@ export function RulesPage() {
       const linked = data?.find(({ id }) => id === linkedId);
       return linked ? open({ kind: 'form', rule: linked }) : forgetLink();
     }
-    forget();
-    const asked = asks.current;
+    const isCurrent = ask();
     try {
       const row = await client.fetchQuery(transactionQuery(like));
-      if (asks.current === asked) open({ kind: 'form', start: valuesLike(row) });
+      if (isCurrent()) open({ kind: 'form', start: valuesLike(row) });
     } catch (error) {
-      if (asks.current !== asked) return;
+      if (!isCurrent()) return;
       toast.error((error as Error).message);
       forgetLink();
     }
