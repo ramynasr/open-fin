@@ -25,7 +25,7 @@ interface OverviewCardProps<Data> extends CardProps {
   note?: (data: Data) => ReactNode;
   /** The one request of the card, made with `featureQuery`. */
   query: Pick<UseQueryResult<Data>, 'data' | 'isError' | 'refetch'> &
-    Partial<Pick<UseQueryResult<Data>, 'failureCount' | 'error' | 'isFetching'>>;
+    Partial<Pick<UseQueryResult<Data>, 'failureCount' | 'error'>>;
   isEmpty?: (data: Data) => boolean;
   /** Says what will be here, and how to get there. */
   empty?: ReactNode;

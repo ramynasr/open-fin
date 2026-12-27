@@ -1,4 +1,3 @@
-import { cn } from 'cn';
 import { Search } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import type { Currency } from '@/shared/money';
@@ -7,6 +6,7 @@ import { formatDate } from '@/web/lib/date-text';
 import { useReference } from '@/web/lib/reference';
 import { Choices, type ChoicesProps } from './choices';
 import { Field } from './field';
+import { Kept } from './figures';
 import { Money } from './money';
 
 const pause = 250;
@@ -87,7 +87,7 @@ export function TransactionChoice({
           </InputGroup>
         )}
       </Field>
-      <div inert={isStale} aria-busy={isStale} className={cn(isStale && 'opacity-60')}>
+      <Kept isStale={isStale}>
         <Choices
           {...list}
           source={source}
@@ -102,7 +102,7 @@ export function TransactionChoice({
             amount: <Money amount={amount} currency={currency} tone="direction" />,
           }))}
         />
-      </div>
+      </Kept>
     </>
   );
 }

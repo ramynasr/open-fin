@@ -178,11 +178,14 @@ it('says it once when nothing on the page could be refreshed', async () => {
   expect(await screen.findAllByText(oldFigures)).toHaveLength(1);
 });
 
-it('says in a panel what could not be refreshed there', async () => {
-  const { fail } = await open('/spending?currency=CAD');
+it.each([
+  { page: '/spending?currency=CAD', fails: '/api/reports/lines' },
+  { page: '/plan?open=income', fails: '/api/plan/lines' },
+])('says in the panel of $page what could not be refreshed there', async ({ page, fails }) => {
+  const { fail } = await open(page);
   const panel = await screen.findByRole('dialog');
   await within(panel).findByRole('grid');
-  fail('/api/reports/lines');
+  fail(fails);
   fireEvent(window, new Event('visibilitychange'));
   await within(panel).findByText(oldFigures);
   expect(screen.getAllByText(oldFigures), 'not on the page behind it').toHaveLength(1);
@@ -269,4 +272,35 @@ it('takes only the chart of an account out of use until that of another period i
   expect(chart?.textContent, 'what the account holds is of no period').not.toMatch(/Balance today/);
   release();
   await waitFor(() => expect(inert()).toHaveLength(0));
+});
+
+it('says that a balance is old after a look at a period that could not load', async () => {
+  const page = `/accounts/${idOf('accounts')}`;
+  const { asked, fail, go } = await open(page);
+  fail(`/api/accounts/${uuid}`);
+  fireEvent(window, new Event('visibilitychange'));
+  const notice = await screen.findByText(oldFigures);
+  go(`${page}?range=last-1-year`);
+  await screen.findByText('This period could not load');
+  expect(screen.getByText(oldFigures)).toBeTruthy();
+  fail(null);
+  asked.length = 0;
+  const box = within(notice.parentElement as HTMLElement);
+  fireEvent.click(box.getByRole('button', { name: 'Try again' }));
+  await waitFor(() => expect(screen.queryByText(oldFigures)).toBeNull());
+  expect(asked, 'only the balance was old').toEqual([page.replace('/accounts', '/api/accounts')]);
+});
+
+it('says that a month is old once one of its days is open too', async () => {
+  const { fail, hold, release } = await open('/calendar?view=month');
+  fail('/api/calendar/month');
+  fireEvent(window, new Event('visibilitychange'));
+  await screen.findByText(oldFigures);
+  fail(null);
+  hold('/api/calendar/month');
+  fireEvent.click(document.querySelector('[data-date]') as HTMLElement);
+  await screen.findByRole('dialog');
+  expect(screen.getByText(oldFigures)).toBeTruthy();
+  release();
+  await waitFor(() => expect(screen.queryByText(oldFigures)).toBeNull());
 });

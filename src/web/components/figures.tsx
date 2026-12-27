@@ -1,3 +1,4 @@
+import { notifyManager, useQueryClient } from '@tanstack/react-query';
 import { cn } from 'cn';
 import { TriangleAlert } from 'lucide-react';
 import {
@@ -10,8 +11,10 @@ import {
   useId,
   useRef,
   useState,
+  useSyncExternalStore,
 } from 'react';
 import { useKeptFocus } from '@/web/features/accounts/use-kept-focus';
+import { refreshOf, tryAgain } from '@/web/lib/failed-refreshes';
 import { ErrorState, LoadingState } from './states';
 import { Button } from './ui/button';
 
@@ -20,15 +23,9 @@ export interface Asked {
   data: unknown;
   isError: boolean;
   error?: Error | null;
-  isFetching?: boolean;
   isPlaceholderData?: boolean;
-  isFetchNextPageError?: boolean;
   refetch: (options?: { cancelRefetch?: boolean }) => unknown;
 }
-
-/** A next page that could not load says nothing about those that are here. The table tells of that one. */
-const isOld = ({ data, isError, isFetchNextPageError }: Asked) =>
-  isError && data !== undefined && !isFetchNextPageError;
 
 interface Failure {
   isTrying: boolean;
@@ -99,23 +96,26 @@ export function RefreshNotices({ children }: { children: ReactNode }) {
  * Has the page around it say so while the figures of these queries are from before, as they could not be
  * refreshed. It draws nothing itself.
  */
-export function FailedRefresh({ of }: { of: readonly Asked[] }) {
+export function FailedRefresh({ of }: { of: readonly Pick<Asked, 'refetch'>[] }) {
   const report = useContext(Frame);
   const id = useId();
-  const old = of.filter(isOld);
-  const latest = useRef(old);
-  latest.current = old;
-  const hasFailed = old.length > 0;
-  const isTrying = old.some(({ isFetching }) => isFetching);
+  const cache = useQueryClient().getQueryCache();
+  const all = of.map(({ refetch }) => refetch);
+  const latest = useRef(all);
+  latest.current = all;
+  const subscribe = useCallback(
+    (onChange: () => void) => cache.subscribe(notifyManager.batchCalls(onChange)),
+    [cache],
+  );
+  const standing = useSyncExternalStore(subscribe, () => refreshOf(cache, all));
   useEffect(() => {
-    if (!hasFailed) return;
-    // Two cards can have the same query, and the second must not stop what the first began.
-    const retry = () => {
-      for (const { refetch } of latest.current) void refetch({ cancelRefetch: false });
-    };
-    report(id, { isTrying, retry });
+    if (standing === 'fine') return;
+    report(id, {
+      isTrying: standing === 'trying',
+      retry: () => tryAgain(cache, latest.current),
+    });
     return () => report(id, null);
-  }, [report, id, hasFailed, isTrying]);
+  }, [report, id, cache, standing]);
   return null;
 }
 

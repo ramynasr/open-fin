@@ -5,6 +5,7 @@ import { z } from 'zod';
 import type { AppType } from '@/server/app';
 import { dataReplaced } from '@/shared/data';
 import { fetchData, mayBeOld } from './data-version';
+import { noteRefreshes } from './failed-refreshes';
 
 /** Typed client for every endpoint. Send requests with `send(api.health.$get())`. */
 export const { api } = hc<AppType>('/', { fetch: fetchData });
@@ -98,8 +99,8 @@ async function readBody(response: AnyResponse): Promise<unknown> {
  * Repeats a failed read up to three times, unless the server refused it and would do so again.
  * The server is often this same machine, so requests are sent even when the browser is offline.
  */
-export const createQueryClient = () =>
-  new QueryClient({
+export function createQueryClient() {
+  const client = new QueryClient({
     defaultOptions: {
       queries: {
         networkMode: 'always',
@@ -113,3 +114,6 @@ export const createQueryClient = () =>
       mutations: { networkMode: 'always' },
     },
   });
+  noteRefreshes(client.getQueryCache());
+  return client;
+}

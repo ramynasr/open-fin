@@ -6,7 +6,7 @@ import { addDays, addMonths, today } from '../src/shared/dates';
 import { formatMoney } from '../src/shared/money';
 import type { Reference } from '../src/shared/reference';
 import { holdFades, letGo } from './fade';
-import { changeDatabase, withDatabase } from './register';
+import { changeDatabase, register, withDatabase } from './register';
 import { expect, test } from './test';
 
 const row = (page: Page, name: string) =>
@@ -545,4 +545,92 @@ test('a dialog that fades out leaves the focus to what was opened meanwhile', as
     await expect(dialog).toHaveCount(0);
     await expect(actions).toBeFocused();
   }
+});
+
+test('figures and rows that could not be refreshed stay, and say so until all of them are new', async ({
+  page,
+  consoleErrors,
+  freshApp: { url, databasePath },
+}) => {
+  const id = withDatabase(
+    databasePath,
+    (db) =>
+      db.query.accounts
+        .findMany()
+        .sync()
+        .find(({ name }) => name === 'Everyday Chequing')?.id,
+  );
+  let isBroken = false;
+  let refused = 0;
+  for (const asked of [`**/api/accounts/${id}?*`, '**/api/transactions?*', '**/totals?*']) {
+    await page.route(asked, (route) => {
+      if (!isBroken) return route.continue();
+      refused += 1;
+      const error = { code: 'validation', message: 'Refused by the test' };
+      return route.fulfill({ status: 400, json: { error } });
+    });
+  }
+  let nextPages = 0;
+  page.on('requestfinished', (request) => {
+    if (/\/api\/transactions\?.*cursor=/.test(request.url())) nextPages += 1;
+  });
+  const balanceNow = () =>
+    formatMoney(
+      withDatabase(databasePath, (db) => accountBalance(db, id as string, today())) as number,
+      'CAD',
+    );
+  await page.goto(`${url}/accounts/${id}`);
+  const balance = page.getByRole('region', { name: 'Balance', exact: true });
+  const before = balanceNow();
+  await expect(balance).toContainText(before);
+  const rows = register(page).locator('tr[data-row]');
+  await expect(rows.first()).toBeVisible();
+  const added = rows.filter({ hasText: 'Lighthouse Kiosk' });
+  /** In the frame of the table, or the page where the table has none. */
+  const scrollRows = (to: 'start' | 'end') =>
+    rows.first().evaluate((row, to) => {
+      let box: Element | null = row.parentElement;
+      while (box && !/auto|scroll/.test(getComputedStyle(box).overflowY)) box = box.parentElement;
+      const frame = box ?? document.documentElement;
+      frame.scrollTo(0, to === 'end' ? frame.scrollHeight : 0);
+    }, to);
+  const notice = page.getByText(
+    'These figures could not be refreshed, so they may be out of date.',
+  );
+
+  // A change from elsewhere, which the page learns of when the owner comes back to it.
+  const response = await page.request.post(`${url}/api/transactions`, {
+    data: { accountId: id, date: today(), amount: -45_00, payeeName: 'Lighthouse Kiosk' },
+  });
+  expect(response.ok()).toBe(true);
+  await expect(notice).toHaveCount(0);
+  isBroken = true;
+  await page.evaluate(() =>
+    document.dispatchEvent(new Event('visibilitychange', { bubbles: true })),
+  );
+  await expect(notice).toBeVisible();
+  await expect(balance).toContainText(before);
+  await expect(rows.first()).toBeVisible();
+  expect(await overflowOf(page)).toBe(0);
+
+  // The figures stay old, although the next rows load.
+  await expect.poll(() => refused).toBeGreaterThanOrEqual(3);
+  isBroken = false;
+  await scrollRows('end');
+  await expect.poll(() => nextPages).toBeGreaterThan(0);
+  await expect(notice).toHaveCount(1);
+
+  const again = page.getByRole('button', { name: 'Try again' });
+  await again.focus();
+  await page.keyboard.press('Enter');
+  await expect(notice).toHaveCount(0);
+  await expect(again).toHaveCount(0);
+  await expect(page.getByRole('main')).toBeFocused();
+  await expect(balance).toContainText(balanceNow());
+  expect(balanceNow()).not.toBe(before);
+  await scrollRows('start');
+  await expect(added).toBeVisible();
+  expect(consoleErrors.splice(0)).toEqual(
+    Array(refused).fill(expect.stringContaining('a status of 400')),
+  );
 });

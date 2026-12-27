@@ -79,7 +79,9 @@ function List({ answer }: { answer: () => Promise<string> }) {
       <button type="button" onClick={() => void list.fetchNextPage()}>
         More
       </button>
-      {list.isFetchNextPageError && 'No more rows'}
+      <p>{list.data?.pages.join(', ')}</p>
+      {list.isFetchingNextPage && <p>More rows are on their way</p>}
+      {list.isFetchNextPageError && <p>No more rows</p>}
     </>
   );
 }
@@ -217,4 +219,59 @@ it('leaves a next page that could not load to the list', async () => {
   fireEvent.click(screen.getByText('More'));
   await screen.findByText('No more rows');
   expect(screen.queryByText(oldText)).toBeNull();
+  // That one failed is still known while all of them are asked for again.
+  let arrive: (text: string) => void = () => {};
+  answer.mockReturnValueOnce(
+    new Promise((resolve) => {
+      arrive = resolve;
+    }),
+  );
+  const refreshed = client.invalidateQueries();
+  await waitFor(() => expect(answer).toHaveBeenCalledTimes(3));
+  expect(screen.queryByText(oldText)).toBeNull();
+  arrive('new rows');
+  await refreshed;
+  await screen.findByText('new rows');
+  expect(screen.queryByText(oldText)).toBeNull();
+});
+
+it.each([
+  { more: 'loads', next: () => Promise.resolve('more'), seen: 'old, more' },
+  { more: 'fails', next: () => Promise.reject(refused()), seen: 'No more rows' },
+  {
+    more: 'is still loading',
+    next: () => new Promise<string>(() => {}),
+    seen: 'More rows are on their way',
+  },
+])('keeps saying that a list is old when a next page $more', async ({ next, seen }) => {
+  const answer = vi.fn(async () => 'old');
+  open(<List answer={answer} />);
+  await screen.findByText('old');
+  answer.mockRejectedValueOnce(refused());
+  await client.invalidateQueries();
+  await screen.findByText(oldText);
+  answer.mockImplementationOnce(next);
+  fireEvent.click(screen.getByText('More'));
+  await screen.findByText(seen);
+  expect(screen.getByText(oldText)).toBeTruthy();
+  const button = tryAgain() as HTMLButtonElement;
+  expect(button.disabled || button.ariaDisabled === 'true', 'it can be pressed').toBe(false);
+
+  answer.mockResolvedValue('new');
+  fireEvent.click(button);
+  await waitFor(() => expect(screen.queryByText(oldText)).toBeNull());
+  await waitFor(() => expect(screen.queryByText(/old/)).toBeNull());
+  expect(screen.getByText(/^new(, new)?$/), 'all of the rows are new').toBeTruthy();
+});
+
+it('still says so after an edit that shows at once', async () => {
+  const answer = vi.fn(async () => '12.50');
+  open(<Page answer={answer} />);
+  await screen.findByText('12.50');
+  answer.mockRejectedValueOnce(refused());
+  await client.invalidateQueries();
+  await screen.findByText(oldText);
+  client.setQueryData(['figures', 'May'], '15.00');
+  await screen.findByText('15.00');
+  expect(screen.getByText(oldText)).toBeTruthy();
 });

@@ -489,8 +489,10 @@ it('asks again for totals that could not load', async () => {
   const again = await within(totals).findByRole('button', { name: 'Try again' });
   expect(totals.textContent).toContain('The totals could not load');
   isBroken = false;
+  again.focus();
   fireEvent.click(again);
   await waitFor(() => expect(totals.textContent).toBe('0 transactions'));
+  expect(document.activeElement, 'the button that had it is gone').toBe(totals);
 });
 
 it('shows cards on a phone, with a choice of order', async () => {

@@ -7,6 +7,7 @@ import {
 import { useEffect, useRef } from 'react';
 import { type CalendarMonth, defaultSpan } from '@/shared/calendar';
 import { ApiError, api, send } from '@/web/lib/api';
+import { copyRefresh } from '@/web/lib/failed-refreshes';
 import { featureQuery } from '@/web/lib/invalidation';
 import type { CalendarSearch } from './calendar-search';
 
@@ -57,8 +58,11 @@ export const useProjection = (search: CalendarSearch) => useAnswer(projectionOpt
 export const useCalendarMonth = (search: CalendarSearch) => useAnswer(monthOptions(search));
 
 /** Keeps the answer for "this month" under its name too, so that naming the month loads nothing. */
-export function useNamedMonth({ account }: CalendarSearch) {
+export function useNamedMonth(search: CalendarSearch) {
   const client = useQueryClient();
-  return (data: CalendarMonth) =>
-    client.setQueryData(monthOptions({ month: data.month, account }).queryKey, data);
+  return (data: CalendarMonth) => {
+    const { queryKey } = monthOptions({ month: data.month, account: search.account });
+    client.setQueryData(queryKey, data);
+    copyRefresh(client, monthOptions(search).queryKey, queryKey);
+  };
 }
