@@ -1,9 +1,13 @@
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { eq } from 'drizzle-orm';
+import { and, eq } from 'drizzle-orm';
 import { beforeEach, describe, expect, it, onTestFinished } from 'vitest';
-import { accounts, transactions } from '../../../db/schema/index.ts';
+import {
+  accounts,
+  accountBalanceAnchors as anchors,
+  transactions,
+} from '../../../db/schema/index.ts';
 import type { ImportBatch, ImportPreview } from '../../../shared/imports.ts';
 import { addAccount, testApp } from '../../lib/testing.ts';
 import { scanFolder } from './folder.ts';
@@ -235,6 +239,119 @@ describe('a file whose amounts name their currency', () => {
     expect(amountsIn(dollars)).toEqual([-500]);
     expect(amountsIn(other).toSorted((a, b) => a - b)).toEqual([-2000, -600, -475, 3000]);
   });
+
+  describe('and has a running balance', () => {
+    const file = (rows: [day: number, amount: string, balance: string][]) =>
+      `Date,Description,Amount,Balance\n${rows.map(([day, ...cells], i) => `2026-03-0${day},SHOP ${'ABCDEFG'[i]},${cells.join()}\n`).join('')}`;
+    const balancesOf = (id: string) =>
+      db
+        .select({ date: anchors.date, balance: anchors.balance })
+        .from(anchors)
+        .where(and(eq(anchors.accountId, id), eq(anchors.source, 'import')))
+        .all();
+
+    it.each<[string, Parameters<typeof file>[0], { date: string; balance: number }[]]>([
+      [
+        'a marked row in the middle',
+        [
+          [2, '-5.00', '95.00'],
+          [3, '-C$5.00', '90.00'],
+          [4, '-10.00', '80.00'],
+        ],
+        [{ date: '2026-03-04', balance: 8000 }],
+      ],
+      [
+        'the newest row marked, on the day of the one before',
+        [
+          [2, '-5.00', '95.00'],
+          [3, '-C$5.00', '90.00'],
+          [4, '-20.00', '70.00'],
+          [5, '30.00', '100.00'],
+          [5, '-C$1.00', '99.00'],
+        ],
+        [{ date: '2026-03-05', balance: 9900 }],
+      ],
+      [
+        'marks at the balances only, and none after the newest row',
+        [
+          [2, '-5.00', 'C$95.00'],
+          [3, '5.00', 'C$100.00'],
+          [4, '-1.00', ''],
+        ],
+        [],
+      ],
+      [
+        'a balance of a marked row that is wrong',
+        [
+          [2, '-5.00', '95.00'],
+          [3, '-5.00', '90.00'],
+          [4, '-C$20.00', '71.00'],
+          [5, '30.00', '100.00'],
+        ],
+        [],
+      ],
+    ])('that all rows of one account share: %s', async (_, rows, balances) => {
+      const saved = async (text: string, account: string) => {
+        const preview = await upload(text, account);
+        expect(preview.routes.every((route) => route.accountId === account)).toBe(true);
+        const asked = openIn(preview);
+        await commit(preview.id);
+        return { asked, disagrees: preview.balanceDisagrees, balances: balancesOf(account) };
+      };
+      const marked = await saved(file(rows), accountId);
+      expect(marked.balances).toEqual(balances);
+      // Just as without the marks.
+      expect(marked).toEqual(await saved(file(rows).replaceAll('C$', ''), other));
+    });
+
+    it.each([
+      ['in the middle', ['-5.00,95.00', '-US$5.00,90.00', '-10.00,80.00', '30.00,110.00'], 11_000],
+      ['at the end', ['-5.00,95.00', '-10.00,85.00', '-US$5.00,80.00'], 8500],
+      [
+        'at another rate',
+        ['-5.00,95.00', '-US$5.00,88.20', '-10.00,78.20', '30.00,108.20'],
+        10_820,
+      ],
+    ])('that runs on past a row of another account: %s', async (_, lines, balance) => {
+      const rows = lines.map((line, i): [number, string, string] => {
+        const [amount = '', after = ''] = line.split(',');
+        return [i + 2, amount, after];
+      });
+      const { id, balanceDisagrees } = await upload(file(rows));
+      expect(balanceDisagrees).toBe(false);
+      await setUp(id, {
+        routes: [
+          { key: '', currency: null, accountId },
+          { key: '', currency: 'USD', accountId: null },
+        ],
+      });
+      await commit(id);
+      expect(balancesOf(accountId)).toMatchObject([{ balance }]);
+    });
+  });
+
+  it.each([
+    ['Canadian ones first', ['-C$5.00', '-US$6.00', '-C$7.00']],
+    ['US dollars first', ['-US$6.00', '-C$5.00', '-C$7.00']],
+  ])(
+    'keeps the account it is uploaded for when every amount has a mark: %s',
+    async (_, amounts) => {
+      const { id, routes, blockers } = await upload(mixed(...amounts));
+      expect(routes).toHaveLength(2);
+      expect(routes).toContainEqual({ key: '', name: null, currency: 'CAD', rows: 2, accountId });
+      expect(routes).toContainEqual({ key: '', name: null, currency: 'USD', rows: 1 });
+      expect(openIn({ blockers })).toContain('account missing');
+      const dollars = addAccount(db, { name: 'Dollars', currency: 'USD' }).id;
+      await setUp(id, {
+        routes: [
+          { key: '', currency: 'CAD', accountId },
+          { key: '', currency: 'USD', accountId: dollars },
+        ],
+      });
+      expect(await commit(id)).toMatchObject({ counts: { added: 3 } });
+      expect([amountsIn(accountId), amountsIn(dollars)]).toEqual([[-500, -700], [-600]]);
+    },
+  );
 
   it('leaves a row that cannot be read with those that have none', async () => {
     const { routes } = await upload(mixed('-US$5.00', 'x', '-$4.75'));

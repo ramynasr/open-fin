@@ -73,3 +73,19 @@ export interface ParsedSource {
   hasInvestments: boolean;
   balanceDisagrees: boolean;
 }
+
+/**
+ * An amount that cannot be read leaves the currency open. It is then the one of the other rows. Marks at
+ * amounts are about their own rows, so with those alone a row that can be read and has none stays open,
+ * and the others with it.
+ */
+export function mainCurrencies(rows: ParsedRow[]): Map<string, string> {
+  return new Map(
+    [...Map.groupBy(rows, ({ accountKey }) => accountKey)].flatMap(([key, own]) => {
+      const named = own.filter(({ currency }) => currency);
+      const isOpen = own.some(({ currency, amount }) => !currency && amount !== null);
+      const main = named.find(({ isMarked }) => !isMarked) ?? (isOpen ? undefined : named[0]);
+      return main?.currency ? [[key, main.currency]] : [];
+    }),
+  );
+}

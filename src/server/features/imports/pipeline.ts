@@ -40,7 +40,7 @@ import { routeKey } from './keys.ts';
 import { loadKnown } from './known.ts';
 import { categoryFinder, cleanPayee, payeeFinder, splitPath } from './names.ts';
 import { ownSource } from './own.ts';
-import type { Counted, OwnDetails, ParsedSource } from './parsed.ts';
+import { type Counted, mainCurrencies, type OwnDetails, type ParsedSource } from './parsed.ts';
 
 /*
  * What happens to rows from a file or a sync, whatever they came from: `prepare` turns them into
@@ -160,6 +160,40 @@ type Prepared = Pick<
   'routes' | 'rows' | 'categories' | 'balances' | 'periods' | 'slowRuleIds'
 >;
 
+/** Finds the routes of a source, and the one that an account in it has. */
+export function sortRows(
+  db: Db,
+  { rows, balances }: Pick<ParsedSource, 'rows' | 'balances'>,
+  {
+    routes: chosen,
+    startAccountId,
+    suggestedAccountId,
+  }: Pick<PreviewState, 'routes' | 'startAccountId' | 'suggestedAccountId'>,
+) {
+  const currencyOf = mainCurrencies(rows);
+  const nameOf = ({ accountKey, currency }: FileAccount) =>
+    JSON.stringify([accountKey, currency ?? currencyOf.get(accountKey) ?? null]);
+  const found = new Map<string, Pick<ImportRoute, 'name' | 'rows'>>();
+  for (const row of rows) {
+    const { name = null, rows = 0 } = found.get(nameOf(row)) ?? {};
+    const own = name ?? row.accountName?.slice(0, 80).toWellFormed() ?? null;
+    found.set(nameOf(row), { name: own, rows: rows + 1 });
+  }
+  for (const balance of balances) {
+    if (!found.has(nameOf(balance))) found.set(nameOf(balance), { name: null, rows: 0 });
+  }
+  const routes = findRoutes(db, found, chosen, {
+    ...{ startAccountId, suggestedAccountId },
+    isOwn: rows.some(({ own }) => own),
+    // Only marks at amounts tell its rows apart.
+    isUndivided: rows.every(({ currency, isMarked }) => !currency || isMarked),
+  });
+  const byName = new Map(
+    routes.map((route) => [JSON.stringify([route.key, route.currency]), route]),
+  );
+  return { routes, routeOf: (account: FileAccount) => byName.get(nameOf(account)) };
+}
+
 /**
  * Finds the account of each row, suggests payees and categories, and lets the listeners of
  * `import.normalise` change the drafts. Rows of accounts nobody chose yet are left for later.
@@ -167,33 +201,12 @@ type Prepared = Pick<
 export async function prepare(
   db: Db,
   source: ParsedSource,
-  {
-    routes: chosen,
-    choices,
-    startAccountId,
-    suggestedAccountId,
-  }: Pick<PreviewState, 'routes' | 'choices' | 'startAccountId' | 'suggestedAccountId'>,
+  state: Pick<PreviewState, 'routes' | 'choices' | 'startAccountId' | 'suggestedAccountId'>,
 ): Promise<Prepared> {
-  const currencyOf = mainCurrencies(source);
+  const { choices } = state;
   const isOwn = source.rows.some(({ own }) => own);
-  const nameOf = (row: { accountKey: string; currency: string | null }) =>
-    JSON.stringify([row.accountKey, row.currency ?? currencyOf.get(row.accountKey) ?? null]);
-  const found = new Map<string, Pick<ImportRoute, 'name' | 'rows'>>();
-  for (const row of source.rows) {
-    const { name = null, rows = 0 } = found.get(nameOf(row)) ?? {};
-    const own = name ?? row.accountName?.slice(0, 80).toWellFormed() ?? null;
-    found.set(nameOf(row), { name: own, rows: rows + 1 });
-  }
-  for (const balance of source.balances) {
-    if (!found.has(nameOf(balance))) found.set(nameOf(balance), { name: null, rows: 0 });
-  }
-  const routes = new Map(
-    findRoutes(db, found, chosen, { startAccountId, suggestedAccountId }, isOwn).map((route) => [
-      JSON.stringify([route.key, route.currency]),
-      route,
-    ]),
-  );
-  const accountOf = (row: Parameters<typeof nameOf>[0]) => routes.get(nameOf(row))?.accountId;
+  const { routes, routeOf } = sortRows(db, source, state);
+  const accountOf = (account: FileAccount) => routeOf(account)?.accountId;
 
   const findPayee = payeeFinder(db, { isExact: isOwn });
   const suggestions = new Map<string, string | null>();
@@ -306,7 +319,7 @@ export async function prepare(
     if (usual) Object.assign(draft, { categoryId: usual, categorySource: 'import' });
   }
   return {
-    routes: [...routes.values()],
+    routes,
     ...{ rows, slowRuleIds },
     categories: [...paths.values()],
     balances: source.balances.flatMap(({ accountKey, currency, date, ...rest }) => {
@@ -325,22 +338,6 @@ export async function prepare(
 const isNoCategory = (path: string) => /^(?:none|-|uncategori[sz]ed)$/i.test(path);
 
 /**
- * An amount that cannot be read leaves the currency open. It is then the one of the other rows. Marks at
- * amounts are about their own rows, so with those alone a row that can be read and has none stays open,
- * and the others with it.
- */
-function mainCurrencies({ rows }: ParsedSource): Map<string, string> {
-  return new Map(
-    [...Map.groupBy(rows, ({ accountKey }) => accountKey)].flatMap(([key, own]) => {
-      const named = own.filter(({ currency }) => currency);
-      const isOpen = own.some(({ currency, amount }) => !currency && amount !== null);
-      const main = named.find(({ isMarked }) => !isMarked) ?? (isOpen ? undefined : named[0]);
-      return main?.currency ? [[key, main.currency]] : [];
-    }),
-  );
-}
-
-/**
  * The account of each number: the one that the owner chose, or else the one that had it before. When
  * two had it, only the owner can say which one it is. A number that is new here is another account
  * until the owner says otherwise. Where the file names none, the last one like it is a suggestion.
@@ -352,19 +349,18 @@ function findRoutes(
   {
     startAccountId,
     suggestedAccountId,
-  }: Pick<PreviewState, 'startAccountId' | 'suggestedAccountId'>,
-  isOwn: boolean,
+    isOwn,
+    isUndivided,
+  }: Pick<PreviewState, 'startAccountId' | 'suggestedAccountId'> &
+    Record<'isOwn' | 'isUndivided', boolean>,
 ): ImportRoute[] {
   const known = db.select().from(accounts).all();
   const inFile = [...found].map(([text, { name }]) => {
     const [key, currency] = JSON.parse(text) as [string, string | null];
     return { key, currency, name: nameKey(name ?? '') };
   });
-  // Rows without a currency beside others of the same number are those without a mark at their amount.
   const isOne =
-    inFile.length === 1 ||
-    (new Set(inFile.map(({ key }) => key)).size === 1 &&
-      inFile.some(({ currency }) => currency === null));
+    inFile.length === 1 || (isUndivided && new Set(inFile.map(({ key }) => key)).size === 1);
   /**
    * The app's own export from another database: there the accounts have other ids, and one with the
    * same name and currency is the same one. Two in the file with one name are not, nor is one here

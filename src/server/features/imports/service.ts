@@ -60,7 +60,7 @@ import {
 import { askAboutBank, isReadAs, readOfxAsBank } from './banks.ts';
 import { accountNames, clean, columnsOf } from './columns.ts';
 import type { BatchChanges } from './commit.ts';
-import { isBlank, readCsv, readTable } from './csv.ts';
+import { type FindRoutes, isBlank, readCsv, readTable } from './csv.ts';
 import { decode } from './decode.ts';
 import { detectCsv } from './detect.ts';
 import { type Examined, examine, isAboutLeftOut, type Kinds } from './examine.ts';
@@ -77,6 +77,7 @@ import {
   type ReviewedRow,
   review,
   routeOf,
+  sortRows,
   summarise,
   viewRow,
 } from './pipeline.ts';
@@ -250,6 +251,7 @@ function readFile(
   content: string,
   mapping: ImportMapping,
   bank: PreviewState['bank'],
+  findRoutes: FindRoutes,
 ): {
   source: ParsedSource;
   /** Of a CSV file. */
@@ -276,7 +278,7 @@ function readFile(
     ...names.flatMap((name, index) => (accountNames.test(clean(name)) ? index : [])),
     ...(bank?.mapping.format === 'csv' ? bank.mapping.accountKey : []),
   ];
-  const reading = readCsv(table, mapping, accountColumns);
+  const reading = readCsv(table, mapping, accountColumns, findRoutes);
   return {
     source: reading.source,
     fileLines: countLines(table),
@@ -295,7 +297,8 @@ async function fill(
 ): Promise<PreviewState> {
   const { content, mapping } = state;
   if (content === null || !mapping) return state;
-  const { source, fileLines, look } = readFile(content, mapping, state.bank);
+  const findRoutes: FindRoutes = (rows) => sortRows(db, { rows, balances: [] }, state).routeOf;
+  const { source, fileLines, look } = readFile(content, mapping, state.bank, findRoutes);
   const next = { ...state, ...facts(source), ...(await prepare(db, source, state)) };
   const accounts = readAccounts(db, next);
   const isWanted = ({ account }: ImportQuestion) =>

@@ -1014,6 +1014,8 @@ is the currency of the row, as one from a column is, so it only goes to an accou
 that of its account in the same way. A mark is about its own row alone: the rows of the account that have
 none stay without a currency, go where they would without it, and have a route of their own
 (`mainCurrencies`). A row whose column, amount and balance do not name the same one cannot be read.
+Marks alone never split a running balance: all rows that go to one account are followed together, as
+without marks, and only a row that goes to another account is passed over (`followAccounts` in `csv.ts`).
 
 The reasons are `missing` and `several` for columns, `unproven` when nothing in the file can check it,
 `contradicted` when the file also says otherwise, `reversal` for single rows that go against their

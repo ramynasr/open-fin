@@ -4,12 +4,13 @@ import {
   type Delimiter,
   dateOrders,
   type FileAccount,
+  type ImportRoute,
   maxFileRows,
 } from '../../../shared/imports.ts';
 import { foldText } from '../../../shared/names.ts';
 import { refuseFile } from './decode.ts';
 import { hideNumber, keyShower } from './keys.ts';
-import type { ParsedBalance, ParsedRow, ParsedSource } from './parsed.ts';
+import { mainCurrencies, type ParsedBalance, type ParsedRow, type ParsedSource } from './parsed.ts';
 import { currenciesIn, isMoneyText, parseAmount, parseDate, readsAsNumber } from './values.ts';
 
 type Cells = string[];
@@ -134,11 +135,23 @@ export interface AccountReading extends FileAccount {
   run: Run | null;
 }
 
+/** Finds where the rows of an account in the file go, once those are read. */
+export type FindRoutes = (
+  rows: ParsedRow[],
+) => (account: FileAccount) => Pick<ImportRoute, 'currency' | 'accountId'> | undefined;
+
+/** Until somebody says so, marks at amounts are no sign of another account. */
+const undivided: FindRoutes = (rows) => {
+  const main = mainCurrencies(rows);
+  return ({ accountKey }) => ({ currency: main.get(accountKey) ?? null });
+};
+
 /** `accountColumns` are known to hold numbers of accounts, also when the mapping says otherwise. */
 export function readCsv(
   table: Cells[],
   mapping: CsvMapping,
   accountColumns: number[] = [],
+  findRoutes: FindRoutes = undivided,
 ): CsvReading {
   const { currency, status, category, tags, notes, externalId, checkNumber } = mapping;
   const rows: ParsedRow[] = [];
@@ -227,7 +240,7 @@ export function readCsv(
   }
   if (rows.length > maxFileRows) refuseLong();
   const name = mapping.hasHeader ? (table[mapping.skipRows]?.[mapping.balance ?? -1] ?? '') : '';
-  const followed = followAccounts(rows, running, mapping, isAvailable(name));
+  const followed = followAccounts(rows, running, mapping, isAvailable(name), findRoutes);
   return {
     source: {
       rows,
@@ -566,10 +579,23 @@ function followAccounts(
   running: (number | null)[],
   { amount, balance, currency: currencyColumn }: CsvMapping,
   isAvailable: boolean,
+  findRoutes: FindRoutes,
 ): (AccountReading & { closing: ParsedBalance | undefined })[] {
   const currencies = amount?.kind === 'perCurrency' ? Object.keys(amount.columns) : [];
+  // Where only marks name a currency, one balance runs through all rows of a number. Those that go to
+  // the same account as the rows without a mark are read as one with them.
+  const isMixed =
+    currencyColumn === null && currencies.length === 0 && rows.some(({ isMarked }) => isMarked);
+  const routeOf = isMixed ? findRoutes(rows) : null;
+  const currencyOf = ({ accountKey, currency }: ParsedRow) => {
+    const main = routeOf?.({ accountKey, currency: null });
+    const isMain = main && routeOf?.({ accountKey, currency })?.accountId === main.accountId;
+    return isMain ? main.currency : currency;
+  };
   const accounts = new Map<string, FileAccount & { places: number[]; posted: number[] }>();
-  for (const [place, { accountKey, currency: own, pending }] of rows.entries()) {
+  for (const [place, row] of rows.entries()) {
+    const { accountKey, pending } = row;
+    const own = currencyOf(row);
     // An amount that cannot be read has no currency here, and could be in any of the columns.
     const isStray = own === null && currencies.length > 0;
     for (const currency of isStray ? currencies : [own]) {
@@ -580,15 +606,14 @@ function followAccounts(
       if (!pending) account.posted.push(place);
     }
   }
-  // Where only marks name a currency, a row with another one stands among those that the balance runs
-  // through. It counts there as one that cannot be read, or the step over it would look wrong.
-  const all =
-    currencyColumn === null && currencies.length === 0
-      ? Map.groupBy(
-          rows.flatMap(({ pending }, place) => (pending ? [] : place)),
-          (place) => rows[place]?.accountKey,
-        )
-      : null;
+  // A row of another account stands among those that the balance runs through. It counts there as one
+  // that cannot be read, or the step over it would look wrong.
+  const all = isMixed
+    ? Map.groupBy(
+        rows.flatMap(({ pending }, place) => (pending ? [] : place)),
+        (place) => rows[place]?.accountKey,
+      )
+    : null;
   return [...accounts.values()].map(({ posted, ...account }) => {
     if (balance === null) return { ...account, run: null, closing: undefined };
     const steps = all?.get(account.accountKey) ?? posted;
@@ -612,7 +637,7 @@ function followAccounts(
       const row = newest === 'last' ? own.at(-1) : own[0];
       // The balance of an older row is not the latest one when the newest row cannot be read.
       if (!row?.date || !lastDay || row.amount === null || row.balance === null) return null;
-      const { accountKey, currency } = row;
+      const { accountKey, currency } = account;
       // A balance that goes down with money in says what is owed.
       const closing = sign === 1 ? row.balance : -row.balance || 0;
       const found = { accountKey, currency, date: lastDay, balance: closing };

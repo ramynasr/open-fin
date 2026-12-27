@@ -329,22 +329,6 @@ describe('reading the rows', () => {
       });
     });
 
-    it('and lets the balance of the other rows run on past it', () => {
-      const lines = (...amounts: string[]) =>
-        amounts.map((amount, i) => `2026-01-0${i + 2},A,${amount}`);
-      const { balances, balanceDisagrees } = read(
-        lines('-5.00,95.00', '-US$5.00,90.00', '-10.00,80.00', '30.00,110.00'),
-        { balance: 3 },
-      );
-      expect(balanceDisagrees).toBe(false);
-      expect(balances).toMatchObject([{ currency: null, date: '2026-01-05', balance: 11_000 }]);
-      const last = read(lines('-5.00,95.00', '-10.00,85.00', '-US$5.00,80.00'), { balance: 3 });
-      expect(last).toMatchObject({
-        balanceDisagrees: false,
-        balances: [{ currency: null, date: '2026-01-03', balance: 8500 }],
-      });
-    });
-
     it('for its own row and no other', () => {
       expect(seen(['2026-01-02,A,US$5.00', '2026-01-03,B,C$6.00', '2026-01-03,C,7.00'])).toEqual([
         ...[
