@@ -132,6 +132,17 @@ function updateRows(client: QueryClient, update: (rows: TransactionRow[]) => Tra
   );
 }
 
+/** Takes the balance out of a row of an account whose balances may have changed. */
+const withoutBalance = (isMoved: (account: string) => boolean) => (row: TransactionRow) =>
+  row.balance !== null && isMoved(row.accountId) ? { ...row, balance: null } : row;
+
+/**
+ * Takes the balances out of the accounts that were changed, until the refresh has the new ones: only the
+ * server can work those out.
+ */
+const hideBalances = (client: QueryClient, isMoved: (account: string) => boolean) =>
+  updateRows(client, (rows) => rows.map(withoutBalance(isMoved)));
+
 interface Save {
   json: TransactionCreate | TransactionUpdate;
   /** Those it is about, when something was looked up for it before. */
@@ -154,10 +165,7 @@ export function useSaveTransaction(id: string | undefined, onError: (error: Erro
       noteUnfinished(client);
       if (id) noteEdit(client, json);
       else noteOutdated(client, () => true);
-      const isMoved = movedBalances(saved, json, id === undefined);
-      showSaved(client, saved, (row) =>
-        row.balance !== null && isMoved(row.accountId) ? { ...row, balance: null } : row,
-      );
+      showSaved(client, saved, withoutBalance(movedBalances(saved, json, id === undefined)));
       if (id && json.categoryId !== undefined) offerRule(saved);
       void refreshAfterEdit(client);
     },
@@ -203,6 +211,9 @@ function movedBalances(
   if (!isNew && json.accountId !== undefined) return () => true;
   // The other side of a transfer follows.
   const links = [transfer, ...parts.map((part) => part.transfer)];
+  // A new date takes a whole split along, and with it the other sides of its other parts. Which accounts
+  // those are in is not in the answer.
+  if (!isNew && json.date !== undefined && links.some((link) => link?.partId)) return () => true;
   const accounts = new Set([accountId, ...links.map((link) => link?.accountId)]);
   return (account) => accounts.has(account);
 }
@@ -370,20 +381,13 @@ interface Deletion {
 export function useDeleteTransaction() {
   const client = useQueryClient();
 
-  /**
-   * Takes the balances out of the accounts that it changes, until the refresh has the new ones: only the
-   * server can work those out.
-   */
-  function hideBalances({ transaction, alsoIds = [] }: Deletion) {
+  /** Hides the balances of the accounts that it changes. */
+  function hideChanged({ transaction, alsoIds = [] }: Deletion) {
     const { accountId, transfer, parts } = transaction;
     const links = [transfer, ...parts.map((part) => part.transfer)];
     const others = links.filter((link) => link && alsoIds.includes(link.transactionId));
     const accounts = new Set([accountId, ...others.map((link) => link?.accountId)]);
-    updateRows(client, (rows) =>
-      rows.map((row) =>
-        row.balance !== null && accounts.has(row.accountId) ? { ...row, balance: null } : row,
-      ),
-    );
+    hideBalances(client, (account) => accounts.has(account));
   }
 
   /** `ids` are those that the deletion removed. Another side can have been deleted before it. */
@@ -391,13 +395,13 @@ export function useDeleteTransaction() {
     const { transaction, alsoIds = [] } = deletion;
     if (alsoIds.length > 0) {
       const { changed, note } = await restoreAll(ids);
-      if (changed > 0) hideBalances(deletion);
+      if (changed > 0) hideChanged(deletion);
       return note;
     }
     const param = { id: transaction.id };
     try {
       const { unlinked } = await send(api.transactions[':id'].restore.$post({ param }));
-      hideBalances(deletion);
+      hideChanged(deletion);
       return (
         unlinked &&
         `${nameOf(transaction)} is back, but no longer linked to its transfer: one of its sides has changed since.`
@@ -432,7 +436,7 @@ export function useDeleteTransaction() {
       }
       const gone = new Set([transaction.id, ...alsoIds]);
       updateRows(client, (rows) => rows.filter(({ id }) => !gone.has(id)));
-      hideBalances(deletion);
+      hideChanged(deletion);
       void refresh(client);
     },
   });
@@ -545,6 +549,14 @@ export const deletionCheckQuery = (target: BulkTarget) =>
 /** Deletes the selected rows and offers to bring them back; see `useBulkChange`. */
 export function useBulkDelete() {
   const client = useQueryClient();
+  // The answers do not say which accounts the rows are in.
+  const hideAll = () => hideBalances(client, () => true);
+
+  async function restore(ids: string[]) {
+    const { changed, note } = await restoreAll(ids);
+    if (changed > 0) hideAll();
+    return note;
+  }
 
   return useMutation({
     mutationFn: ({ target }: BulkCallbacks & { target: BulkTarget }) =>
@@ -555,13 +567,11 @@ export function useBulkDelete() {
         toast(`${countRows(ids.length)} deleted`, {
           description: describeAfter(ids.length === 1, describeLeftSides(transferSides)),
           duration: undoTime,
-          action: {
-            label: 'Undo',
-            onClick: () => void undo(client, async () => (await restoreAll(ids)).note),
-          },
+          action: { label: 'Undo', onClick: () => void undo(client, () => restore(ids)) },
         });
         const gone = new Set(ids);
         updateRows(client, (rows) => rows.filter(({ id }) => !gone.has(id)));
+        hideAll();
       }
       onSaved?.();
       await refresh(client);

@@ -929,6 +929,31 @@ test('a balance that a delete or its undo made wrong is gone until the new one i
   await expect(row(page, second)).toContainText('$980.00');
 });
 
+test('a balance that a delete in bulk or its undo made wrong is gone until the new one is there', async ({
+  page,
+  app,
+}) => {
+  test.skip(isPhone(), 'cards have no balance');
+  const { first, second, holdRows } = await openBalances(page, app.databasePath, 'Sorrel');
+  let release = holdRows();
+  await row(page, first).getByRole('checkbox').click();
+  await page.getByRole('button', { name: 'More', exact: true }).click();
+  await page.getByRole('menuitem', { name: 'Delete' }).click();
+  await expect(row(page, first)).toHaveCount(0);
+  await expect(row(page, second)).toContainText('-$10.00');
+  await expect(row(page, second)).not.toContainText('$980.00');
+  release();
+  await expect(row(page, second)).toContainText('$990.00');
+
+  release = holdRows();
+  await page.getByRole('button', { name: 'Undo' }).click();
+  await expect(row(page, second)).not.toContainText('$990.00');
+  await expect(row(page, second)).toContainText('-$10.00');
+  release();
+  await expect(row(page, first)).toContainText('$990.00');
+  await expect(row(page, second)).toContainText('$980.00');
+});
+
 /** How light a strip of the screen is, from 0 to 255. */
 const lightness = async (
   page: Page,

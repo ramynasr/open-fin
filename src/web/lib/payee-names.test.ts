@@ -39,6 +39,17 @@ it('gives the first of two with one name', () => {
   expect(payeeNamed([one, other], 'ROPE')).toBe(one);
 });
 
+it('finds a payee that is new or has another name by now', () => {
+  expect(findPayees(payees, 'rope', 50)).toEqual([]);
+  const added = [...payees, payee(9, 'Rope')];
+  expect(findPayees(added, 'rope', 50)).toEqual([added[4]]);
+  expect(payeeNamed(added, 'rope')).toBe(added[4]);
+  const renamed = added.map((one) => (one.name === 'Old Bakery' ? { ...one, name: 'Kiosk' } : one));
+  expect(findPayees(renamed, 'kiosk', 50)).toEqual([renamed[2]]);
+  expect(payeeNamed(renamed, 'kiosk')).toBe(renamed[2]);
+  expect(payeeNamed(renamed, 'Old Bakery')).toBeNull();
+});
+
 it('reads the names of 2,000 payees once, however often it is asked', () => {
   let reads = 0;
   const many = Array.from({ length: 2000 }, (_, index) => ({

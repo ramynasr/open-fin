@@ -537,6 +537,28 @@ describe('the bulk bar', () => {
     expect(changes()).toEqual([]);
   });
 
+  it('lets go of all that matches after the question, also when it was picked anew meanwhile', async () => {
+    const { list, sent } = await show(
+      () => ({ ids: [testId(100)], missing: 0, transferSides: 0 }),
+      5,
+    );
+    const check = Promise.withResolvers<void>();
+    list.check = check.promise;
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Select all loaded rows' }));
+    press('Select all 5 matching rows');
+    await choose('Delete');
+    await waitFor(() => expect(sent.map(({ path }) => path)).toContain(checkPath));
+    // Taken out and put back: the same rows as before.
+    select('Kiosk');
+    select('Kiosk');
+    await settle(check.resolve);
+    const dialog = await screen.findByRole('alertdialog');
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Delete' }));
+    await screen.findByText('1 transaction deleted');
+    await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull());
+    expect(bar()).toBeNull();
+  });
+
   it('deletes the rows that it asked about, also when one leaves the list meanwhile', async () => {
     const { list, changes } = await show(({ path }) =>
       path === 'transactions/bulk/delete'
@@ -641,7 +663,7 @@ describe('changes in the table', () => {
     list.rows = list.rows.map(
       (row): TransactionRow => (row.id === testId(110) ? { ...row, categoryId: testId(14) } : row),
     );
-    await settle(() => waiting[0]?.(Response.json({})));
+    await settle(() => waiting[0]?.(Response.json(list.rows[1])));
     expect(within(rowOf('Kiosk')).getByText('Fuel')).toBeTruthy();
   });
 
@@ -671,7 +693,7 @@ describe('changes in the table', () => {
 
   it('save each tag as it is ticked, in that order', async () => {
     const { waiting, answer } = held();
-    const { changes } = await show(answer);
+    const { list, changes } = await show(answer);
     fireEvent.click(within(rowOf('Kiosk')).getByTitle('Change the tags (T)'));
     await tick('Cottage');
     await isTicked('Cottage', true);
@@ -679,9 +701,10 @@ describe('changes in the table', () => {
     await isTicked('Work', true);
     await tick('Cottage');
     await isTicked('Cottage', false);
-    for (const index of [0, 1, 2]) {
+    const stored = [[testId(30)], [testId(30), testId(31)], [testId(31)]];
+    for (const [index, tagIds] of stored.entries()) {
       await waitFor(() => expect(waiting).toHaveLength(index + 1));
-      await settle(() => waiting[index]?.(Response.json({})));
+      await settle(() => waiting[index]?.(Response.json({ ...list.rows[1], tagIds })));
     }
     expect(changes().map(({ body }) => body)).toEqual([
       { addTagIds: [testId(30)] },
@@ -740,7 +763,12 @@ describe('changes in the table', () => {
   });
 
   it('can be made with the keyboard', async () => {
-    const { changes } = await show(() => ({}));
+    const { list, changes } = await show(({ body }) => {
+      const [first, second, third] = list.rows as [TransactionRow, TransactionRow, TransactionRow];
+      const row = { ...second, ...(body as Partial<TransactionRow>) };
+      list.rows = [first, row, third];
+      return row;
+    });
     const grid = screen.getByRole('treegrid', { name: 'Transactions' });
     fireEvent.focus(grid);
     fireEvent.keyDown(grid, { key: 'ArrowDown' });

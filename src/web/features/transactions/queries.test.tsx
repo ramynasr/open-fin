@@ -20,9 +20,11 @@ import { Toaster } from '@/web/components/ui/sonner';
 import { createQueryClient } from '@/web/lib/api';
 import { fetchData, recordsNow, useReplacements } from '@/web/lib/data-version';
 import { letMessagesGo, testId, withRestore } from '@/web/lib/testing';
+import { allLists } from './loaded-lists';
 import {
   type RowChanges,
   transactionsQuery,
+  useBulkDelete,
   useDeleteTransaction,
   useEditRow,
   useSaveTransaction,
@@ -128,6 +130,23 @@ describe('the balances after a save, until the list is back', () => {
     const part = await balancesAfter(testId(100), { date: '2026-03-01' }, { parts });
     expect(part).toEqual([none, [5000], [null]]);
   });
+
+  it('go everywhere when a new date moves a split, and with it the other sides of its parts', async () => {
+    const transfer = { ...link(savings), partId: testId(111) };
+    const date = await balancesAfter(testId(100), { date: '2026-03-01' }, { transfer });
+    expect(date).toEqual([none, [null], [null]]);
+    const amount = await balancesAfter(testId(100), { amount: -10_000 }, { transfer });
+    expect(amount, 'an amount goes no further than the other side').toEqual([
+      ...[none, [null], [7000]],
+    ]);
+  });
+
+  it('stay in other accounts when one is added that is linked to a part of a split', async () => {
+    const json: TransactionCreate = { accountId: own, amount: -500, date: '2026-03-05' };
+    const transfer = { ...link(savings), partId: testId(111) };
+    const saved = { id: testId(130), transfer };
+    expect(await balancesAfter(undefined, json, saved)).toEqual([none, [null], [7000]]);
+  });
 });
 
 describe('the balances after a delete and its undo, until the list is back', () => {
@@ -153,7 +172,9 @@ describe('the balances after a delete and its undo, until the list is back', () 
         <Toaster />
       </QueryClientProvider>
     );
-    const { result } = renderHook(() => useDeleteTransaction(), { wrapper });
+    const { result } = renderHook(() => ({ one: useDeleteTransaction(), bulk: useBulkDelete() }), {
+      wrapper,
+    });
     const balances = () =>
       [own, savings, card].map((account) =>
         client
@@ -170,7 +191,7 @@ describe('the balances after a delete and its undo, until the list is back', () 
     const { remove, balances, setBalances, undo } = openLists(({ method }) =>
       method === 'DELETE' ? null : testRow(100),
     );
-    await act(() => remove.current.mutateAsync({ transaction: testRow(100) }));
+    await act(() => remove.current.one.mutateAsync({ transaction: testRow(100) }));
     expect(balances()).toEqual([[null], all, all]);
     // As if the list had come back meanwhile.
     act(setBalances);
@@ -186,7 +207,7 @@ describe('the balances after a delete and its undo, until the list is back', () 
         : { changed: 2, unlinked: 0 },
     );
     const transaction = testRow(100, { transfer: link(savings) });
-    await act(() => remove.current.mutateAsync({ transaction, alsoIds: [otherId] }));
+    await act(() => remove.current.one.mutateAsync({ transaction, alsoIds: [otherId] }));
     expect(balances()).toEqual([[null], [null], all]);
     act(setBalances);
     await undo();
@@ -203,7 +224,7 @@ describe('the balances after a delete and its undo, until the list is back', () 
       testPart(141, { transfer: { ...link(card), transactionId: testId(120) } }),
     ];
     const transaction = testRow(100, { parts });
-    await act(() => remove.current.mutateAsync({ transaction, alsoIds: [otherId] }));
+    await act(() => remove.current.one.mutateAsync({ transaction, alsoIds: [otherId] }));
     expect(balances()).toEqual([[null], [null], all]);
   });
 
@@ -211,7 +232,35 @@ describe('the balances after a delete and its undo, until the list is back', () 
     const { remove, balances, setBalances, undo } = openLists(({ method }) =>
       method === 'DELETE' ? null : refusal(404, 'not_found', 'No such transaction'),
     );
-    await act(() => remove.current.mutateAsync({ transaction: testRow(100) }));
+    await act(() => remove.current.one.mutateAsync({ transaction: testRow(100) }));
+    act(setBalances);
+    await undo();
+    expect(await screen.findByText('Nothing was left to restore')).toBeTruthy();
+    expect(balances()).toEqual([all, all, all]);
+  });
+
+  it('go for every account when it is in bulk, as the answer does not name the accounts', async () => {
+    const ids = [testId(100)];
+    const { remove, balances, setBalances, undo } = openLists(({ path }) =>
+      path.endsWith('delete') ? { ids, missing: 0, transferSides: 0 } : { changed: 1, unlinked: 0 },
+    );
+    await act(() => remove.current.bulk.mutateAsync({ target: { kind: 'rows', ids } }));
+    expect(balances()).toEqual([[null], [null, null], [null, null]]);
+    act(setBalances);
+    await undo();
+    await waitFor(() => expect(balances().flat()).toEqual(Array(6).fill(null)));
+  });
+
+  it('stay when nothing was left to delete or to restore in bulk', async () => {
+    let ids: string[] = [];
+    const { remove, balances, setBalances, undo } = openLists(({ path }) =>
+      path.endsWith('delete') ? { ids, missing: 0, transferSides: 0 } : { changed: 0, unlinked: 0 },
+    );
+    const target = { kind: 'rows' as const, ids: [testId(100)] };
+    await act(() => remove.current.bulk.mutateAsync({ target }));
+    expect(balances()).toEqual([all, all, all]);
+    ids = target.ids;
+    await act(() => remove.current.bulk.mutateAsync({ target }));
     act(setBalances);
     await undo();
     expect(await screen.findByText('Nothing was left to restore')).toBeTruthy();
@@ -234,6 +283,8 @@ describe('the pages of the register after an edit', () => {
     let stored = Array.from({ length: count }, (_, index) => testRow(1000 + index));
     const server: {
       edit: (id: string) => Promise<Response> | Promise<void> | Response | undefined;
+      /** Holds back the pages that are asked for from now on, with the rows as they are by then. */
+      page?: Promise<void>;
     } = {
       edit: () => undefined,
     };
@@ -253,7 +304,9 @@ describe('the pages of the register after an edit', () => {
       }
       const from = Number(query.cursor ?? 0);
       const to = from + perPage;
-      return { items: stored.slice(from, to), nextCursor: to < count ? String(to) : null };
+      const page = { items: stored.slice(from, to), nextCursor: to < count ? String(to) : null };
+      await server.page;
+      return page;
     });
     const client = createQueryClient();
     const observer = new InfiniteQueryObserver(client, transactionsQuery(filter, byDate));
@@ -453,5 +506,57 @@ describe('the pages of the register after an edit', () => {
     await settled(client);
     await next;
     expect(shown(1)?.flag, 'the page that came does not bring the old row back').toBe('purple');
+  });
+
+  it('keep what the server made of an edit when a next page was asked for before the answer', async () => {
+    const follows = { excludeFromPlan: true, excludeFromReports: true };
+    const { client, observer, server, shown } = await loaded(450, { follows });
+    // Back to one page, as if the others were still to come.
+    client.setQueryData(transactionsQuery({}, byDate).queryKey, (list) => ({
+      pages: list?.pages.slice(0, 1) ?? [],
+      pageParams: list?.pageParams.slice(0, 1) ?? [],
+    }));
+    const held = Promise.withResolvers<void>();
+    let next: Promise<unknown> = Promise.resolve();
+    server.edit = async () => {
+      server.page = held.promise;
+      next = observer.fetchNextPage();
+    };
+    const edit = hook(client, useEditRow);
+    const changes = { categoryId: testId(17) };
+    act(() => edit.current.mutate({ row: shown(1) as TransactionRow, changes }));
+    await waitFor(() => expect(shown(1)).toMatchObject({ ...changes, ...follows }));
+    await waitFor(() => expect(client.isMutating()).toBe(0));
+    held.resolve();
+    await settled(client);
+    await next;
+    expect(shown(1)).toMatchObject({ ...changes, ...follows });
+  });
+
+  it('are asked for again when a form is saved while they are being refreshed', async () => {
+    const { client, observer, server, shown } = await loaded(3);
+    const held = Promise.withResolvers<void>();
+    server.page = held.promise;
+    void client.invalidateQueries({ queryKey: ['transactions'] });
+    expect(observer.getCurrentResult().isRefetching).toBe(true);
+    server.page = undefined;
+    const save = hook(client, () => useSaveTransaction(shown(1)?.id, () => {}));
+    await act(() => save.current.mutateAsync({ json: { notes: 'Bread' } }));
+    held.resolve();
+    await settled(client);
+    expect(shown(1)?.notes, 'the refresh from before the save does not end it').toBe('Bread');
+  });
+
+  it('are asked for again when their filter has a part that nothing is known about', async () => {
+    const { client, shown } = await loaded(3);
+    const { queryKey } = transactionsQuery({}, byDate);
+    const unknown = [...allLists, { sort: 'date', order: 'desc', weather: 'rain' }];
+    client.setQueryData(unknown, client.getQueryData(queryKey));
+    const edit = hook(client, useEditRow);
+    const changes = { flag: 'purple' as const };
+    act(() => edit.current.mutate({ row: shown(1) as TransactionRow, changes }));
+    await settled(client);
+    const isOutdated = (key: readonly unknown[]) => client.getQueryState(key)?.isInvalidated;
+    expect([isOutdated(unknown), isOutdated(queryKey)]).toEqual([true, false]);
   });
 });
