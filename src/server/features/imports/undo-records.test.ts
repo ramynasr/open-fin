@@ -30,10 +30,9 @@ const word = (index: number) =>
   [...String(index).padStart(4, '0')].map((digit) => 'bcdfghjklm'[Number(digit)]).join('a');
 const mapping = simpleMapping({ category: 3, tags: 4 });
 
-/** Imports so many rows from a number on: each its own payee and tag, and a group for every five. */
-async function importRows(count: number, from = 0) {
-  const lines = Array.from({ length: count }, (_, index) => {
-    const at = from + index;
+/** Imports so many rows: each its own payee and tag, and a group for every five. */
+async function importRows(count: number) {
+  const lines = Array.from({ length: count }, (_, at) => {
     const day = `2026-0${1 + (at % 3)}-${String(1 + (at % 28)).padStart(2, '0')}`;
     const path = `Group ${word(Math.floor(at / 5))} > Kid ${word(at)}`;
     return `${day},Shop ${word(at)},-${at + 1}.00,${path},Tag ${word(at)}`;
@@ -72,7 +71,7 @@ describe('undoing an import that added many payees, categories and tags', () => 
   });
 
   it('leaves those that are used or were worked on, and all that they are under', async () => {
-    const id = await importRows(30);
+    const id = await importRows(35);
     const own = { accountId, date: '2026-03-04', amount: -100 };
     const inBin = createTransaction(
       db,
@@ -106,13 +105,18 @@ describe('undoing an import that added many payees, categories and tags', () => 
       .set({ defaultCategoryId: find(categories, `Kid ${word(22)}`).id, updatedAt: '2026-05-01' })
       .where(eq(payees.name, `Shop ${word(4)}`))
       .run();
+    // Nothing uses it, but the owner has worked on it. The one that it is under is as it was added.
+    db.update(categories)
+      .set({ colour: 'blue', updatedAt: '2026-05-01' })
+      .where(eq(categories.name, `Kid ${word(27)}`))
+      .run();
 
     await undo(id);
     expect(named(payees)).toEqual([0, 1, 2, 3, 4].map((at) => `Shop ${word(at)}`).sort());
     expect(named(categories)).toEqual(
       [
-        ...[0, 1, 2, 3, 4].map((at) => `Group ${word(at)}`),
-        ...[0, 12, 17, 22].map((at) => `Kid ${word(at)}`),
+        ...[0, 1, 2, 3, 4, 5].map((at) => `Group ${word(at)}`),
+        ...[0, 12, 17, 22, 27].map((at) => `Kid ${word(at)}`),
         'Mine',
       ].sort(),
     );
