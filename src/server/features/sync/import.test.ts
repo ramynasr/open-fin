@@ -564,6 +564,32 @@ describe('the balance of the bank', () => {
   });
 
   it.each([
+    ['the same', '89.00'],
+    ['another amount', '70.00'],
+  ])('stays when a file that gave %s for that day is undone', async (_name, balance) => {
+    const { connection, accountId } = await started(posted('T1', '2026-03-09', '-10.00'));
+    const files = importCalls(() => ({ app, accountId }));
+    const { id } = await files.importFile(
+      'Date,Description,Amount,Balance\n2026-03-09,SHOP,-5.00,95.00\n2026-03-10,SHOP,-6.00,89.00\n',
+    );
+    expect(anchors()[1]).toEqual({ date: '2026-03-10', balance: 8900, source: 'import' });
+    days(1);
+    Object.assign(bridge.set.accounts[0] ?? {}, { balance, 'balance-date': at('2026-03-11') });
+    await sync(connection);
+    const known = anchors();
+    expect(known[1]).toMatchObject({ balance: Number(balance) * 100, source: 'sync' });
+    await files.undo(id);
+    expect(anchors()).toEqual(known);
+  });
+
+  it('goes with the import of the sync that gave it', async () => {
+    const { accountId } = await started(posted('T1', '2026-03-09', '-10.00'));
+    expect(anchors()).toMatchObject([{ date: '2026-03-09', source: 'sync' }]);
+    await importCalls(() => ({ app, accountId })).undo(batches()[0]?.id ?? '');
+    expect(anchors()).toEqual([]);
+  });
+
+  it.each([
     ['corrects an amount', [posted('T1', '2026-03-08', '-12.50')], '997.50'],
     [
       'posts a row late under an older day',

@@ -434,6 +434,21 @@ describe('several imports of one account', () => {
       ['2026-02-28', 10_000],
       ['2026-03-31', 9500],
     ]);
+    await undo(one.id);
+    expect(balances()).toEqual([['2026-02-28', 10_000]]);
+  });
+
+  it('put back the balance of a sync that came between them, which then stays', async () => {
+    const synced = { accountId, date: '2026-03-31', balance: 9500, source: 'sync' } as const;
+    const one = await importFile(first);
+    saveAnchor(db, synced);
+    const two = await importFile(first);
+    const now = () => db.select().from(anchors).where(eq(anchors.date, synced.date)).all();
+    expect(now()).toMatchObject([{ source: 'import' }]);
+    await undo(two.id);
+    expect(now()).toMatchObject([synced]);
+    await undo(one.id);
+    expect(now()).toMatchObject([synced]);
   });
 
   it('can go in any order when none builds on another', async () => {

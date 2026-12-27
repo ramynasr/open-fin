@@ -279,11 +279,13 @@ function takeBack(
     deletedAgain.map(({ id, deletedAt }) => ({ id, changes: { deletedAt } })),
     'import',
   );
+  // One that a sync or the owner gave since is not of this import, also when it says the same.
+  const ownSource = batch.source === 'sync' ? 'sync' : 'import';
   // Two statements can have had one for the same day. What was there before is that of the first.
   for (const { accountId, date, balance, before } of changes.balances.toReversed()) {
     const isDay = and(eq(anchors.accountId, accountId), eq(anchors.date, date));
     const now = db.select().from(anchors).where(isDay).get();
-    if (now?.balance !== balance || now.includesPending) continue;
+    if (now?.balance !== balance || now.source !== ownSource) continue;
     if (before) saveAnchor(db, { accountId, date, ...before });
     else db.delete(anchors).where(isDay).run();
   }
