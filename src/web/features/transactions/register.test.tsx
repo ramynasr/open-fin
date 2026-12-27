@@ -505,7 +505,9 @@ it('links a row to a series, and shows what a linked one pays', async () => {
   };
   await rowOf('Harbour Bakery');
   await openMenu();
-  fireEvent.click(await screen.findByRole('radio', { name: 'Bread box, due Mar 12, 2026' }));
+  fireEvent.click(
+    await screen.findByRole('radio', { name: 'Bread box, due Mar 12, 2026 -$12.00' }),
+  );
   fireEvent.click(screen.getByRole('button', { name: 'Link' }));
   await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
 
@@ -540,7 +542,7 @@ it('opens the link dialog without the focus on "Cancel", and goes to the first s
   expect(focused().textContent).toBe(within(dialog).getByRole('status').textContent);
   await waitFor(() => expect(answers).toHaveLength(1));
   answers[0]?.({ paid: null, open: [due] });
-  const first = await screen.findByRole('radio', { name: 'Bread box, due Mar 12, 2026' });
+  const first = await screen.findByRole('radio', { name: 'Bread box, due Mar 12, 2026 -$12.00' });
   await waitFor(() => expect(focused()).toBe(first));
 });
 

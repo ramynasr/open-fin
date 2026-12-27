@@ -2,6 +2,7 @@ import { createMemoryHistory } from '@tanstack/react-router';
 import { cleanup, fireEvent, screen, act as step, waitFor, within } from '@testing-library/react';
 import { toast } from 'sonner';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { dataVersionHeader } from '@/shared/data';
 import type { RuleItem, RulePreview } from '@/shared/rules';
 import { fetchData, recordsNow } from '@/web/lib/data-version';
 import { testId, testReference, withRestore } from '@/web/lib/testing';
@@ -949,6 +950,31 @@ describe('the form', () => {
     press('Cancel');
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
     expect(screen.queryByText(/has not been saved/)).toBeNull();
+  });
+
+  it('changes no transaction of the records that a restore brings while the rule is saved', async () => {
+    await open({
+      [`PATCH ${theRule(60)}`]: rule(60, { name: 'Loaves' }),
+      'POST /api/rules/apply': () => preview(),
+    });
+    await act('Bread', 'Edit…');
+    await screen.findByRole('dialog', { name: 'Edit rule' });
+    fireEvent.click(screen.getByRole('switch', { name: 'Also change the transactions so far' }));
+    const save = await screen.findByRole('button', { name: /^Save and change/ });
+    const records = await withRestore();
+    const meant = vi.fn();
+    const answer = fetch;
+    vi.stubGlobal('fetch', (input: string, init: RequestInit = {}) => {
+      if (input.endsWith('/apply')) meant(new Headers(init.headers).get(dataVersionHeader));
+      return answer(input, init);
+    });
+    const before = recordsNow().headers[dataVersionHeader];
+    records.restoreWhileReading(theRule(60));
+    fireEvent.click(save);
+    await waitFor(() => expect(meant).toHaveBeenCalledWith(before));
+    await screen.findByText(/were just restored/);
+    expect(records.changed).toEqual([]);
+    expect(screen.queryByText(/transactions changed/)).toBeNull();
   });
 
   it('does not say so when the rule itself was refused', async () => {

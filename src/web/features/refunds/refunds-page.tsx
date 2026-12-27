@@ -11,6 +11,7 @@ import { EmptyState, ErrorState } from '@/web/components/states';
 import { Button, buttonVariants } from '@/web/components/ui/button';
 import { DropdownMenuItem, DropdownMenuSeparator } from '@/web/components/ui/dropdown-menu';
 import { formatDate } from '@/web/lib/date-text';
+import { hasNoDialog } from '@/web/lib/no-dialog';
 import { useReference } from '@/web/lib/reference';
 import { useToday } from '@/web/lib/today';
 import { useKeptFocus } from '../accounts/use-kept-focus';
@@ -148,7 +149,7 @@ function RefundTable({ rows, today, onAsk, ...rest }: RefundTableProps) {
               <DropdownMenuItem
                 onClick={() =>
                   // Not over a dialog of this page that was opened before the answer came.
-                  editor.open(row.credit?.id ?? '', () => !document.querySelector('[role$=dialog]'))
+                  editor.open(row.credit?.id ?? '', hasNoDialog)
                 }
               >
                 Open the transaction…

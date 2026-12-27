@@ -24,6 +24,7 @@ import {
 } from '@/web/components/ui/select';
 import { Textarea } from '@/web/components/ui/textarea';
 import { api, send } from '@/web/lib/api';
+import { recordsNow } from '@/web/lib/data-version';
 import { useReference } from '@/web/lib/reference';
 import type { DialogProps } from '../records/changes';
 import { useCreateTag } from '../tags/api';
@@ -138,23 +139,25 @@ export function RuleDialog(props: RuleDialogProps) {
   const save = useMutation({
     async mutationFn(token: string | undefined) {
       if (!draft) return;
+      // Others can be restored while it is saved, and those are not to be changed by it.
+      const records = recordsNow();
       setSaved(false);
       // The whole rule, which the server refuses when it is not the one that was opened here.
       const saved = known
         ? await send(
-            api.rules[':id'].$patch({
-              param: { id: known.id },
-              json: { ...draft, version: known.version },
-            }),
+            api.rules[':id'].$patch(
+              { param: { id: known.id }, json: { ...draft, version: known.version } },
+              records,
+            ),
           )
-        : await send(api.rules.$post({ json: draft }));
+        : await send(api.rules.$post({ json: draft }, records));
       showSaved(client, saved);
       if (!known) onAdded?.(saved.id);
       setKnown(saved);
       setStored(values);
       setSaved(true);
       if (!token) return;
-      return send(api.rules.apply.$post({ json: { ...run, ruleId: saved.id, token } }));
+      return send(api.rules.apply.$post({ json: { ...run, ruleId: saved.id, token } }, records));
     },
     onSuccess(counts) {
       if (counts) sayResult(counts);

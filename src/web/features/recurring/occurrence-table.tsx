@@ -7,6 +7,7 @@ import { Money } from '@/web/components/money';
 import { Badge } from '@/web/components/ui/badge';
 import { Button } from '@/web/components/ui/button';
 import { formatDate } from '@/web/lib/date-text';
+import { hasNoDialog } from '@/web/lib/no-dialog';
 import { useReference } from '@/web/lib/reference';
 import { useTransactionEditor } from '../transactions/use-transaction-editor';
 import type { Ask } from './dialogs';
@@ -56,7 +57,7 @@ export function OccurrenceTable({
   });
   const openPayment = useCallback(
     // Not over a dialog of this page that was opened before the answer came.
-    (id: string) => open.current(id, () => !document.querySelector('[role$=dialog]')),
+    (id: string) => open.current(id, hasNoDialog),
     [],
   );
 
