@@ -1,6 +1,8 @@
 import {
   and,
   asc,
+  count,
+  desc,
   eq,
   gt,
   gte,
@@ -22,13 +24,14 @@ import {
   transactions,
   transactionTags,
 } from '../../db/schema/index.ts';
+import { daysInRange } from '../../shared/dates.ts';
 import {
   countsIn,
   type LedgerFilter,
   type LedgerLine,
   type RecordFilter,
 } from '../../shared/ledger.ts';
-import type { CategoryKind } from '../../shared/lists.ts';
+import { type CategoryKind, categoryKinds } from '../../shared/lists.ts';
 import { foldText } from '../../shared/names.ts';
 import { type CategoryTree, readCategoryTree } from './category-tree.ts';
 import { inIds, isAmong } from './in-ids.ts';
@@ -112,17 +115,93 @@ const lineFields = Object.keys(lineColumns);
  */
 export function ledgerLines(db: Db, filter: LedgerFilter): LedgerLine[] {
   const tree = readCategoryTree(db);
-  const query = db
+  // With the `+` only the filter picks an index. For the order alone, SQLite would look up every row
+  // through the one on the date, which takes longer than to read them all and sort what matches.
+  const query = selectLines(db, filter, tree, dayFor(db, filter)).orderBy(
+    sql`+${date}`,
+    asc(transactions.id),
+  );
+  return toLines(query, filter, tree);
+}
+
+/** The place of a line among the latest: only those before it come after it. */
+export interface LinePlace {
+  date: string;
+  id: string;
+}
+
+/** So many of the lines that match, the latest first, from `after` on. */
+export function latestLines(
+  db: Db,
+  filter: LedgerFilter,
+  { after, limit }: { after?: LinePlace; limit: number },
+): LedgerLine[] {
+  const tree = readCategoryTree(db);
+  const isAfter = after && sql`(${date}, ${transactions.id}) < (${after.date}, ${after.id})`;
+  // As a last day too, or SQLite begins at that of the filter and passes all the pages before.
+  const rest: LedgerFilter = after ? { scope: 'all', to: after.date, within: filter } : filter;
+  const query = selectLines(db, rest, tree, date, isAfter)
+    .orderBy(desc(date), desc(transactions.id))
+    .limit(limit);
+  return toLines(query, filter, tree);
+}
+
+/** What lines come to: how many there are, their plain sum and the kinds of category among them. */
+export interface LedgerSum {
+  count: number;
+  amount: number;
+  kinds: CategoryKind[];
+}
+
+/** What the matching lines come to, without reading each of them. */
+export function sumLedger(db: Db, filter: LedgerFilter): LedgerSum {
+  const tree = readCategoryTree(db);
+  const sums = db
+    .select({
+      count: count(),
+      amount: sql<number>`coalesce(sum(${transactions.amount}), 0)`,
+      // Not grouped by them, which would take SQLite as long again.
+      kinds: sql<string>`json_array(${sql.join(
+        categoryKinds.map((kind) => sql`max(${isOfKind(kind, tree)})`),
+        sql`, `,
+      )})`,
+    })
+    .from(transactions)
+    .leftJoin(parent, eq(parent.id, transactions.parentId))
+    .innerJoin(accounts, eq(accounts.id, accountId))
+    .leftJoin(payees, eq(payees.id, payeeId))
+    .where(and(isLine, ...conditions(filter, tree, dayFor(db, filter))))
+    .get();
+  if (!sums) throw new Error('A query of sums has one row, also without any lines');
+  const has: (number | null)[] = JSON.parse(sums.kinds);
+  return { ...sums, kinds: categoryKinds.filter((_, index) => has[index] === 1) };
+}
+
+const selectLines = (
+  db: Db,
+  filter: LedgerFilter,
+  tree: CategoryTree,
+  day: SQLWrapper,
+  also?: SQL,
+) =>
+  db
     .select(lineColumns)
     .from(transactions)
     .leftJoin(parent, eq(parent.id, transactions.parentId))
     .innerJoin(accounts, eq(accounts.id, accountId))
     .leftJoin(payees, eq(payees.id, payeeId))
-    .where(and(isLine, ...conditions(filter, tree)))
-    // With the `+` only the filter picks an index. For the order alone, SQLite would look up every row
-    // through the one on the date, which takes longer than to read them all and sort what matches.
-    .orderBy(sql`+${date}`, asc(transactions.id));
+    .where(and(isLine, ...conditions(filter, tree, day), also))
+    .$dynamic();
 
+/** Without a category, the sign says which kind a line is. An amount of zero is spending. */
+const kindOf = (tree: CategoryTree, categoryId: string | null, isIn: boolean): CategoryKind =>
+  tree.get(categoryId ?? '')?.kind ?? (isIn ? 'income' : 'expense');
+
+function toLines(
+  query: Pick<ReturnType<typeof selectLines>, 'all' | 'values'>,
+  { scope }: LedgerFilter,
+  tree: CategoryTree,
+): LedgerLine[] {
   // `all()` works out again for each value how to read it, and takes far longer than SQLite does.
   return query.values().map((values): LedgerLine => {
     const raw: Record<string, unknown> = {};
@@ -135,15 +214,15 @@ export function ledgerLines(db: Db, filter: LedgerFilter): LedgerLine[] {
       inPlan: Boolean(raw.inPlan),
       inReports: Boolean(raw.inReports),
     };
-    const category = row.categoryId ? tree.get(row.categoryId) : undefined;
-    const kind = category?.kind ?? (row.amount <= 0 ? 'expense' : 'income');
+    const path = tree.get(row.categoryId ?? '')?.path ?? [];
+    const kind = kindOf(tree, row.categoryId, row.amount > 0);
     return {
       ...row,
       transactionId: row.parentId ?? row.id,
-      rootCategoryId: category?.path[0] ?? null,
-      categoryPath: category?.path ?? [],
+      rootCategoryId: path[0] ?? null,
+      categoryPath: path,
       kind,
-      countsAs: countsIn({ ...row, kind }, filter.scope === 'plan' ? 'plan' : 'reports'),
+      countsAs: countsIn({ ...row, kind }, scope === 'plan' ? 'plan' : 'reports'),
     };
   });
 }
@@ -171,7 +250,7 @@ export const matchedTransactions = (db: Db, filter: LedgerFilter) =>
     .leftJoin(parent, eq(parent.id, transactions.parentId))
     .innerJoin(accounts, eq(accounts.id, accountId))
     .leftJoin(payees, eq(payees.id, payeeId))
-    .where(and(isLine, ...conditions(filter, readCategoryTree(db))))
+    .where(and(isLine, ...conditions(filter, readCategoryTree(db), dayFor(db, filter))))
     .groupBy(sql`matched_id`)
     .as('matched');
 
@@ -188,11 +267,44 @@ export function wholeTransactions(filter: LedgerFilter): SQL | null {
   if (scope !== 'all' || toReview || asksMore) return null;
   // The `+` keeps SQLite from the index on the parent, which is null for nearly every row.
   const isWhole = sql`+${transactions.parentId} is null`;
-  return and(isWhole, isNull(transactions.deletedAt), ...conditions(filter, new Map())) ?? isWhole;
+  return (
+    and(isWhole, isNull(transactions.deletedAt), ...conditions(filter, new Map(), date)) ?? isWhole
+  );
 }
 
-function conditions(filter: LedgerFilter, tree: CategoryTree): (SQL | undefined)[] {
-  const { scope, from, to, minAmount, maxAmount, text, transactionIds } = filter;
+/** The days that a filter allows, together with the one it is within. */
+function daysOf({ from, to, within }: LedgerFilter): { from?: string; to?: string } {
+  const outer: ReturnType<typeof daysOf> = within ? daysOf(within) : {};
+  const inOrder = (...days: (string | null | undefined)[]) =>
+    days.flatMap((day) => day || []).sort();
+  return { from: inOrder(from, outer.from).at(-1), to: inOrder(to, outer.to)[0] };
+}
+
+/**
+ * The date to compare with the days of a filter. Through its index SQLite looks up each row by itself,
+ * which takes longer than to read them all once the days hold about two thirds of the records. SQLite
+ * cannot tell, so with the `+` it takes no look at that index then.
+ */
+function dayFor(db: Db, filter: LedgerFilter): SQLWrapper {
+  const { from, to } = daysOf(filter);
+  if (!from && !to) return date;
+  const [first, last] = [sql`min(${date})`, sql`max(${date})`].map(
+    (end) => db.get<{ day: string | null }>(sql`select ${end} as day from ${transactions}`)?.day,
+  );
+  if (!first || !last) return date;
+  const days = (start: string, end: string) => Math.max(0, daysInRange({ from: start, to: end }));
+  const held = days(from && from > first ? from : first, to && to < last ? to : last);
+  return held * 3 >= days(first, last) * 2 ? sql`+${date}` : date;
+}
+
+/** `day` is the date as the days of the filter are compared with it; see `dayFor`. */
+function conditions(
+  filter: LedgerFilter,
+  tree: CategoryTree,
+  day: SQLWrapper,
+): (SQL | undefined)[] {
+  const { scope, minAmount, maxAmount, text, transactionIds, within } = filter;
+  const { from, to } = daysOf(filter);
   const size = sql`abs(${transactions.amount})`;
   const isIn = (name: RecordList, records: RecordFilter): SQL | undefined => {
     const matches: Record<RecordList, (SQL | false | undefined)[]> = {
@@ -237,19 +349,24 @@ function conditions(filter: LedgerFilter, tree: CategoryTree): (SQL | undefined)
     pick('categories'),
     pick('tags'),
     pick('payees'),
-    from ? gte(date, from) : undefined,
-    to ? lte(date, to) : undefined,
+    from ? sql`${day} >= ${from}` : undefined,
+    to ? sql`${day} <= ${to}` : undefined,
     minAmount === undefined ? undefined : gte(size, minAmount),
     maxAmount === undefined ? undefined : lte(size, maxAmount),
     filter.direction && (filter.direction === 'in' ? gt : lte)(transactions.amount, 0),
     filter.kinds?.length ? or(...filter.kinds.map((kind) => isOfKind(kind, tree))) : undefined,
-    filter.countsAs && isCountedAs(filter.countsAs, scope, tree),
+    filter.countsAs && (scope === 'plan' ? inPlan : inReports),
+    filter.countsAs && wouldCount(filter.countsAs, tree),
+    filter.wouldCountAs && wouldCount(filter.wouldCountAs, tree),
+    filter.currency && eq(accounts.currency, filter.currency),
     filter.inReports === undefined ? undefined : eq(inReports, Number(filter.inReports)),
     filter.status && eq(status, filter.status),
     filter.reviewed === undefined ? undefined : eq(reviewed, Number(filter.reviewed)),
     filter.flagged === undefined ? undefined : (filter.flagged ? isNotNull : isNull)(flag),
     filter.hasFiles === undefined ? undefined : filter.hasFiles ? hasFiles : not(hasFiles),
     filter.toReview ? or(eq(reviewed, 0), isNull(transactions.categoryId)) : undefined,
+    // Its days are among those above, as an index can only go by one first and one last day.
+    ...(within ? conditions({ ...within, from: null, to: null }, tree, day) : []),
   ];
 }
 
@@ -261,21 +378,15 @@ function isOfKind(kind: CategoryKind, tree: CategoryTree): SQL | undefined {
   const { categoryId, amount } = transactions;
   if (kind === 'transfer') return inIds(categoryId, ids);
   const hasSign = kind === 'expense' ? lte(amount, 0) : gt(amount, 0);
-  return or(inIds(categoryId, ids), and(isNull(categoryId), hasSign));
+  // With the `+` SQLite takes no look at the index on the category: most lines are of one of these two.
+  return or(inIds(sql`+${categoryId}`, ids), and(sql`+${categoryId} is null`, hasSign));
 }
 
-/** The same as `countsIn`: an included transfer counts by its direction, one of zero as spending. */
-function isCountedAs(
-  side: NonNullable<LedgerFilter['countsAs']>,
-  scope: LedgerFilter['scope'],
-  tree: CategoryTree,
-): SQL | undefined {
+/** The same as `countsIn` for what is not excluded: a transfer counts by its direction, one of zero as spending. */
+function wouldCount(side: 'income' | 'expense', tree: CategoryTree): SQL | undefined {
   const { amount } = transactions;
   const hasSign = side === 'expense' ? lte(amount, 0) : gt(amount, 0);
-  return and(
-    scope === 'plan' ? inPlan : inReports,
-    or(isOfKind(side, tree), and(isOfKind('transfer', tree), hasSign)),
-  );
+  return or(isOfKind(side, tree), and(isOfKind('transfer', tree), hasSign));
 }
 
 /** An empty list is no filter. */

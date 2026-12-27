@@ -201,8 +201,12 @@ const totals = totalsOf(lines); // per currency: income, spending, refunds, net 
   only the category's kind, so filter by `countsAs` to list what a spending total is made of.
   With scope `all` it is judged for the reports; call `countsIn(line, 'plan')` for the plan.
 - Totals over lines are pure and live in `src/shared/ledger.ts`, so the web app can use them.
-- Date filters scan the whole table. Read one range and group it in memory with `buildReport`; never
-  send one query per month or per card.
+- Read one range of dates and group it in memory with `buildReport`; never send one query per month or
+  per card. A range is found by the index on the date, unless it holds about two thirds of the records:
+  to read them all is faster then (`dayFor`).
+- For a list that is paged, `latestLines(db, filter, { after, limit })` reads one page of lines and
+  `sumLedger(db, filter)` what all of them come to. `within` in a filter is another one that has to match
+  as well. `whileSame(db, key, work)` keeps such a sum until any record changes.
 - To change what a filter finds, take the `id` of the lines for what each part of a split has of its
   own (category, notes, tags, exclusions), and their `transactionId` for what it shares (account,
   date, payee, status, reviewed, flag) and for deleting.
@@ -1664,7 +1668,9 @@ const { data } = useReport({ type: 'income', by: 'payee' }, { dates });
   figure without lines either. `register-links.test.ts` checks this for every kind of figure.
 - `GET /api/reports` takes the config and the shared filter as its query and gives a `Report`.
   `GET /api/reports/lines` takes a drill-down as well (`currency`, `period`, `part`, `group`), with
-  `cursor` and `limit`. Both read the ledger once. Without a `date` they cover every date, also those to
+  `cursor` and `limit`. A report reads the ledger once. A page of lines does not build the report:
+  `figureFilter` says in a filter what `reportLines` picks, and `line-pages.test.ts` holds that both find
+  the same. So change the two together. Without a `date` they cover every date, also those to
   come; the page fills in last month, or the last 12 for net income.
 - `GET /api/reports` and its export also take `compare`, and then read the ledger once more for the other
   dates. That needs a `date`, which may be `all`: without one it answers 400, because a report of every
@@ -2373,7 +2379,7 @@ amount of a goal that is behind.
 - For months to come, those before are taken to go as planned. The opening amount is in no month.
 
 `goalsInPlan(db, month, on)` in `src/server/lib/goals.ts` gives that of every goal with `includeInPlan`, and its
-`purchases` in the month.
+`purchases` in the month. Give it those of a longer range when they are read already, as the plan does.
 
 - **Spending from a goal.** The plan took the money off when it was set aside, so a purchase paid from it must
   not count as spending again. `purchases` has the transactions that `withdraw_spent` entries are linked to, by
