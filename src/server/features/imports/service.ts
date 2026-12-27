@@ -60,7 +60,7 @@ import {
 import { askAboutBank, isReadAs, readOfxAsBank } from './banks.ts';
 import { accountNames, clean, columnsOf } from './columns.ts';
 import type { BatchChanges } from './commit.ts';
-import { isBlank, readCsv, readTable } from './csv.ts';
+import { type FindRoutes, isBlank, readCsv, readTable } from './csv.ts';
 import { decode } from './decode.ts';
 import { detectCsv } from './detect.ts';
 import { type Examined, examine, isAboutLeftOut, type Kinds } from './examine.ts';
@@ -77,6 +77,7 @@ import {
   type ReviewedRow,
   review,
   routeOf,
+  sortRows,
   summarise,
   viewRow,
 } from './pipeline.ts';
@@ -123,7 +124,8 @@ export async function createFromFile(
     ...detected,
   };
   let filled = await fill(db, state);
-  const isAsRead = accountId !== null && onlyAccount(filled) === accountId;
+  const isAsRead =
+    accountId !== null && (onlyAccount(filled) ?? markedAccount(filled)) === accountId;
   if (!isAsRead) filled = await followAccounts(db, filled);
   const fileHash = createHash('sha256').update(bytes).digest('hex');
   const keys = filled.routes.map(({ key }) => key);
@@ -250,6 +252,7 @@ function readFile(
   content: string,
   mapping: ImportMapping,
   bank: PreviewState['bank'],
+  findRoutes: FindRoutes,
 ): {
   source: ParsedSource;
   /** Of a CSV file. */
@@ -276,7 +279,7 @@ function readFile(
     ...names.flatMap((name, index) => (accountNames.test(clean(name)) ? index : [])),
     ...(bank?.mapping.format === 'csv' ? bank.mapping.accountKey : []),
   ];
-  const reading = readCsv(table, mapping, accountColumns);
+  const reading = readCsv(table, mapping, accountColumns, findRoutes);
   return {
     source: reading.source,
     fileLines: countLines(table),
@@ -295,7 +298,8 @@ async function fill(
 ): Promise<PreviewState> {
   const { content, mapping } = state;
   if (content === null || !mapping) return state;
-  const { source, fileLines, look } = readFile(content, mapping, state.bank);
+  const findRoutes: FindRoutes = (rows) => sortRows(db, { rows, balances: [] }, state).routeOf;
+  const { source, fileLines, look } = readFile(content, mapping, state.bank, findRoutes);
   const next = { ...state, ...facts(source), ...(await prepare(db, source, state)) };
   const accounts = readAccounts(db, next);
   const isWanted = ({ account }: ImportQuestion) =>
@@ -386,8 +390,24 @@ async function followAccounts(db: Db, state: PreviewState): Promise<PreviewState
   if (mapping.format === 'open-fin') return state;
   if (routes.every(({ accountId }) => !accountId)) return state;
   const accountIds = routes.map(({ accountId }) => accountId);
-  const kinds = kindsOf(routes, accounts);
-  return fill(db, { ...state, ...detectMapping(db, content, mapping.format, accountIds, kinds) });
+  const main = markedAccount(state);
+  const detected = main
+    ? detectMapping(db, content, mapping.format, [main], accounts[main])
+    : detectMapping(db, content, mapping.format, accountIds, kindsOf(routes, accounts));
+  return fill(db, { ...state, ...detected });
+}
+
+/**
+ * The account that a file was started from, when only marks at its amounts give it several routes. The
+ * file is still one of that account, whose kind says how to read its signs.
+ */
+function markedAccount({ mapping, routes, startAccountId }: PreviewState): string | null {
+  if (mapping?.format !== 'csv' || mapping.currency !== null) return null;
+  if (mapping.amount?.kind === 'perCurrency' || routes.length < 2) return null;
+  const isOne = new Set(routes.map(({ key }) => key)).size === 1;
+  return isOne && routes.some(({ accountId }) => accountId === startAccountId)
+    ? startAccountId
+    : null;
 }
 
 const onlyAccount = ({ routes }: Pick<PreviewState, 'routes'>) =>

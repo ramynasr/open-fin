@@ -92,6 +92,20 @@ describe('what an import taught', () => {
   });
 });
 
+it('asks about the signs once more when the amounts name their currency, and remembers that', async () => {
+  const marked = (month: number) =>
+    file(month).replace('12.00', 'C$12.00').replace(',3\n', ',C$3\n');
+  await save(file(1), true);
+  const first = await upload(marked(2));
+  expect(first).toMatchObject({ mappingFrom: 'profile', mapping: { negate: true } });
+  expect(signsOf(first)).toHaveLength(1);
+  await confirm(first.id);
+  await commit(first.id);
+  expect(await upload(marked(3))).toMatchObject({ mapping: { negate: true }, blockers: [] });
+  // What was said about files without one stays too.
+  expect(await upload(file(4))).toMatchObject({ mapping: { negate: true }, blockers: [] });
+});
+
 describe('the sign in a file of several accounts', () => {
   const rows = (month: number) =>
     [

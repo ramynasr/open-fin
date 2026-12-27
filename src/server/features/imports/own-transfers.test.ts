@@ -136,6 +136,29 @@ describe('the transfers in an export of the app', () => {
   });
 });
 
+describe('undoing the import of an export whose rows are in the bin', () => {
+  const remove = (...notes: string[]) =>
+    there.app.request('/api/transactions/bulk/delete', {
+      ...{ method: 'POST', headers: { 'content-type': 'application/json' } },
+      body: JSON.stringify({ target: { kind: 'rows', ids: notes.map((note) => rowOf(note).id) } }),
+    });
+
+  it('asks nothing when they are as they came, with their parts and transfers', async () => {
+    const id = await bringIn(await linesIn(here));
+    expect((await remove('Paid', 'Received', 'All of it', 'Saved')).status).toBe(200);
+    expect(await planFor(id)).toMatchObject({ removed: 5, edited: 0 });
+    await there.calls.undo(id);
+    expect(there.db.select().from(transactions).all()).toEqual([]);
+  });
+
+  it('asks about one that was changed before it went there', async () => {
+    const id = await bringIn(await linesIn(here));
+    updateTransactions(there.db, [rowOf('Lunch').id], { amount: -300, notes: 'Dinner' }, 'manual');
+    await remove('Paid', 'Received', 'All of it', 'Saved');
+    expect(await planFor(id)).toMatchObject({ removed: 4, edited: 1 });
+  });
+});
+
 describe('only both sides in one import are linked, so it leaves', () => {
   const left = [['Put aside', 'Saved']];
   /** Changes one line of the file, and imports it. */

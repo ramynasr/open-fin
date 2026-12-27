@@ -1,5 +1,6 @@
 import Papa from 'papaparse';
 import { readCsvText } from '../../../shared/csv.ts';
+import { isoDate } from '../../../shared/dates.ts';
 import { idSchema } from '../../../shared/ids.ts';
 import { maxOwnFileRows } from '../../../shared/imports.ts';
 import { transactionFlags } from '../../../shared/lists.ts';
@@ -10,7 +11,6 @@ import { refuseFile } from './decode.ts';
 import { hideNumber, keyShower } from './keys.ts';
 import { splitNames } from './names.ts';
 import type { OwnDetails, ParsedRow, ParsedSource } from './parsed.ts';
-import { parseDate } from './values.ts';
 
 /*
  * The app's own export, which docs/transaction-export.md describes. Its ids name one transaction for
@@ -184,7 +184,8 @@ function readLine(cells: string[], line: number, keyOf: (key: string) => string)
     accountKey: idSchema.safeParse(accountId).success ? accountId : keyOf(accountId),
     accountName: accountName && hideNumber(accountName, false),
     currency: text('Currency')?.trim().toUpperCase() ?? null,
-    date: /^\d{4}-\d\d-\d\d$/.test(date) ? parseDate(date, 'YMD') : null,
+    // The years that a bank writes are guessed at, and here there is nothing to guess.
+    date: isoDate.safeParse(date).data ?? null,
     amount: amountIn('Amount'),
     description: text('Bank text'),
     name: text('Payee')?.slice(0, longestPayeeName).toWellFormed() ?? null,

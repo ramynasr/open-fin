@@ -76,8 +76,12 @@ export function withParts(db: Db, ids: string[]): string[] {
   return [...ids, ...parts.map(({ id }) => id)];
 }
 
-/** By the id of one side, the other side, unless that is deleted. */
-export function readTransfers(db: Db, ids: string[]): Map<string, TransferLink> {
+/** By the id of one side, the other side, unless that is deleted and `withDeleted` is not set. */
+export function readTransfers(
+  db: Db,
+  ids: string[],
+  { withDeleted = false } = {},
+): Map<string, TransferLink> {
   const links = linksOf(db, ids);
   const sides = readSides(
     db,
@@ -86,7 +90,7 @@ export function readTransfers(db: Db, ids: string[]): Map<string, TransferLink> 
   return new Map(
     links.flatMap(({ id, ownId, otherId }) => {
       const [own, other] = [sides.get(ownId), sides.get(otherId)];
-      if (!own || !other || other.isDeleted) return [];
+      if (!own || !other || (other.isDeleted && !withDeleted)) return [];
       const { transactionId, partId, accountId } = other;
       // An account can get another currency while its transactions are linked.
       const mirrorsAmount = own.currency === other.currency && own.amount === -other.amount;
@@ -95,9 +99,9 @@ export function readTransfers(db: Db, ids: string[]): Map<string, TransferLink> 
   );
 }
 
-/** Which of these transactions are linked, as a whole or by a part. */
-export function readLinked(db: Db, ids: string[]): Set<string> {
-  const links = readTransfers(db, withParts(db, ids));
+/** Which of these transactions are linked, as a whole or by a part. See `readTransfers`. */
+export function readLinked(db: Db, ids: string[], options?: { withDeleted: boolean }): Set<string> {
+  const links = readTransfers(db, withParts(db, ids), options);
   const own = readSides(db, [...links.keys()]);
   return new Set([...own.values()].map(({ transactionId }) => transactionId));
 }

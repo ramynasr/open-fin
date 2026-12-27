@@ -597,6 +597,34 @@ test('what does not fit is said before the import, and ways without a name can b
   );
 });
 
+test('a file whose amounts are in US dollars needs an account in them', async ({
+  page,
+  freshApp: { url },
+}) => {
+  const name = 'Heron Chequing';
+  await addAccount(page, url, name);
+  const data = { name: 'Heron Dollars', type: 'chequing', currency: 'USD' };
+  expect((await page.request.post(`${url}/api/accounts`, { data })).ok()).toBe(true);
+  await page.goto(`${url}/accounts`);
+  await openAccount(page, name);
+  await page.getByRole('link', { name: 'Import' }).last().click();
+  await expect(page.getByRole('combobox', { name: 'Account' })).toContainText(name);
+  const lines = ['Date,Description,Amount', '2026-04-03,LANTERN BOOKS,USD -12.50'];
+  await page.getByLabel('Statement file').setInputFiles({
+    ...{ name: 'dollars.csv', mimeType: 'text/csv', buffer: Buffer.from(lines.join('\n')) },
+  });
+  await expect(page.getByText('USD · 1 row')).toBeVisible();
+  const account = page.getByRole('combobox', { name: 'Account for This file' });
+  await expect(account).toContainText('Choose an account');
+  await account.click();
+  await expect(page.getByRole('option', { name })).toHaveCount(0);
+  await page.getByRole('option', { name: 'Heron Dollars' }).click();
+  await agreeToAll(page);
+  await page.getByRole('button', { name: 'Import 1 transaction' }).click();
+  await expect(page.getByText('1 added.')).toBeVisible();
+  await balanceIs(page, url, 'Heron Dollars', '12.50');
+});
+
 test('the rows of a long file come as they are scrolled to, and follow a change', async ({
   page,
   freshApp: { url },
@@ -732,6 +760,38 @@ test('the list of earlier imports is one Tab stop, and its keys reach every acti
   await expect(row('pending.csv')).toBeVisible();
   await expect(page.getByRole('alertdialog')).toHaveCount(0);
   await expect(page.locator('#settings-content')).toBeFocused();
+});
+
+test('undoing an import asks about a transaction in the bin that has a note', async ({
+  page,
+  freshApp: { url },
+}) => {
+  const name = 'Plover Chequing';
+  const accountId = await addAccount(page, url, name);
+  await importInto(page, url, name, 'pending.csv');
+  await agreeToAll(page);
+  await page.getByRole('button', { name: /^Import 3/ }).click();
+  await expect(page.getByText('3 added.')).toBeVisible();
+  const list = await page.request.get(`${url}/api/transactions?account=${accountId}`);
+  const { items } = (await list.json()) as { items: { id: string }[] };
+  expect(items).toHaveLength(3);
+  const [noted, plain] = items.map(({ id }) => id) as [string, string];
+  const api = `${url}/api/transactions`;
+  const notes = { data: { notes: 'For the trip' } };
+  expect((await page.request.patch(`${api}/${noted}`, notes)).ok()).toBe(true);
+  for (const id of [noted, plain]) {
+    expect((await page.request.delete(`${api}/${id}`)).ok()).toBe(true);
+  }
+
+  await page.goto(`${url}/settings/import`);
+  await page.getByRole('button', { name: 'Undo pending.csv' }).click();
+  const question = page.getByRole('alertdialog', { name: 'Undo pending.csv?' });
+  await expect(question).toContainText('2 transactions will be removed.');
+  await expect(question).toContainText('You have changed 1 transaction of this import since.');
+  await question.getByRole('button', { name: 'Undo import' }).click();
+  await expect(question).toHaveCount(0);
+  const bin = await (await page.request.get(`${api}/deleted`)).json();
+  expect(bin, 'only the one with the note is still there').toMatchObject([{ id: noted }]);
 });
 
 test('an earlier import leads to the later one that has to be undone first', async ({

@@ -28,7 +28,7 @@ import { readUsage } from '../../lib/usage.ts';
 import { contentsAttachedTo, deleteUnused } from '../attachments/storage.ts';
 import { linksToLose } from '../recurring/settle.ts';
 import { refundsNaming } from '../refunds/read.ts';
-import { readLinked, rememberLinks } from '../transactions/links.ts';
+import { readLinked, readTransfers, rememberLinks, withParts } from '../transactions/links.ts';
 import { type BatchChanges, giveKey, usual } from './commit.ts';
 import { contentKey, keyOf } from './dedupe.ts';
 import { removedRow } from './known.ts';
@@ -59,14 +59,39 @@ function readAdded(db: Db, batch: Batch) {
   const rows = db.select().from(transactions).where(isOfBatch).all();
   const hasMore = idsOf(db, and(isOfBatch, or(hasParts, hasFile)));
   const ids = rows.map((row) => row.id);
-  const links = readLinked(db, ids);
+  const isDeleted = new Set(rows.flatMap((row) => (row.deletedAt === null ? [] : row.id)));
+  // What the owner made of a deleted one is there again once that is restored. So the other side of its
+  // transfer counts as linked too, or the link would go with that.
+  const kept = readTransfers(db, withParts(db, [...isDeleted]), { withDeleted: true });
+  const links = new Set([
+    ...readLinked(db, ids),
+    ...readLinked(db, [...isDeleted], { withDeleted: true }),
+    ...[...kept.values()].map(({ transactionId }) => transactionId),
+  ]);
   const named = new Set([
     ...[...entriesNaming(db, ids).keys(), ...refundsNaming(db, ids).keys()],
     ...linksToLose(db, ids).keys(),
   ]);
   const given = new Map((batch.changes as BatchChanges).given.map((row) => [row.id, row]));
   const made = new Map((batch.changes as BatchChanges).made?.map(({ id, work }) => [id, work]));
-  const work = readWork(db, [...made.keys()]);
+  const vanished = new Map(
+    (batch.changes as BatchChanges).vanished?.map((row) => [row.id, row.fingerprint]),
+  );
+  const madeIds = [...made.keys()];
+  const work = new Map([
+    ...readWork(
+      db,
+      madeIds.filter((one) => !isDeleted.has(one)),
+    ),
+    ...readWork(
+      db,
+      madeIds.filter((one) => isDeleted.has(one)),
+      { asRestored: true },
+    ),
+  ]);
+  /** A sync takes it from a pending row that it deletes, as the bank no longer has that. */
+  const printOf = ({ id, fingerprint }: Row) =>
+    fingerprint ?? (isDeleted.has(id) ? vanished.get(id) : null) ?? '';
   const isEdited = (row: Row) => {
     // One that came with parts, a flag or a transfer is as it was added, or it is not.
     if (made.has(row.id)) return named.has(row.id) || work.get(row.id) !== made.get(row.id);
@@ -82,17 +107,16 @@ function readAdded(db: Db, batch: Batch) {
       row.checkNumber !== checkNumber ||
       // Marking everything as reviewed is no work that would be lost.
       row.manualFields.some((field) => field !== 'reviewed') ||
-      keyOf(row.fingerprint ?? '') !== contentKey({ ...row, description: row.originalDescription })
+      keyOf(printOf(row)) !== contentKey({ ...row, description: row.originalDescription })
     );
   };
-  const live = rows.filter((row) => row.deletedAt === null);
-  const deleted = rows.filter((row) => row.deletedAt !== null);
+  const edited = rows.filter(isEdited);
+  const isWork = new Set(edited);
+  const others = rows.filter((row) => !isWork.has(row));
   return {
-    rows,
-    deleted: deleted.filter((row) => !named.has(row.id)),
-    // What names a deleted one has it back once that is restored.
-    edited: [...live.filter(isEdited), ...deleted.filter((row) => named.has(row.id))],
-    untouched: live.filter((row) => !isEdited(row)),
+    ...{ rows, edited },
+    deleted: others.filter((row) => row.deletedAt !== null),
+    untouched: others.filter((row) => row.deletedAt === null),
   };
 }
 type Added = ReturnType<typeof readAdded>;
@@ -161,7 +185,7 @@ function examine(db: Db, batch: Batch): { plan: UndoPlan; added: Added; back: Re
   ].sort(([a], [b]) => (a < b ? -1 : 1));
   const own = new Set([...added.rows, ...matched, ...restored].map((row) => row.id));
   const plan = {
-    removed: added.untouched.length,
+    removed: added.untouched.length + added.deleted.length,
     edited: edited.length,
     editedPlan: createHash('sha256')
       .update(JSON.stringify([work, payments]))

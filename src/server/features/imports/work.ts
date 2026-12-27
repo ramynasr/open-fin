@@ -11,9 +11,9 @@ import { readTransfers } from '../transactions/links.ts';
  * Stands for all that the owner can have worked on in each of these transactions: its fields, tags,
  * parts, files and links, also those from entries of goals and from refunds. Two that are the same say that nothing was
  * changed in between. Marking one as reviewed is no work that would be lost, and an occurrence is found
- * again.
+ * again. `asRestored` reads deleted ones as they would be back: then deleting them is no work either.
  */
-export function readWork(db: Db, ids: string[]): Map<string, string> {
+export function readWork(db: Db, ids: string[], { asRestored = false } = {}): Map<string, string> {
   const rows = db
     .select()
     .from(transactions)
@@ -21,7 +21,7 @@ export function readWork(db: Db, ids: string[]): Map<string, string> {
     .orderBy(asc(transactions.id))
     .all();
   const all = rows.map((row) => row.id);
-  const links = readTransfers(db, all);
+  const links = readTransfers(db, all, { withDeleted: asRestored });
   const tags = db
     .select()
     .from(transactionTags)
@@ -42,7 +42,11 @@ export function readWork(db: Db, ids: string[]): Map<string, string> {
   return new Map(
     [...groups].map(([id, own]) => {
       const parts = own.map(({ updatedAt, reviewed, recurringOccurrenceId, ...row }) => [
-        { ...row, manualFields: row.manualFields.filter((field) => field !== 'reviewed') },
+        {
+          ...row,
+          ...(asRestored && { deletedAt: null }),
+          manualFields: row.manualFields.filter((field) => field !== 'reviewed'),
+        },
         tagsOf.get(row.id)?.map(({ tagId }) => tagId),
         filesOf.get(row.id)?.map((file) => file.id),
         links.get(row.id),

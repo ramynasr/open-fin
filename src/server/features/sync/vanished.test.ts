@@ -233,7 +233,8 @@ describe('a pending row that the bank no longer has', () => {
       .where(eq(importBatches.status, 'committed'))
       .all();
     const plan: UndoPlan = await ok('GET', `/imports/${batch?.id}/undo`);
-    expect(plan).toMatchObject({ edited: 0, removed: 1, blockedBy: [] });
+    // The one that the sync deleted goes for good too.
+    expect(plan).toMatchObject({ edited: 0, removed: 2, blockedBy: [] });
     await ok('POST', `/imports/${batch?.id}/undo`, {});
     expect(db.select().from(transactions).all()).toEqual([]);
     // It is not remembered as one that the owner deleted.
@@ -301,10 +302,8 @@ describe('one that the owner has worked on', () => {
     await sync(connection);
     days(1);
     await sync(connection);
-    const settle = (action: string) =>
-      call('POST', `/sync/links/${linkOf(connection).id}/vanished`, {
-        ...{ transactionId: hold().id, action },
-      });
+    const settle = (action: string, transactionId = hold().id) =>
+      call('POST', `/sync/links/${linkOf(connection).id}/vanished`, { transactionId, action });
     return { connection, settle };
   }
 
@@ -327,6 +326,29 @@ describe('one that the owner has worked on', () => {
     await sync(connection);
     expect(amounts()).toEqual([-9000, -100]);
   });
+
+  it.each([
+    ['amount', { amount: -9001 }],
+    ['day', { date: '2026-03-11' }],
+  ])(
+    'is asked about when its import is undone, with another %s, though it went',
+    async (_, edit) => {
+      const { settle } = await asked();
+      const { id } = hold();
+      updateTransactions(db, [id], { ...edit, notes: null }, 'manual');
+      // Only the day or the amount is left to tell.
+      db.update(transactions).set({ manualFields: [] }).run();
+      expect((await settle('remove', id)).status).toBe(200);
+      const batch = db.select().from(importBatches).all().at(0);
+      const plan: UndoPlan = await ok('GET', `/imports/${batch?.id}/undo`);
+      expect(plan).toMatchObject({ edited: 1 });
+      db.update(transactions)
+        .set({ amount: -9000, date: '2026-03-10' })
+        .where(eq(transactions.id, id))
+        .run();
+      expect(await ok('GET', `/imports/${batch?.id}/undo`)).toMatchObject({ edited: 0 });
+    },
+  );
 
   it('is no question any more when it posts or the bank has it again', async () => {
     const { connection } = await asked();

@@ -4,13 +4,14 @@ import {
   type Delimiter,
   dateOrders,
   type FileAccount,
+  type ImportRoute,
   maxFileRows,
 } from '../../../shared/imports.ts';
 import { foldText } from '../../../shared/names.ts';
 import { refuseFile } from './decode.ts';
 import { hideNumber, keyShower } from './keys.ts';
-import type { ParsedBalance, ParsedRow, ParsedSource } from './parsed.ts';
-import { isMoneyText, parseAmount, parseDate, readsAsNumber } from './values.ts';
+import { mainCurrencies, type ParsedBalance, type ParsedRow, type ParsedSource } from './parsed.ts';
+import { currenciesIn, isMoneyText, parseAmount, parseDate, readsAsNumber } from './values.ts';
 
 type Cells = string[];
 
@@ -134,11 +135,23 @@ export interface AccountReading extends FileAccount {
   run: Run | null;
 }
 
+/** Finds where the rows of an account in the file go, once those are read. */
+export type FindRoutes = (
+  rows: ParsedRow[],
+) => (account: FileAccount) => Pick<ImportRoute, 'currency' | 'accountId'> | undefined;
+
+/** Until somebody says so, marks at amounts are no sign of another account. */
+const undivided: FindRoutes = (rows) => {
+  const main = mainCurrencies(rows);
+  return ({ accountKey }) => ({ currency: main.get(accountKey) ?? null });
+};
+
 /** `accountColumns` are known to hold numbers of accounts, also when the mapping says otherwise. */
 export function readCsv(
   table: Cells[],
   mapping: CsvMapping,
   accountColumns: number[] = [],
+  findRoutes: FindRoutes = undivided,
 ): CsvReading {
   const { currency, status, category, tags, notes, externalId, checkNumber } = mapping;
   const rows: ParsedRow[] = [];
@@ -198,12 +211,19 @@ export function readCsv(
       );
     }
     const shape = shapeOf(cells);
-    const read = shape === 'wide' ? null : readAmount(cells, mapping, usual);
+    const found = shape === 'wide' ? null : readAmount(cells, mapping, usual);
+    const balance = (shape === 'wide' ? null : cell(mapping.balance)) ?? '';
+    const money = compareCurrencies(
+      found?.currency ?? shown(currency)?.toUpperCase() ?? null,
+      `${cells[found?.trace.column ?? -1] ?? ''} ${balance}`,
+    );
+    const read = money.isClear ? found : null;
     rows.push({
       line: index + 1,
       accountKey: keyOf(keys.join(' ')),
       accountName: shown(mapping.accountName),
-      currency: read?.currency ?? shown(currency)?.toUpperCase() ?? null,
+      currency: money.currency,
+      ...(money.isMarked && { isMarked: true as const }),
       date: parseDate(day, mapping.dateOrder),
       amount: read?.amount ?? null,
       description: bankText.join(' ') || null,
@@ -216,12 +236,11 @@ export function readCsv(
       notes: shown(notes),
     });
     traces.push({ ...(read?.trace ?? { column: null, way: null, written: 0 }), shape });
-    const balance = shape === 'wide' ? null : cell(mapping.balance);
-    running.push(parseAmount(balance ?? '', mapping.decimal));
+    running.push(money.isClear ? parseAmount(balance, mapping.decimal) : null);
   }
   if (rows.length > maxFileRows) refuseLong();
   const name = mapping.hasHeader ? (table[mapping.skipRows]?.[mapping.balance ?? -1] ?? '') : '';
-  const followed = followAccounts(rows, running, mapping, isAvailable(name));
+  const followed = followAccounts(rows, running, mapping, isAvailable(name), findRoutes);
   return {
     source: {
       rows,
@@ -234,6 +253,21 @@ export function readCsv(
     ...{ traces, leftOut, hide },
     accounts: followed.map(({ closing: _, ...account }) => account),
   };
+}
+
+/**
+ * The currency of a row: the one that its cell or column for that gives, or else the one that the texts
+ * of its amount and its balance name (`isMarked`). When these name two, nothing says which of them the
+ * money is in.
+ */
+function compareCurrencies(given: string | null, texts: string) {
+  const marked = currenciesIn(texts);
+  // The cell can have a currency that the app does not have.
+  const own = given === null ? [] : [currenciesIn(given).values().next().value ?? given];
+  const [first = null, ...others] = new Set([...own, ...marked]);
+  const isClear = others.length === 0;
+  const isMarked = given === null && isClear && first !== null;
+  return { currency: isMarked ? first : given, isMarked, isClear };
 }
 
 /** A name of what can be spent, which leaves out what is on hold or adds a credit limit. */
@@ -543,12 +577,25 @@ function walk(rows: Step[], sign: 1 | -1, newest: 'first' | 'last') {
 function followAccounts(
   rows: ParsedRow[],
   running: (number | null)[],
-  { amount, balance }: CsvMapping,
+  { amount, balance, currency: currencyColumn }: CsvMapping,
   isAvailable: boolean,
+  findRoutes: FindRoutes,
 ): (AccountReading & { closing: ParsedBalance | undefined })[] {
   const currencies = amount?.kind === 'perCurrency' ? Object.keys(amount.columns) : [];
+  // Where only marks name a currency, one balance runs through all rows of a number. Those that go to
+  // the same account as the rows without a mark are read as one with them.
+  const isMixed =
+    currencyColumn === null && currencies.length === 0 && rows.some(({ isMarked }) => isMarked);
+  const routeOf = isMixed ? findRoutes(rows) : null;
+  const currencyOf = ({ accountKey, currency }: ParsedRow) => {
+    const main = routeOf?.({ accountKey, currency: null });
+    const isMain = main && routeOf?.({ accountKey, currency })?.accountId === main.accountId;
+    return isMain ? main.currency : currency;
+  };
   const accounts = new Map<string, FileAccount & { places: number[]; posted: number[] }>();
-  for (const [place, { accountKey, currency: own, pending }] of rows.entries()) {
+  for (const [place, row] of rows.entries()) {
+    const { accountKey, pending } = row;
+    const own = currencyOf(row);
     // An amount that cannot be read has no currency here, and could be in any of the columns.
     const isStray = own === null && currencies.length > 0;
     for (const currency of isStray ? currencies : [own]) {
@@ -559,13 +606,28 @@ function followAccounts(
       if (!pending) account.posted.push(place);
     }
   }
+  // A row of another account stands among those that the balance runs through. It counts there as one
+  // that cannot be read, or the step over it would look wrong.
+  const all = isMixed
+    ? Map.groupBy(
+        rows.flatMap(({ pending }, place) => (pending ? [] : place)),
+        (place) => rows[place]?.accountKey,
+      )
+    : null;
   return [...accounts.values()].map(({ posted, ...account }) => {
     if (balance === null) return { ...account, run: null, closing: undefined };
-    const own = posted.map((place) => ({
+    const steps = all?.get(account.accountKey) ?? posted;
+    const isOwn = new Set(posted);
+    const read = (place: number) => ({
       ...(rows[place] as ParsedRow),
       balance: running[place] ?? null,
-    }));
-    const run = followBalance(own);
+    });
+    const own = posted.map(read);
+    const run = followBalance(
+      steps.map((place) =>
+        isOwn.has(place) ? read(place) : { ...read(place), amount: null, balance: null },
+      ),
+    );
     // The balance after the newest row has all of them, whatever day that row itself is of.
     const lastDay = own
       .flatMap(({ date }) => date ?? [])
@@ -575,7 +637,7 @@ function followAccounts(
       const row = newest === 'last' ? own.at(-1) : own[0];
       // The balance of an older row is not the latest one when the newest row cannot be read.
       if (!row?.date || !lastDay || row.amount === null || row.balance === null) return null;
-      const { accountKey, currency } = row;
+      const { accountKey, currency } = account;
       // A balance that goes down with money in says what is owed.
       const closing = sign === 1 ? row.balance : -row.balance || 0;
       const found = { accountKey, currency, date: lastDay, balance: closing };
@@ -585,7 +647,8 @@ function followAccounts(
     const isCertain = closings.every(
       (one) => one && one.date === closing?.date && one.balance === closing.balance,
     );
-    const inFile = (some: number[]) => some.map((place) => posted[place] as number);
+    const inFile = (some: number[]) =>
+      some.map((place) => steps[place] as number).filter((place) => isOwn.has(place));
     const { followed, checked, after, failed } = run;
     return {
       ...account,

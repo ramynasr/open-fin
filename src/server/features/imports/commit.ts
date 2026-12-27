@@ -75,6 +75,11 @@ export interface BatchChanges {
    * had them then. Missing in an import from before that was possible.
    */
   made?: { id: string; work: string }[];
+  /**
+   * Added rows that a sync deleted, as the bank no longer had them, with the fingerprint that it took
+   * from them. Missing when there are none, or when that was before it was kept.
+   */
+  vanished?: { id: string; fingerprint: string }[];
   /** What was known of rows that were gone for good, with the ones that were added for them. */
   unburied: { transactionId: string; tombstones: Tombstone[] }[];
   balances: {
