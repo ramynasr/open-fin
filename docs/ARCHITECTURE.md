@@ -1286,6 +1286,10 @@ rule about writing transactions, and there because the helper keeps from happeni
   `invalidate` is done once the queries on the page have their new answers, and forms wait for that. Give
   `isBackground: true` to one that every page has, such as the count on the bell, so that no form waits
   for it.
+  - **Without the lists that show an edit already.** The register can have a hundred pages loaded, and a refresh
+    asks for each of them again. `features/transactions/loaded-lists.ts` therefore says of an edit in which loaded
+    lists it can move a row or change a balance, and `invalidateExcept` leaves the others alone. A new filter of the
+    register belongs in its table `looksAt`; without that, every edit refreshes the lists that use the filter.
   - **When it is asked for again.** Opening a page or a dialog always asks. A return to the tab asks only for what may
     have changed: `lib/data-version.ts` looks at `Open-Fin-Changes` on each return and every 15 seconds, and loads
     what is on the page again after a change made elsewhere or when another day begins. After a change made here,
@@ -1373,7 +1377,7 @@ invented data in all its states.
 | `ChipRow` | Chosen things, each with a button to take it off |
 | `charts/`: `BarSeries`, `StackedBars`, `LineSeries`, `Donut` | One figure over time; its make-up over time; movement; shares of one total. The table that stands for a chart is one Tab stop, and Enter opens a figure |
 | `charts/`: `Flow` | What came in on the left and where it went on the right, as shares of one total. Each side is one Tab stop |
-| `charts/`: `Heatgrid`, `Sparkline` | Groups against periods, as one Tab stop when its cells open something; a trend inside a card or table row |
+| `charts/`: `Heatgrid`, `Sparkline` | Groups against periods, as one Tab stop when its cells open something, with only the rows in view drawn when there are more than 60; a trend inside a card or table row |
 
 - Charts take plain numbers and a `formatValue` callback. Colours come from
   `src/web/lib/chart-colors.ts` only. Pass a record's stored colour with its series, so that it looks
