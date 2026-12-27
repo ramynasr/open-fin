@@ -5,7 +5,6 @@ import { Choices } from '@/web/components/choices';
 import { FormDialog } from '@/web/components/form-dialog';
 import { Money } from '@/web/components/money';
 import { formatDate } from '@/web/lib/date-text';
-import { FormFields } from '../accounts/form-field';
 import type { DialogState } from './dialogs';
 import { linksQuery, useLink, useOccurrenceActions } from './queries';
 
@@ -88,22 +87,20 @@ function LinkTransactionDialog({ row, ...dialog }: DialogState & { row: Transact
       }}
     >
       <div ref={box} tabIndex={-1} className="outline-none">
-        <FormFields locked={link.isPending}>
-          <Choices
-            label="Series"
-            source={links}
-            empty="No series in this currency and direction has an open date. Add one on the Recurring page."
-            value={chosen}
-            onChange={setChosen}
-            choices={(links.data?.open ?? []).map((each) => ({
-              value: each.id,
-              label: `${each.name}, due ${formatDate(each.dueDate)}`,
-              title: each.name,
-              detail: `Due ${formatDate(each.dueDate)}`,
-              amount: <Money amount={each.expected} currency={each.currency} tone="direction" />,
-            }))}
-          />
-        </FormFields>
+        <Choices
+          label="Series"
+          source={links}
+          empty="No series in this currency and direction has an open date. Add one on the Recurring page."
+          value={chosen}
+          onChange={setChosen}
+          choices={(links.data?.open ?? []).map((each) => ({
+            value: each.id,
+            label: `${each.name}, due ${formatDate(each.dueDate)}`,
+            title: each.name,
+            detail: `Due ${formatDate(each.dueDate)}`,
+            amount: <Money amount={each.expected} currency={each.currency} tone="direction" />,
+          }))}
+        />
       </div>
     </FormDialog>
   );

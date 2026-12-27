@@ -15,13 +15,13 @@ interface SentRequest {
 /**
  * Opens a page of the app on a stand-in for the server. `answer` gives a body, or a `Response`. Give
  * a `history` to go to other pages from there. The bell, which every page has, gets its own answer unless
- * the test `answersBell`.
+ * the test `answersBell`. `reference` can hold back the accounts, categories and tags, or refuse them.
  */
 export function openPage(
   path: string,
   answer: (request: SentRequest & { query: URLSearchParams }) => unknown,
   history = createMemoryHistory({ initialEntries: [path] }),
-  { answersBell = false } = {},
+  { answersBell = false, reference = (): unknown => testReference } = {},
 ) {
   // happy-dom does no layout, and a table draws nothing in a box without height.
   vi.spyOn(HTMLElement.prototype, 'clientHeight', 'get').mockReturnValue(2000);
@@ -32,10 +32,10 @@ export function openPage(
     const body = typeof init.body === 'string' ? JSON.parse(init.body) : (init.body ?? null);
     const request = { method: init.method ?? 'GET', path: pathname, body };
     if (request.method !== 'GET') changes.push(request);
-    if (pathname === '/api/reference') return Response.json(testReference);
     if (pathname === '/api/notifications/unread' && !answersBell)
       return Response.json({ count: 0 });
-    const result = (await answer({ ...request, query })) ?? null;
+    const isReference = pathname === '/api/reference';
+    const result = (await (isReference ? reference() : answer({ ...request, query }))) ?? null;
     if (result instanceof Response) return result;
     return result === null ? new Response(null, { status: 204 }) : Response.json(result);
   });

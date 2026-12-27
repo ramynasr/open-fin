@@ -3,7 +3,6 @@ import type { Occurrence } from '@/shared/recurring';
 import { FormDialog } from '@/web/components/form-dialog';
 import { TransactionChoice, useTransactionSearch } from '@/web/components/transaction-choice';
 import { formatDate } from '@/web/lib/date-text';
-import { FormFields } from '../accounts/form-field';
 import type { DialogState } from './dialogs';
 import { paymentsQuery, useLink } from './queries';
 
@@ -34,17 +33,15 @@ export function LinkPaymentDialog({
         link.mutate({ id, transactionId: payment.id }, { onSuccess });
       }}
     >
-      <FormFields locked={link.isPending}>
-        <TransactionChoice
-          search={search}
-          hint="Every account in the same currency"
-          label="Transactions"
-          source={payments}
-          found={found}
-          currency={currency}
-          empty={search.text ? 'No transaction matches.' : 'No transaction is free to link.'}
-        />
-      </FormFields>
+      <TransactionChoice
+        search={search}
+        hint="Every account in the same currency"
+        label="Transactions"
+        source={payments}
+        found={found}
+        currency={currency}
+        empty={search.text ? 'No transaction matches.' : 'No transaction is free to link.'}
+      />
     </FormDialog>
   );
 }

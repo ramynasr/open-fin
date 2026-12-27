@@ -2,7 +2,7 @@ import type { Locator, Page } from '@playwright/test';
 import { addAccount, addPayee, addTransaction } from '../src/server/lib/testing';
 import { addDays, today } from '../src/shared/dates';
 import type { RulePreview } from '../src/shared/rules';
-import { changeDatabase } from './register';
+import { changeDatabase, withDatabase } from './register';
 import { expect, test } from './test';
 
 const rows = (page: Page) => page.locator('tr[data-row]');
@@ -429,4 +429,80 @@ test('a long list has a search, and shows a rule where it goes', async ({ page, 
   await expect(rows(page).last()).toBeInViewport({ ratio: 1 });
   await expect(rows(page).nth(2)).toContainText('Zebra crossing');
   expect(sent).toHaveLength(4);
+});
+
+/** Holds back the answers to these requests until what it returns is called. */
+async function holdBack(page: Page, url: string) {
+  const { promise: held, resolve: release } = Promise.withResolvers<void>();
+  await page.route(url, async (route) => {
+    await held;
+    await route.continue();
+  });
+  return release;
+}
+
+test('a link that answers late leaves a form alone that was opened meanwhile', async ({
+  page,
+  freshApp,
+}) => {
+  addPayments(freshApp.databasePath, 'Juniper Curb Lot', 'Parking');
+  const id = withDatabase(
+    freshApp.databasePath,
+    (db) => db.$client.prepare('select id from transactions limit 1').pluck().get() as string,
+  );
+  for (const [address, add] of [
+    [`/transactions?open=${id}`, 'Add transaction'],
+    [`/settings/rules?like=${id}`, 'Add rule'],
+  ] as const) {
+    const release = await holdBack(page, `**/api/transactions/${id}`);
+    const asked = page.waitForRequest(`**/api/transactions/${id}`);
+    await page.goto(`${freshApp.url}${address}`);
+    await asked;
+    await page.getByRole('button', { name: add, exact: true }).first().click();
+    const form = page.getByRole('dialog');
+    const field = form.getByLabel(add === 'Add rule' ? 'Name' : 'Notes', { exact: true });
+    await field.fill('Typed meanwhile');
+    await expect(page).toHaveURL(`${freshApp.url}${address.split('?')[0]}`);
+    release();
+    await page.waitForLoadState('networkidle');
+    await expect(form).toHaveCount(1);
+    await expect(field).toHaveValue('Typed meanwhile');
+    await page.unrouteAll();
+  }
+});
+
+test('a rule that is edited before the tags have loaded keeps those there are', async ({
+  page,
+  freshApp,
+}) => {
+  const tag = changeDatabase(freshApp.databasePath, (db) => {
+    const { $client } = db;
+    const tag = $client.prepare('select id, name from tags limit 1').get() as Record<
+      'id' | 'name',
+      string
+    >;
+    const gone = '01890000-0000-7000-8000-00000000dead';
+    $client
+      .prepare(
+        "update rules set actions = json_set(actions, '$.addTagIds', json(?)) where name = ?",
+      )
+      .run(JSON.stringify([gone, tag.id]), 'Coffee places');
+    return tag;
+  });
+  const release = await holdBack(page, '**/api/reference?*');
+  await page.goto(`${freshApp.url}/settings/rules`);
+  const actions = page.getByRole('button', { name: 'Actions for Coffee places' });
+  await actions.click();
+  await page.getByRole('menuitem', { name: 'Edit…' }).click();
+  const form = page.getByRole('dialog', { name: 'Edit rule' });
+  await form.getByLabel('Name', { exact: true }).fill('Cafés');
+  release();
+  await expect(form.getByRole('button', { name: `Remove ${tag.name}` })).toBeVisible();
+  const saved = page.waitForRequest((request) => request.method() === 'PATCH');
+  await form.getByRole('button', { name: 'Save', exact: true }).click();
+  expect((await saved).postDataJSON()).toMatchObject({
+    name: 'Cafés',
+    actions: { addTagIds: [tag.id] },
+  });
+  await expect(form).toHaveCount(0);
 });

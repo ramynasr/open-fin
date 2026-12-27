@@ -7,6 +7,7 @@ import { z } from 'zod';
 import { givenPassword, newPassword, passwordLength } from '@/shared/access';
 import { Field } from '@/web/components/field';
 import { FormDialog } from '@/web/components/form-dialog';
+import { FormFields } from '@/web/components/form-fields';
 import { PageShell } from '@/web/components/page-shell';
 import { ErrorState, LoadingState } from '@/web/components/states';
 import { Button } from '@/web/components/ui/button';
@@ -133,21 +134,23 @@ function PasswordForm({ hasPassword }: { hasPassword: boolean }) {
         </p>
       )}
       <NameForPasswordManager />
-      {hasPassword &&
-        field(
-          'Current password',
-          'current',
-          register('current'),
-          errors.current?.message ?? (isWrong(error) ? error?.message : undefined),
+      <FormFields locked={isPending}>
+        {hasPassword &&
+          field(
+            'Current password',
+            'current',
+            register('current'),
+            errors.current?.message ?? (isWrong(error) ? error?.message : undefined),
+          )}
+        {field(
+          'New password',
+          'new',
+          register('next'),
+          errors.next?.message,
+          `At least ${passwordLength.min} characters. A few words in a row are easy to remember and hard to guess.`,
         )}
-      {field(
-        'New password',
-        'new',
-        register('next'),
-        errors.next?.message,
-        `At least ${passwordLength.min} characters. A few words in a row are easy to remember and hard to guess.`,
-      )}
-      {field('New password again', 'new', register('again'), errors.again?.message)}
+        {field('New password again', 'new', register('again'), errors.again?.message)}
+      </FormFields>
       <Button type="submit" disabled={isPending} focusableWhenDisabled>
         {isPending ? 'Saving…' : hasPassword ? 'Change password' : 'Set password'}
       </Button>

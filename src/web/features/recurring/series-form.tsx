@@ -36,7 +36,6 @@ import { Switch } from '@/web/components/ui/switch';
 import { Textarea } from '@/web/components/ui/textarea';
 import { useReference } from '@/web/lib/reference';
 import { today, useToday } from '@/web/lib/today';
-import { FormFields } from '../accounts/form-field';
 import { kindLabels, matchLabels } from './labels';
 import { useSaveSeries } from './queries';
 import { moveStart, type ScheduleDraft, toDraft, toSchedule } from './schedule-draft';
@@ -247,257 +246,252 @@ export function SeriesForm({ series, found, ...dialog }: SeriesFormProps) {
       }
       onSubmit={submit}
       submitLabel={series ? 'Save' : 'Add'}
-      pending={isSubmitting || save.isPending}
+      checking={isSubmitting}
+      pending={save.isPending}
       dirty={isDirty}
       errors={save.error ? [save.error.message] : []}
     >
-      <FormFields locked={save.isPending}>
-        {canBe.length > 1 && (
-          <Field label="Kind">
-            <SegmentedControl label="Kind" options={canBe} value={kind} onChange={changeKind} />
+      {canBe.length > 1 && (
+        <Field label="Kind">
+          <SegmentedControl label="Kind" options={canBe} value={kind} onChange={changeKind} />
+        </Field>
+      )}
+      <Controller
+        control={control}
+        name="payeeName"
+        render={({ field: { onChange: _, ...field } }) => (
+          <Field
+            label="Payee"
+            hint="Transactions are matched by it"
+            error={errors.payeeName?.message}
+          >
+            {(props) => (
+              <PayeeInput
+                {...field}
+                {...props}
+                onChange={(name, payee) => {
+                  change('payeeName', name);
+                  const categoryId = getValues('categoryId');
+                  if (series || isTransfer) return;
+                  // One that was chosen stays. While a name is typed, others match on the way.
+                  if (categoryId !== null && categoryId !== suggested.current) return;
+                  // The category of a transfer is none that a bill or income can have.
+                  const usual = reference?.categories.find(
+                    ({ id }) => id === payee?.defaultCategoryId,
+                  );
+                  suggested.current = usual && usual.kind !== 'transfer' ? usual.id : null;
+                  if (categoryId !== suggested.current) change('categoryId', suggested.current);
+                }}
+              />
+            )}
           </Field>
         )}
+      />
+      <div className="grid items-start gap-4 sm:grid-cols-2">
         <Controller
           control={control}
-          name="payeeName"
-          render={({ field: { onChange: _, ...field } }) => (
-            <Field
-              label="Payee"
-              hint="Transactions are matched by it"
-              error={errors.payeeName?.message}
-            >
+          name="amount"
+          render={({ field }) => (
+            <Field label="Amount" error={errors.amount && 'Enter an amount'}>
               {(props) => (
-                <PayeeInput
+                <MoneyInput
                   {...field}
                   {...props}
-                  onChange={(name, payee) => {
-                    change('payeeName', name);
-                    const categoryId = getValues('categoryId');
-                    if (series || isTransfer) return;
-                    // One that was chosen stays. While a name is typed, others match on the way.
-                    if (categoryId !== null && categoryId !== suggested.current) return;
-                    // The category of a transfer is none that a bill or income can have.
-                    const usual = reference?.categories.find(
-                      ({ id }) => id === payee?.defaultCategoryId,
-                    );
-                    suggested.current = usual && usual.kind !== 'transfer' ? usual.id : null;
-                    if (categoryId !== suggested.current) change('categoryId', suggested.current);
-                  }}
+                  signed={false}
+                  currency={currencyOf(accountId) ?? series?.currency ?? reference?.defaultCurrency}
                 />
               )}
             </Field>
           )}
         />
-        <div className="grid items-start gap-4 sm:grid-cols-2">
-          <Controller
-            control={control}
-            name="amount"
-            render={({ field }) => (
-              <Field label="Amount" error={errors.amount && 'Enter an amount'}>
-                {(props) => (
-                  <MoneyInput
-                    {...field}
-                    {...props}
-                    signed={false}
-                    currency={
-                      currencyOf(accountId) ?? series?.currency ?? reference?.defaultCurrency
-                    }
-                  />
-                )}
-              </Field>
-            )}
-          />
-          <Field label="Matches">
-            {({ id, ...props }) => (
-              <Select
-                items={matchLabels}
-                value={watch('matchMode')}
-                onValueChange={(mode) => mode && change('matchMode', mode)}
-              >
-                <SelectTrigger id={id} className="w-full" {...props}>
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent alignItemWithTrigger={false}>
-                  {matchModes.map((mode) => (
-                    <SelectItem key={mode} value={mode}>
-                      {matchLabels[mode]}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-            )}
-          </Field>
-          <Controller
-            control={control}
-            name="accountId"
-            render={({ field, fieldState }) => {
-              const label = isTransfer ? 'From account' : 'Account';
-              return (
-                <Field label={label} error={fieldState.error && 'Choose an account'}>
-                  <AccountPicker
-                    {...field}
-                    label={label}
-                    aria-invalid={fieldState.invalid}
-                    // The amounts of what was paid stay in the currency they have.
-                    offers={({ currency }) => !series || currency === series.currency}
-                    onChange={(id) => {
-                      // A transfer stays in one currency.
-                      const other = currencyOf(getValues('toAccountId'));
-                      if (other && other !== currencyOf(id)) change('toAccountId', null);
-                      change('accountId', id);
-                    }}
-                  />
-                </Field>
-              );
-            }}
-          />
-          {isTransfer && (
-            <Controller
-              control={control}
-              name="toAccountId"
-              render={({ field, fieldState }) => (
-                <Field
-                  label="To account"
-                  hint="In the same currency"
-                  error={fieldState.error?.message}
-                >
-                  <AccountPicker
-                    {...field}
-                    label="To account"
-                    aria-invalid={fieldState.invalid}
-                    offers={({ id, currency }) =>
-                      id !== accountId && (!accountId || currency === currencyOf(accountId))
-                    }
-                  />
-                </Field>
-              )}
-            />
+        <Field label="Matches">
+          {({ id, ...props }) => (
+            <Select
+              items={matchLabels}
+              value={watch('matchMode')}
+              onValueChange={(mode) => mode && change('matchMode', mode)}
+            >
+              <SelectTrigger id={id} className="w-full" {...props}>
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent alignItemWithTrigger={false}>
+                {matchModes.map((mode) => (
+                  <SelectItem key={mode} value={mode}>
+                    {matchLabels[mode]}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
           )}
+        </Field>
+        <Controller
+          control={control}
+          name="accountId"
+          render={({ field, fieldState }) => {
+            const label = isTransfer ? 'From account' : 'Account';
+            return (
+              <Field label={label} error={fieldState.error && 'Choose an account'}>
+                <AccountPicker
+                  {...field}
+                  label={label}
+                  aria-invalid={fieldState.invalid}
+                  // The amounts of what was paid stay in the currency they have.
+                  offers={({ currency }) => !series || currency === series.currency}
+                  onChange={(id) => {
+                    // A transfer stays in one currency.
+                    const other = currencyOf(getValues('toAccountId'));
+                    if (other && other !== currencyOf(id)) change('toAccountId', null);
+                    change('accountId', id);
+                  }}
+                />
+              </Field>
+            );
+          }}
+        />
+        {isTransfer && (
           <Controller
             control={control}
-            name="categoryId"
-            render={({ field: { value, onChange: _, ...field } }) => (
-              <Field label="Category" hint={isTransfer && !value && 'Left open, it is a transfer'}>
-                <CategoryPicker
+            name="toAccountId"
+            render={({ field, fieldState }) => (
+              <Field
+                label="To account"
+                hint="In the same currency"
+                error={fieldState.error?.message}
+              >
+                <AccountPicker
                   {...field}
-                  label="Category"
-                  allowNone={!isTransfer}
-                  includeTransfers={isTransfer}
-                  offers={(category) => (category.kind === 'transfer') === isTransfer}
-                  value={value ?? (isTransfer ? null : none)}
-                  onChange={(id) => {
-                    suggested.current = null;
-                    change('categoryId', id === none ? null : id);
-                  }}
+                  label="To account"
+                  aria-invalid={fieldState.invalid}
+                  offers={({ id, currency }) =>
+                    id !== accountId && (!accountId || currency === currencyOf(accountId))
+                  }
                 />
               </Field>
             )}
           />
-        </div>
-        {/* The preview stays in view while what it describes is changed. Nothing hides under it. */}
-        <div className="space-y-4 **:scroll-mt-32">
-          <SchedulePreview
-            draft={schedule}
-            startDate={startDate}
-            endDate={showsEnd ? endDate : null}
-            today={currentDay}
-            isClosed={isAnyClosed}
+        )}
+        <Controller
+          control={control}
+          name="categoryId"
+          render={({ field: { value, onChange: _, ...field } }) => (
+            <Field label="Category" hint={isTransfer && !value && 'Left open, it is a transfer'}>
+              <CategoryPicker
+                {...field}
+                label="Category"
+                allowNone={!isTransfer}
+                includeTransfers={isTransfer}
+                offers={(category) => (category.kind === 'transfer') === isTransfer}
+                value={value ?? (isTransfer ? null : none)}
+                onChange={(id) => {
+                  suggested.current = null;
+                  change('categoryId', id === none ? null : id);
+                }}
+              />
+            </Field>
+          )}
+        />
+      </div>
+      {/* The preview stays in view while what it describes is changed. Nothing hides under it. */}
+      <div className="space-y-4 **:scroll-mt-32">
+        <SchedulePreview
+          draft={schedule}
+          startDate={startDate}
+          endDate={showsEnd ? endDate : null}
+          today={currentDay}
+          isClosed={isAnyClosed}
+        />
+        <div className="grid items-start gap-4 sm:grid-cols-2">
+          <Controller
+            control={control}
+            name="startDate"
+            render={({ field }) => (
+              <Field
+                label={schedule.every === 'once' ? 'Date' : 'First date'}
+                error={errors.startDate && 'Enter a date'}
+                hint={
+                  isLeftBehind &&
+                  'If it fell due while its account was closed, saving dismisses it. To have it due, choose its new date now.'
+                }
+              >
+                {(props) => (
+                  // biome-ignore lint/a11y/noStaticElementInteractions: only hears of the focus
+                  <div
+                    onFocus={({ currentTarget, relatedTarget }) => {
+                      if (!currentTarget.contains(relatedTarget)) beforeStart.current = schedule;
+                    }}
+                  >
+                    <DatePicker
+                      {...field}
+                      {...props}
+                      onChange={(next) => {
+                        // Not from the last key: half a date is one too, and what was chosen could
+                        // look as if it followed that.
+                        if (next) {
+                          change('schedule', moveStart(beforeStart.current ?? schedule, next));
+                        }
+                        change('startDate', next);
+                      }}
+                    />
+                  </div>
+                )}
+              </Field>
+            )}
           />
-          <div className="grid items-start gap-4 sm:grid-cols-2">
+          {showsEnd && (
             <Controller
               control={control}
-              name="startDate"
-              render={({ field }) => (
+              name="endDate"
+              render={({ field, fieldState }) => (
                 <Field
-                  label={schedule.every === 'once' ? 'Date' : 'First date'}
-                  error={errors.startDate && 'Enter a date'}
+                  label="Ends"
                   hint={
-                    isLeftBehind &&
-                    'If it fell due while its account was closed, saving dismisses it. To have it due, choose its new date now.'
+                    schedule.every === 'once' ? 'Empty lets it fall due' : 'Empty goes on for good'
                   }
+                  error={fieldState.error?.message}
                 >
-                  {(props) => (
-                    // biome-ignore lint/a11y/noStaticElementInteractions: only hears of the focus
-                    <div
-                      onFocus={({ currentTarget, relatedTarget }) => {
-                        if (!currentTarget.contains(relatedTarget)) beforeStart.current = schedule;
-                      }}
-                    >
-                      <DatePicker
-                        {...field}
-                        {...props}
-                        onChange={(next) => {
-                          // Not from the last key: half a date is one too, and what was chosen could
-                          // look as if it followed that.
-                          if (next) {
-                            change('schedule', moveStart(beforeStart.current ?? schedule, next));
-                          }
-                          change('startDate', next);
-                        }}
-                      />
-                    </div>
-                  )}
+                  {(props) => <DatePicker {...field} {...props} min={startDate ?? undefined} />}
                 </Field>
               )}
             />
-            {showsEnd && (
-              <Controller
-                control={control}
-                name="endDate"
-                render={({ field, fieldState }) => (
-                  <Field
-                    label="Ends"
-                    hint={
-                      schedule.every === 'once'
-                        ? 'Empty lets it fall due'
-                        : 'Empty goes on for good'
-                    }
-                    error={fieldState.error?.message}
-                  >
-                    {(props) => <DatePicker {...field} {...props} min={startDate ?? undefined} />}
-                  </Field>
-                )}
-              />
-            )}
-          </div>
-          <ScheduleFields
-            value={schedule}
-            onChange={(next) => change('schedule', next)}
-            error={(errors.schedule as { message?: string } | undefined)?.message}
+          )}
+        </div>
+        <ScheduleFields
+          value={schedule}
+          onChange={(next) => change('schedule', next)}
+          error={(errors.schedule as { message?: string } | undefined)?.message}
+        />
+      </div>
+      <Field label="Name" hint="Empty takes the payee" error={errors.name?.message}>
+        {(props) => (
+          <Input
+            autoComplete="off"
+            placeholder={payeeName.trim()}
+            {...register('name')}
+            {...props}
           />
-        </div>
-        <Field label="Name" hint="Empty takes the payee" error={errors.name?.message}>
-          {(props) => (
-            <Input
-              autoComplete="off"
-              placeholder={payeeName.trim()}
-              {...register('name')}
-              {...props}
+        )}
+      </Field>
+      <Field label="Notes" error={errors.notes?.message}>
+        {(props) => <Textarea rows={2} {...register('notes')} {...props} />}
+      </Field>
+      <div className="space-y-1">
+        {exclusionFields.map((name) => (
+          // biome-ignore lint/a11y/noLabelWithoutControl: the switch brings its own input
+          <label key={name} className="flex min-h-9 tap-high items-center gap-3">
+            <Switch
+              aria-label={exclusionLabels[name]}
+              checked={watch(name)}
+              onCheckedChange={(checked) => change(name, checked)}
             />
-          )}
-        </Field>
-        <Field label="Notes" error={errors.notes?.message}>
-          {(props) => <Textarea rows={2} {...register('notes')} {...props} />}
-        </Field>
-        <div className="space-y-1">
-          {exclusionFields.map((name) => (
-            // biome-ignore lint/a11y/noLabelWithoutControl: the switch brings its own input
-            <label key={name} className="flex min-h-9 tap-high items-center gap-3">
-              <Switch
-                aria-label={exclusionLabels[name]}
-                checked={watch(name)}
-                onCheckedChange={(checked) => change(name, checked)}
-              />
-              {exclusionLabels[name]}
-            </label>
-          ))}
-          {(found?.excludeFromPlan || found?.excludeFromReports) && (
-            <p className="text-xs text-muted-foreground">
-              Its latest payment or that account is left out, so this starts left out too.
-            </p>
-          )}
-        </div>
-      </FormFields>
+            {exclusionLabels[name]}
+          </label>
+        ))}
+        {(found?.excludeFromPlan || found?.excludeFromReports) && (
+          <p className="text-xs text-muted-foreground">
+            Its latest payment or that account is left out, so this starts left out too.
+          </p>
+        )}
+      </div>
     </FormDialog>
   );
 }

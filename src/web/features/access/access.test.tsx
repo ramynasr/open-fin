@@ -172,6 +172,23 @@ it('sets a password, and wants it typed twice', async () => {
   expect((screen.getByLabelText('New password') as HTMLInputElement).value).toBe('');
 });
 
+it('cannot be typed over while a password is being set, which empties the form', async () => {
+  const saved = Promise.withResolvers<void>();
+  const state = { hasPassword: false, signedIn: true };
+  openPage('/settings/password', async ({ path, method }) => {
+    if (path === '/api/access') return { ...state };
+    if (method === 'PUT') await saved.promise;
+    return null;
+  });
+  const field = await screen.findByLabelText('New password');
+  type('New password', 'right words');
+  type('New password again', 'right words');
+  press('Set password');
+  await waitFor(() => expect(field.closest('fieldset')?.disabled).toBe(true));
+  saved.resolve();
+  await waitFor(() => expect(field.closest('fieldset')?.disabled).toBe(false));
+});
+
 it('keeps what a change says that ends after signing out to itself, then and later', async () => {
   const change = Promise.withResolvers<void>();
   const state = { hasPassword: true, signedIn: true };

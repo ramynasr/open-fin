@@ -24,6 +24,7 @@ const withQueries = ({ children }: { children: ReactNode }) => (
   <QueryClientProvider client={new QueryClient()}>{children}</QueryClientProvider>
 );
 const press = (name: string) => fireEvent.click(screen.getByRole('button', { name }));
+const isLocked = (field: HTMLElement) => !!field.closest('fieldset')?.disabled;
 const submit = () =>
   fireEvent.submit(screen.getByRole('textbox').closest('form') as HTMLFormElement);
 
@@ -310,6 +311,52 @@ describe.each(['dialog', 'sheet'] as const)('FormDialog as a %s', (variant) => {
     // Not again by itself when saving fails.
     rerender(dialog(false));
     expect(screen.queryByRole('alertdialog')).toBeNull();
+  });
+
+  it('locks its fields while it saves, and gives the focus back once that is done', async () => {
+    const dialog = (props: Partial<FormDialogProps>) => (
+      <FormDialog
+        open
+        title="Edit"
+        {...{ variant }}
+        onOpenChange={vi.fn()}
+        onSubmit={vi.fn()}
+        {...props}
+      >
+        <input aria-label="Name" />
+      </FormDialog>
+    );
+    const { rerender } = render(dialog({}));
+    const name = screen.getByLabelText('Name');
+    await waitFor(() => expect(document.activeElement).toBe(name));
+    rerender(dialog({ pending: true }));
+    expect(isLocked(name)).toBe(true);
+    // The switches and checkboxes of the app are no controls of the browser.
+    expect(name.closest('fieldset')?.inert).toBe(true);
+    // A locked field loses the focus, which would then be outside of the dialog.
+    expect(document.activeElement).not.toBe(name);
+    expect(screen.getByRole('dialog').contains(document.activeElement)).toBe(true);
+    rerender(dialog({ errors: ['Not like that'] }));
+    expect(isLocked(name)).toBe(false);
+    expect(name.closest('fieldset')?.inert).toBe(false);
+    expect(document.activeElement).toBe(name);
+
+    // Whoever went to a button meanwhile stays there.
+    rerender(dialog({ pending: true }));
+    const button = screen.getByRole('button', { name: 'Saving…' });
+    button.focus();
+    rerender(dialog({}));
+    expect(document.activeElement).toBe(button);
+  });
+
+  it('is held while it checks something before it saves, but its fields stay in use', () => {
+    const { onOpenChange, onSubmit } = open({ checking: true });
+    expect(isLocked(screen.getByLabelText('Name'))).toBe(false);
+    submit();
+    press('Cancel');
+    expect(screen.getByRole('button', { name: 'Saving…' })).toBeTruthy();
+    expect(onSubmit).not.toHaveBeenCalled();
+    expect(onOpenChange).not.toHaveBeenCalled();
   });
 
   it('leaves the focus on the button while saving, for when that fails', () => {
@@ -615,6 +662,31 @@ it.each(['form', 'question'] as const)(
     await waitFor(() => expect(document.activeElement).toBe(screen.getByRole('main')));
   },
 );
+
+it('leaves the focus in the question that it asks while that is carried out', async () => {
+  const dialog = (pending: boolean) => (
+    <FormDialog open title="Edit tag" {...{ pending }} onOpenChange={vi.fn()} onSubmit={vi.fn()}>
+      <input aria-label="Name" />
+      <ConfirmDialog
+        open
+        title="Merge tags"
+        confirmLabel="Merge"
+        onOpenChange={vi.fn()}
+        onConfirm={vi.fn()}
+      >
+        <a href="/">More</a>
+      </ConfirmDialog>
+    </FormDialog>
+  );
+  const { rerender } = render(dialog(false));
+  const more = await screen.findByRole('link', { name: 'More' });
+  more.focus();
+  rerender(dialog(true));
+  expect(isLocked(screen.getByLabelText('Name'))).toBe(true);
+  expect(document.activeElement).toBe(more);
+  rerender(dialog(false));
+  expect(document.activeElement).toBe(more);
+});
 
 it('dims the form behind the question that it asks', () => {
   const dimmed = () => document.querySelectorAll('[data-slot="dialog-overlay"]').length;

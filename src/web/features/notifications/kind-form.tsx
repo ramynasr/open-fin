@@ -25,7 +25,6 @@ import { ApiError } from '@/web/lib/api';
 import { referenceQueryOptions } from '@/web/lib/reference';
 import { useIsHere } from '@/web/lib/use-is-here';
 import { type TypedFieldProps, useTypedValue } from '@/web/lib/use-typed-value';
-import { FormFields } from '../accounts/form-field';
 import type { DialogProps } from '../records/changes';
 import { isOutdated, noticeSettingsQuery, useKindUpdate } from './queries';
 
@@ -127,17 +126,15 @@ export function KindForm({ kind: opened, ...dialog }: DialogProps & { kind: Noti
           : []
       }
     >
-      <FormFields locked={save.isPending}>
-        {Object.entries(fields).map(([name, field]) => (
-          <SettingField
-            key={name}
-            name={name}
-            field={field}
-            control={control}
-            gone={countGone(kind, name)}
-          />
-        ))}
-      </FormFields>
+      {Object.entries(fields).map(([name, field]) => (
+        <SettingField
+          key={name}
+          name={name}
+          field={field}
+          control={control}
+          gone={countGone(kind, name)}
+        />
+      ))}
     </FormDialog>
   );
 }

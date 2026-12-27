@@ -8,7 +8,6 @@ import { Checkbox } from '@/web/components/ui/checkbox';
 import { ApiError } from '@/web/lib/api';
 import { formatDate } from '@/web/lib/date-text';
 import { useReference } from '@/web/lib/reference';
-import { FormFields } from '../accounts/form-field';
 import type { DialogState } from './dialogs';
 import { creditsQuery, refundName, useLinkCredit, whyRefused } from './queries';
 
@@ -62,30 +61,28 @@ export function LinkCreditDialog({ refund, focusOnceLinked, ...dialog }: LinkCre
         });
       }}
     >
-      <FormFields locked={link.isPending}>
-        <TransactionChoice
-          search={search}
-          hint={`Money in, in every account in ${currency}`}
-          label={search.text ? 'Transactions found' : 'Transactions that could be it'}
-          source={credits}
-          found={found.map((each) => ({
-            ...each,
-            name: each.payeeName ?? each.originalDescription,
-          }))}
-          currency={currency}
-          empty={
-            search.text
-              ? 'No transaction matches.'
-              : 'None of the same payee or amount has come in. Search for it if it is there under another name.'
-          }
-        />
-        {canFile && (
-          <span className="flex min-h-8 items-center gap-2">
-            <Checkbox id={checkId} checked={isFiled} onCheckedChange={setIsFiled} />
-            <label htmlFor={checkId}>Also file this credit under {category.name}</label>
-          </span>
-        )}
-      </FormFields>
+      <TransactionChoice
+        search={search}
+        hint={`Money in, in every account in ${currency}`}
+        label={search.text ? 'Transactions found' : 'Transactions that could be it'}
+        source={credits}
+        found={found.map((each) => ({
+          ...each,
+          name: each.payeeName ?? each.originalDescription,
+        }))}
+        currency={currency}
+        empty={
+          search.text
+            ? 'No transaction matches.'
+            : 'None of the same payee or amount has come in. Search for it if it is there under another name.'
+        }
+      />
+      {canFile && (
+        <span className="flex min-h-8 items-center gap-2">
+          <Checkbox id={checkId} checked={isFiled} onCheckedChange={setIsFiled} />
+          <label htmlFor={checkId}>Also file this credit under {category.name}</label>
+        </span>
+      )}
     </FormDialog>
   );
 }

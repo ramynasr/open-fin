@@ -361,6 +361,24 @@ describe('a waiting import', () => {
     await waitFor(() => expect(body(changes)).toEqual({ ...seen, profileName: 'Chequing' }));
   });
 
+  it('keeps the name as it was sent until the import is saved', async () => {
+    const { opened, release } = gate();
+    open(preview, async ({ method }) => {
+      if (method !== 'POST') return;
+      await opened;
+      return batch;
+    });
+    await canImport();
+    fireEvent.click(screen.getByRole('checkbox', { name: /Give this way to read a file a name/ }));
+    const name = screen.getByRole('textbox', { name: 'Name' });
+    fireEvent.change(name, { target: { value: 'Chequing' } });
+    press('Import 2 transactions');
+    await waitFor(() => expect(name.closest('fieldset')?.disabled).toBe(true));
+    release();
+    expect(await screen.findByRole('heading', { name: 'Imported on Mar 20, 2026' })).toBeTruthy();
+    expect(document.activeElement).toBe(document.querySelector('main'));
+  });
+
   it('shows what is true now when that is something else by the time it is saved', async () => {
     const next = { ...preview, plan: 'plan 1', counts: { ...counts, added: 0, duplicate: 2 } };
     let hasChanged = false;
@@ -1414,6 +1432,23 @@ describe('the list of imports', () => {
     fireEvent.change(input, { target: { files: [new File(['x'], 'march.csv')] } });
     expect(await screen.findByRole('heading', { name: 'march.csv', level: 1 })).toBeTruthy();
     await waitFor(() => expect(document.activeElement?.id).toBe('settings-content'));
+  });
+
+  it('keeps the folder as it was sent until it is saved, which gives its whole path', async () => {
+    const { opened, release } = gate();
+    openPage('/settings/import', async ({ method, path }) => {
+      if (!path.endsWith('/folder')) return { items: [], nextCursor: null };
+      if (method !== 'PUT') return noFolder;
+      await opened;
+      return { ...noFolder, path: '/srv/statements' };
+    });
+    const folder = await screen.findByRole<HTMLInputElement>('textbox', { name: 'Folder' });
+    fireEvent.change(folder, { target: { value: '~/statements' } });
+    press('Watch this folder');
+    await waitFor(() => expect(folder.readOnly).toBe(true));
+    release();
+    await waitFor(() => expect(folder.value).toBe('/srv/statements'));
+    expect(folder.readOnly).toBe(false);
   });
 
   it('tells two saved ways for the files of one bank apart', async () => {

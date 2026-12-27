@@ -522,7 +522,10 @@ What is told, and when:
 - Nothing is shown as read, on or off before the server has it. A change that fails says why, and the pages
   ask again how things are.
 - `/transactions?open=<id>` opens a transaction that may be in no list. The register asks for it each time,
-  takes `open` out of the URL once the dialog is there, and says so when it was deleted.
+  takes `open` out of the URL once the dialog is there, and says so when it was deleted. Whoever opens
+  something else meanwhile keeps that, and the link is dropped. Whatever opens the editor with an answer
+  that it waits for goes through `open` or `expect` of `useTransactionEditor`, which see to that. Another
+  page that waits like this takes `useLateGuard`.
 
 **Rules.** A rule says what to look for and what to change. `src/shared/rules.ts` has their form and
 the engine, which is pure and never throws: `prepareRules` makes stored rules ready, each then has
@@ -570,7 +573,8 @@ preview showed. `runRules` does the same for a single row, without the pauses an
 
 In the browser, `src/web/features/rules/` has the page, the form and the preview. `useRuleFrom` opens
 the form for a rule like a transaction, as does `/settings/rules?like=<transaction id>`, and
-`/settings/rules?rule=<id>` opens that of a stored one. Whatever
+`/settings/rules?rule=<id>` opens that of a stored one, unless another dialog was opened meanwhile. The
+form takes out accounts and tags that are gone only once the list of them has loaded. Whatever
 changes existing transactions shows a preview first, and its button states the count; there is no undo.
 
 - Every rule comes with a `version`, which stands for what its form holds. A change, a switch and a move
@@ -1360,7 +1364,7 @@ invented data in all its states.
 | Component | Use it for |
 |---|---|
 | `DataTable` | Every list of records: sorting, selection, sections, sub-rows, loading on scroll, cards below 640 px. When the selected rows go and none are left, the focus goes to the first link or button of its empty state |
-| `FormDialog` | Creating and editing. `variant="sheet"` for long forms or editing beside a list. One press counts at a time (`useOnePress`), if `onSubmit` returns the promise of `handleSubmit`. `pending` from the press on Save until the answer: after "Discard changes" nothing may be written, so a form that waits for something before it sends the record adds `formState.isSubmitting`. With `dirty`, closing asks first, and so does Back in the browser. What the server refused goes once something is changed: a control without a `change` event of its own tells that with `useFormEdited()`, and a button that changes a value is an `EditButton` |
+| `FormDialog` | Creating and editing. `variant="sheet"` for long forms or editing beside a list. One press counts at a time (`useOnePress`), if `onSubmit` returns the promise of `handleSubmit`. `pending` while the record is saved: the dialog is held and its fields are locked (`FormFields`), as what is typed by then would be lost. After "Discard changes" nothing may be written, so a form that waits for something before it sends the record gives `checking={formState.isSubmitting}` too, which holds the dialog but leaves the fields in use. A form outside of a dialog puts its fields in `FormFields` itself. With `dirty`, closing asks first, and so does Back in the browser. What the server refused goes once something is changed: a control without a `change` event of its own tells that with `useFormEdited()`, and a button that changes a value is an `EditButton` |
 | `Field` | A control in a form with its label, a hint, and what is wrong with it. An amount or a date that cannot be read says so there by itself |
 | `ConfirmDialog` | Asking before an action; `typeToConfirm` when it cannot be undone |
 | `StatCard`, `DeltaBadge` | One headline figure; how a figure compares, and whether that is good |

@@ -18,6 +18,7 @@ import { DropdownMenuSeparator } from '@/web/components/ui/dropdown-menu';
 import { Switch } from '@/web/components/ui/switch';
 import { formatDate } from '@/web/lib/date-text';
 import { plural } from '@/web/lib/plural';
+import { useLateGuard } from '@/web/lib/use-late-guard';
 import { useKeptFocus } from '../accounts/use-kept-focus';
 import { useDialogs } from '../records/changes';
 import { ListSearch, NoMatches, SearchNote } from '../records/list-search';
@@ -58,7 +59,10 @@ export function RulesPage() {
   /** The rule that was added last, until the owner goes on to something else. */
   const [addedId, setAddedId] = useState<string | null>(null);
 
+  const { ask, forget } = useLateGuard();
+
   function open(dialog: Dialog) {
+    forget();
     setAddedId(null);
     openDialog(dialog);
   }
@@ -93,22 +97,31 @@ export function RulesPage() {
   const client = useQueryClient();
   // The list from before the rule was made or changed may still be there while it loads again.
   const isReady = !isFetching && !isPending && lookup.categories.size > 0;
+  const forgetLink = useEffectEvent(() => void navigate({ to: '/settings/rules', replace: true }));
   const openLinked = useEffectEvent(async () => {
-    const linked = data?.find(({ id }) => id === linkedId);
-    if (linked) open({ kind: 'form', rule: linked });
-    if (like) {
-      try {
-        const row = await client.fetchQuery(transactionQuery(like));
-        open({ kind: 'form', start: valuesLike(row) });
-      } catch (error) {
-        toast.error((error as Error).message);
-      }
+    if (props.open) return;
+    if (!like) {
+      const linked = data?.find(({ id }) => id === linkedId);
+      return linked ? open({ kind: 'form', rule: linked }) : forgetLink();
     }
-    void navigate({ to: '/settings/rules', replace: true });
+    const isCurrent = ask();
+    try {
+      const row = await client.fetchQuery(transactionQuery(like));
+      if (isCurrent()) open({ kind: 'form', start: valuesLike(row) });
+    } catch (error) {
+      if (!isCurrent()) return;
+      toast.error((error as Error).message);
+      forgetLink();
+    }
   });
   useEffect(() => {
     if ((linkedId || like) && isReady) void openLinked();
   }, [linkedId, like, isReady]);
+  // It has done its work, or whoever opened something else meanwhile keeps that.
+  const hasLink = !!(linkedId || like);
+  useEffect(() => {
+    if (hasLink && props.open) forgetLink();
+  }, [hasLink, props.open]);
 
   const box = useRef<HTMLElement>(null);
   const table = useRef<DataTableHandle>(null);

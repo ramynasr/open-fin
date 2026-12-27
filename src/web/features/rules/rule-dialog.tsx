@@ -24,6 +24,7 @@ import {
 } from '@/web/components/ui/select';
 import { Textarea } from '@/web/components/ui/textarea';
 import { api, send } from '@/web/lib/api';
+import { useReference } from '@/web/lib/reference';
 import type { DialogProps } from '../records/changes';
 import { useCreateTag } from '../tags/api';
 import { type Lookup, useLookup } from '../transactions/lookup';
@@ -52,7 +53,10 @@ const textHints: Record<RuleValues['match'], string> = {
     'A regular expression, found anywhere in the text. ^ stands for its start and $ for its end.',
 };
 
-/** Records that are gone cannot be chosen again, so they would only be in the way. */
+/**
+ * Records that are gone cannot be chosen again, so they would only be in the way. Which accounts and
+ * tags that are, only a list that has loaded can say.
+ */
 function withoutGone(values: RuleValues, { problems }: RuleItem, lookup: Lookup): RuleValues {
   const accountIds = problems.includes('account_gone')
     ? values.accountIds.filter((id) => lookup.accounts.has(id))
@@ -61,12 +65,19 @@ function withoutGone(values: RuleValues, { problems }: RuleItem, lookup: Lookup)
     ...values,
     accountIds,
     lostAccounts: values.accountIds.length > 0 && accountIds.length === 0,
-    ...(problems.includes('category_gone') && { categoryId: null }),
     ...(problems.includes('tag_gone') && {
       addTagIds: values.addTagIds.filter((id) => lookup.tags.has(id)),
     }),
   };
 }
+
+const needsLookup = ({ problems }: RuleItem) =>
+  problems.includes('account_gone') || problems.includes('tag_gone');
+
+const startOf = (rule: RuleItem): RuleValues => ({
+  ...valuesOf(rule),
+  ...(rule.problems.includes('category_gone') && { categoryId: null }),
+});
 
 export interface RuleDialogProps extends DialogProps {
   /** The rule to edit. Without one the form adds a new one. */
@@ -85,10 +96,16 @@ export interface RuleDialogProps extends DialogProps {
 export function RuleDialog(props: RuleDialogProps) {
   const { open, onOpenChange, rule, start, onAdded, finalFocus } = props;
   const lookup = useLookup();
+  const reference = useReference();
+  // A list of before may lack what was added since, and one that failed to load again says nothing.
+  const canLookUp = reference.isSuccess && !reference.isFetching;
+  /** Whether the form may still have records that are gone, until they can be looked up. */
+  const [mayHaveGone, setMayHaveGone] = useState(!!rule && needsLookup(rule) && !canLookUp);
   /** What is stored of the form, or what a new rule starts with. */
-  const [stored, setStored] = useState<RuleValues>(() =>
-    rule ? withoutGone(valuesOf(rule), rule, lookup) : { ...emptyValues, ...start },
-  );
+  const [stored, setStored] = useState<RuleValues>(() => {
+    if (!rule) return { ...emptyValues, ...start };
+    return canLookUp ? withoutGone(startOf(rule), rule, lookup) : startOf(rule);
+  });
   const [values, setValues] = useState(stored);
   const [appliesNow, setAppliesNow] = useState(false);
   const [overwriteManual, setOverwriteManual] = useState(false);
@@ -96,6 +113,12 @@ export function RuleDialog(props: RuleDialogProps) {
   /** The rule as this form knows it, also once a new one is saved but could not be run. */
   const [known, setKnown] = useState(rule);
   const ruleId = known?.id;
+  if (known && mayHaveGone && canLookUp) {
+    setMayHaveGone(false);
+    setStored(withoutGone(stored, known, lookup));
+    // What was filled in by now stays.
+    setValues(withoutGone(values, known, lookup));
+  }
   /** The rule was saved, whatever became of the run after that. */
   const [isSaved, setSaved] = useState(false);
   const body = useRef<HTMLDivElement>(null);
@@ -106,7 +129,9 @@ export function RuleDialog(props: RuleDialogProps) {
   const errors = showsErrors ? read.errors : {};
   const draft = read.rule;
   const run = { overwriteManual: appliesNow && overwriteManual };
-  const preview = useRulePreview(open && draft ? { ...run, ruleId, draft } : null);
+  // The server refuses a rule with something that is gone.
+  const isLookingUp = mayHaveGone && reference.isFetching;
+  const preview = useRulePreview(open && draft && !isLookingUp ? { ...run, ruleId, draft } : null);
   const { current } = preview;
   const changed = current?.changed ?? 0;
 
@@ -151,7 +176,8 @@ export function RuleDialog(props: RuleDialogProps) {
         toast.error('This rule was deleted in the meantime');
         return;
       }
-      const values = withoutGone(valuesOf(now), now, lookup);
+      const values = canLookUp ? withoutGone(startOf(now), now, lookup) : startOf(now);
+      setMayHaveGone(needsLookup(now) && !canLookUp);
       setKnown(now);
       setStored(values);
       setValues(values);
@@ -196,7 +222,9 @@ export function RuleDialog(props: RuleDialogProps) {
       }
       pending={save.isPending}
       // It has to be known what it changes before it is agreed to.
-      submitDisabled={isOther || (!needsPreview && appliesNow && !!draft && !current)}
+      submitDisabled={
+        isOther || isLookingUp || (!needsPreview && appliesNow && !!draft && !current)
+      }
       dirty={JSON.stringify(values) !== JSON.stringify(stored)}
       extraActions={
         // The button has a count of its own once it changes something, and a phone room for one.

@@ -13,7 +13,6 @@ import { PayeeInput } from '@/web/components/payee-input';
 import { Textarea } from '@/web/components/ui/textarea';
 import { useReference } from '@/web/lib/reference';
 import { today } from '@/web/lib/today';
-import { FormFields } from '../accounts/form-field';
 import type { DialogState } from './dialogs';
 import { refundName, useSaveRefund, whyRefused } from './queries';
 
@@ -82,123 +81,122 @@ export function RefundForm({ refund, ...dialog }: DialogState & { refund?: Refun
       }
       onSubmit={submit}
       submitLabel={refund ? 'Save' : 'Add'}
-      pending={formState.isSubmitting || save.isPending}
+      checking={formState.isSubmitting}
+      pending={save.isPending}
       dirty={isDirty}
       errors={save.error ? [whyRefused(save.error)] : []}
     >
-      <FormFields locked={save.isPending}>
-        <Controller
-          control={control}
-          name="payeeName"
-          render={({ field: { onChange: _, ...field }, fieldState }) => (
-            <Field label="From" error={fieldState.error?.message}>
-              {(props) => (
-                <PayeeInput
-                  {...field}
-                  {...props}
-                  onChange={(name, payee) => {
-                    change('payeeName', name);
-                    const chosen = getValues('categoryId');
-                    // One that was chosen stays. While a name is typed, others match on the way.
-                    if (refund || (chosen !== null && chosen !== suggested.current)) return;
-                    const usual = reference?.categories.find(
-                      ({ id, kind }) => id === payee?.defaultCategoryId && kind !== 'transfer',
-                    );
-                    suggested.current = usual?.id ?? null;
-                    change('categoryId', suggested.current);
-                  }}
-                />
-              )}
-            </Field>
-          )}
-        />
-        <Controller
-          control={control}
-          name="accountId"
-          render={({ field: { onChange: _, ...field }, fieldState }) => (
-            <Field label="Into" error={fieldState.error?.message}>
-              <AccountPicker
+      <Controller
+        control={control}
+        name="payeeName"
+        render={({ field: { onChange: _, ...field }, fieldState }) => (
+          <Field label="From" error={fieldState.error?.message}>
+            {(props) => (
+              <PayeeInput
                 {...field}
-                label="Into"
-                aria-invalid={fieldState.invalid}
-                onChange={(id) => {
-                  const before = currencyOf(getValues('accountId'));
-                  change('accountId', id);
-                  // What was entered is in the other currency, and nobody knows what it is in this one.
-                  if (before && before !== currencyOf(id)) change('amount', null);
+                {...props}
+                onChange={(name, payee) => {
+                  change('payeeName', name);
+                  const chosen = getValues('categoryId');
+                  // One that was chosen stays. While a name is typed, others match on the way.
+                  if (refund || (chosen !== null && chosen !== suggested.current)) return;
+                  const usual = reference?.categories.find(
+                    ({ id, kind }) => id === payee?.defaultCategoryId && kind !== 'transfer',
+                  );
+                  suggested.current = usual?.id ?? null;
+                  change('categoryId', suggested.current);
                 }}
               />
-            </Field>
-          )}
-        />
-        <Controller
-          control={control}
-          name="amount"
-          render={({ field, fieldState }) => (
-            <Field
-              label="Amount"
-              error={
-                field.value === null
-                  ? fieldState.error && 'Enter an amount'
-                  : fieldState.error?.message
-              }
-            >
-              {(props) => (
-                <MoneyInput
-                  // Text that it could not read goes with the currency.
-                  key={currency}
-                  signed={false}
-                  currency={currency}
-                  {...field}
-                  {...props}
-                />
-              )}
-            </Field>
-          )}
-        />
-        <Controller
-          control={control}
-          name="expectedDate"
-          render={({ field, fieldState }) => (
-            <Field
-              label="Expected on"
-              error={field.value ? fieldState.error?.message : fieldState.error && 'Choose a day'}
-            >
-              {(props) => <DatePicker {...field} {...props} />}
-            </Field>
-          )}
-        />
-        <Controller
-          control={control}
-          name="categoryId"
-          render={({ field: { value, onChange: _, ...field } }) => (
-            <Field
+            )}
+          </Field>
+        )}
+      />
+      <Controller
+        control={control}
+        name="accountId"
+        render={({ field: { onChange: _, ...field }, fieldState }) => (
+          <Field label="Into" error={fieldState.error?.message}>
+            <AccountPicker
+              {...field}
+              label="Into"
+              aria-invalid={fieldState.invalid}
+              onChange={(id) => {
+                const before = currencyOf(getValues('accountId'));
+                change('accountId', id);
+                // What was entered is in the other currency, and nobody knows what it is in this one.
+                if (before && before !== currencyOf(id)) change('amount', null);
+              }}
+            />
+          </Field>
+        )}
+      />
+      <Controller
+        control={control}
+        name="amount"
+        render={({ field, fieldState }) => (
+          <Field
+            label="Amount"
+            error={
+              field.value === null
+                ? fieldState.error && 'Enter an amount'
+                : fieldState.error?.message
+            }
+          >
+            {(props) => (
+              <MoneyInput
+                // Text that it could not read goes with the currency.
+                key={currency}
+                signed={false}
+                currency={currency}
+                {...field}
+                {...props}
+              />
+            )}
+          </Field>
+        )}
+      />
+      <Controller
+        control={control}
+        name="expectedDate"
+        render={({ field, fieldState }) => (
+          <Field
+            label="Expected on"
+            error={field.value ? fieldState.error?.message : fieldState.error && 'Choose a day'}
+          >
+            {(props) => <DatePicker {...field} {...props} />}
+          </Field>
+        )}
+      />
+      <Controller
+        control={control}
+        name="categoryId"
+        render={({ field: { value, onChange: _, ...field } }) => (
+          <Field
+            label="Category"
+            hint="Usually that of what you bought. It then counts less there."
+          >
+            <CategoryPicker
+              {...field}
               label="Category"
-              hint="Usually that of what you bought. It then counts less there."
-            >
-              <CategoryPicker
-                {...field}
-                label="Category"
-                allowNone
-                value={value ?? none}
-                onChange={(id) => {
-                  suggested.current = null;
-                  change('categoryId', id === none ? null : id);
-                }}
-              />
-            </Field>
-          )}
-        />
-        <Controller
-          control={control}
-          name="notes"
-          render={({ field, fieldState }) => (
-            <Field label="Notes" error={fieldState.error?.message}>
-              {(props) => <Textarea rows={2} {...field} {...props} />}
-            </Field>
-          )}
-        />
-      </FormFields>
+              allowNone
+              value={value ?? none}
+              onChange={(id) => {
+                suggested.current = null;
+                change('categoryId', id === none ? null : id);
+              }}
+            />
+          </Field>
+        )}
+      />
+      <Controller
+        control={control}
+        name="notes"
+        render={({ field, fieldState }) => (
+          <Field label="Notes" error={fieldState.error?.message}>
+            {(props) => <Textarea rows={2} {...field} {...props} />}
+          </Field>
+        )}
+      />
     </FormDialog>
   );
 }

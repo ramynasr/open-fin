@@ -24,6 +24,15 @@ const press = (name: string) => (page: Page) =>
 const named = async (_: Page, form: Locator) =>
   form.getByLabel('Name', { exact: true }).fill('Mossy Kettle');
 
+/** Searches for a transaction to link, and chooses the first. */
+async function found(_: Page, form: Locator) {
+  await form.getByRole('searchbox').fill('walrus');
+  // The rows of before stay until the answer is here.
+  await expect(form.getByRole('radio', { name: /^(?!.*walrus)/i })).toHaveCount(0);
+  await expect(form.getByRole('radio').nth(1)).toBeVisible();
+  await form.getByRole('radio').first().check({ force: true });
+}
+
 const cases: Case[] = [
   {
     ...{ name: 'an account', path: '/accounts', open: press('Add account'), fill: named },
@@ -72,6 +81,25 @@ const cases: Case[] = [
     },
     ...{ submit: 'Add tracker', sends: /^POST \/api\/trackers$/ },
   },
+  {
+    ...{ name: 'the link of a payment', path: '/recurring' },
+    async open(page) {
+      const actions = page.getByRole('button', { name: /^Actions for Tin Parsnip Internet/ });
+      await actions.first().click();
+      await page.getByRole('menuitem', { name: 'Link a transaction…', exact: true }).click();
+    },
+    ...{ fill: found, submit: 'Link', sends: /^POST \/api\/recurring\/.+\/link$/ },
+  },
+  {
+    ...{ name: 'the link of a refund', path: '/calendar/refunds' },
+    async open(page) {
+      await page
+        .getByRole('button', { name: /^Link the transaction of / })
+        .first()
+        .click();
+    },
+    ...{ fill: found, submit: 'Link', sends: /^POST \/api\/refunds\/.+\/link$/ },
+  },
 ];
 
 for (const { name, path, open, fill, submit, sends } of cases) {
@@ -93,5 +121,77 @@ for (const { name, path, open, fill, submit, sends } of cases) {
     await expect(form).toHaveCount(0);
     await page.waitForLoadState('networkidle');
     expect(sent.filter((each) => sends.test(each))).toHaveLength(1);
+  });
+}
+
+const controls = 'input, textarea, button, label, [role=switch], [role=checkbox], [role=combobox]';
+
+/** The tiles of one group after its first three. An icon picker has a hundred, which takes too long. */
+const alike = 'label:has(input[type=radio]):nth-of-type(n+4)';
+
+/** What each control of the form holds. */
+const heldIn = (fields: Locator) =>
+  fields.locator(controls).evaluateAll((all) =>
+    all.map((control) => {
+      const { value, checked } = control as HTMLInputElement;
+      return [value, checked, control.ariaChecked, control.ariaExpanded, control.textContent];
+    }),
+  );
+
+for (const { name, path, open, fill, submit, sends } of cases) {
+  test(`nothing can be changed in the form of ${name} while it is saved`, async ({
+    page,
+    freshApp,
+    consoleErrors,
+  }) => {
+    const answer = Promise.withResolvers<void>();
+    await page.route('**/api/**', async (route) => {
+      const request = route.request();
+      if (!sends.test(`${request.method()} ${new URL(request.url()).pathname}`)) {
+        return route.fallback();
+      }
+      await answer.promise;
+      await route.fulfill({
+        status: 422,
+        json: { error: { code: 'refused', message: 'Not like that' } },
+      });
+    });
+    await page.goto(`${freshApp.url}${path}`);
+    await open(page);
+    const form = page.getByRole('dialog');
+    await fill(page, form);
+    await form.getByRole('button', { name: submit, exact: true }).click();
+    const fields = form.locator('input:visible, textarea:visible');
+    for (const field of await fields.all()) await expect(field).toBeDisabled();
+    const button = form.getByRole('button', { name: 'Saving…' });
+    await expect(button).toBeFocused();
+    const locked = form.locator('fieldset').first();
+    const before = await heldIn(locked);
+    expect(before).not.toEqual([]);
+    // The hidden input of a switch lies in a corner of the page, so a click there misses the form.
+    for (const control of await locked
+      .locator(controls)
+      .and(page.locator(`:not([aria-hidden], ${alike}, ${alike} *)`))
+      .all()) {
+      await control.evaluate((element) => element.scrollIntoView({ block: 'center' }));
+      const box = await control.boundingBox();
+      if (box) await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
+      // Each by itself: a second one would turn a switch back.
+      expect(await heldIn(locked)).toEqual(before);
+      await control.evaluate((element) => element.focus());
+      await page.keyboard.press('Space');
+      expect(await heldIn(locked)).toEqual(before);
+      await page.keyboard.press('ArrowDown');
+      expect(await heldIn(locked)).toEqual(before);
+    }
+    await expect(page.getByRole('option')).toHaveCount(0);
+    expect(await form.evaluate((dialog) => dialog.contains(document.activeElement))).toBe(true);
+    await button.focus();
+    // What the server refuses can be put right.
+    answer.resolve();
+    await expect(form.getByText('Not like that')).toBeVisible();
+    await expect(fields.first()).toBeEnabled();
+    await expect(form.getByRole('button', { name: submit, exact: true })).toBeFocused();
+    expect(consoleErrors.splice(0)).toEqual([expect.stringContaining('a status of 422')]);
   });
 }
