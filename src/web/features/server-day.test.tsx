@@ -31,6 +31,7 @@ it.each([
   { page: '/spending', path: '/api/spending' },
   { page: '/reports', path: '/api/reports' },
   { page: '/reports/print', path: '/api/reports' },
+  { page: '/transactions/print', path: '/api/transactions' },
   { page: '/reports?currency=CAD', path: '/api/reports/lines' },
   { page: '/reports/summary', path: '/api/reports/summary' },
   { page: `/reports/category/${category}`, path: '/api/reports/detail' },

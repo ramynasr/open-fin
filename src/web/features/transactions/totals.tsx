@@ -35,7 +35,8 @@ export function RegisterTotals({ filter }: { filter: RegisterFilter }) {
   );
 }
 
-function Sums({ totals: { count, currencies } }: { totals: TransactionTotals }) {
+/** How many rows there are, and the sums of each currency. */
+export function Sums({ totals: { count, currencies } }: { totals: TransactionTotals }) {
   return (
     <>
       <span className="font-medium">{countRows(count)}</span>

@@ -41,10 +41,12 @@ import { payeeText } from './cells';
 import { registerColumns, TransactionCard } from './columns';
 import { useLookup } from './lookup';
 import { partRows, type RegisterRow } from './part-rows';
+import { PartOnPaper, PrintLink } from './print-link';
 import {
   exportUrl,
   queryName,
   type RegisterSort,
+  sortLabels,
   totalsQuery,
   transactionsQuery,
   useEditRow,
@@ -238,6 +240,7 @@ export function Register({
       style={edges}
       className={cn('space-y-3', isPlaceholderData && '**:[tbody]:opacity-60')}
     >
+      <PartOnPaper />
       {savedOnes && <PinnedFilters {...savedOnes} />}
       <DataTable<RegisterRow>
         label="Transactions"
@@ -336,6 +339,7 @@ export function Register({
             >
               <Download aria-hidden /> Export
             </a>
+            <PrintLink filter={query} sort={sort} />
           </>
         }
         footer={<RegisterTotals filter={query} />}
@@ -349,14 +353,6 @@ export function Register({
   );
 }
 
-const sortLabels: Record<`${RegisterSort['id']} ${'asc' | 'desc'}`, string> = {
-  'date desc': 'Newest first',
-  'date asc': 'Oldest first',
-  'amount desc': 'Most money in first',
-  'amount asc': 'Most money out first',
-  'payee asc': 'Payee, A to Z',
-  'payee desc': 'Payee, Z to A',
-};
 type SortChoice = keyof typeof sortLabels;
 
 /** For cards, which have no column headings to sort by. */

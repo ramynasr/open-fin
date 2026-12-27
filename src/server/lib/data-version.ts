@@ -1,5 +1,5 @@
 import type { MiddlewareHandler } from 'hono';
-import { changesHeader, dataReplaced, dataVersionHeader } from '../../shared/data.ts';
+import { changesHeader, dataReplaced, dataVersionHeader, unsureState } from '../../shared/data.ts';
 import { fail } from './errors.ts';
 
 /**
@@ -19,9 +19,6 @@ export const onlyCurrentData: MiddlewareHandler = async (c, next) => {
   c.header(dataVersionHeader, live.version);
 };
 
-/** Fits no state, so that whoever reads it looks again. */
-const unsure = 'unsure';
-
 /**
  * Says in every answer up to which change of the records it is, for a page to know whether what it
  * shows still holds. A page that made a change need not ask for everything again because of it, so its
@@ -35,6 +32,6 @@ export const tellChanges: MiddlewareHandler = async (c, next) => {
   await next();
   const { state: after } = live;
   const isAlone = lent.now === 1 && live.lent.ever === lent.ever;
-  const own = isAlone ? `${before} ${after}` : unsure;
+  const own = isAlone ? `${before} ${after}` : unsureState;
   c.header(changesHeader, after === before ? before : own);
 };

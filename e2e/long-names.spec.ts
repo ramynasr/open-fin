@@ -177,13 +177,16 @@ test(
   desktopOnly,
   async ({ page, freshApp }) => {
     lengthenNames(freshApp.databasePath);
-    for (const search of ['compare=prior', 'view=matrix', 'refunds=separate&compare=prior']) {
-      await page.goto(`${freshApp.url}/reports/print?by=payee&date=recent-12-month&${search}`);
+    const reports = ['compare=prior', 'view=matrix', 'refunds=separate&compare=prior'].map(
+      (search) => `/reports/print?by=payee&date=recent-12-month&${search}`,
+    );
+    for (const path of [...reports, '/transactions/print?date=recent-2-month']) {
+      await page.goto(freshApp.url + path);
       await settle(page);
       const sheet = page.getByRole('article');
       await expect(sheet.getByRole('table').first()).toBeVisible();
       const overflow = await sheet.evaluate((paper) => paper.scrollWidth - paper.clientWidth);
-      expect(overflow, search).toBeLessThanOrEqual(0);
+      expect(overflow, path).toBeLessThanOrEqual(0);
     }
   },
 );

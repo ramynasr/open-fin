@@ -41,8 +41,24 @@ export interface RegisterSort {
   desc: boolean;
 }
 
+export const sortLabels: Record<`${RegisterSort['id']} ${'asc' | 'desc'}`, string> = {
+  'date desc': 'Newest first',
+  'date asc': 'Oldest first',
+  'amount desc': 'Most money in first',
+  'amount asc': 'Most money out first',
+  'payee asc': 'Payee, A to Z',
+  'payee desc': 'Payee, Z to A',
+};
+
 const pageSize = '200';
-const dependsOn = ['accounts', 'categories', 'tags', 'payees', 'transfers', 'attachments'] as const;
+export const dependsOn = [
+  'accounts',
+  'categories',
+  'tags',
+  'payees',
+  'transfers',
+  'attachments',
+] as const;
 
 /** The register's filter as the query of a request. */
 export const paramsOf = ({ view, ...filter }: RegisterFilter) => ({
