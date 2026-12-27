@@ -175,6 +175,22 @@ export const matchedTransactions = (db: Db, filter: LedgerFilter) =>
     .groupBy(sql`matched_id`)
     .as('matched');
 
+/**
+ * The transactions behind the matching lines as a condition on `transactions` alone, which takes no look
+ * at the lines. Only for a filter by nothing but accounts and dates: these a split shares with its parts,
+ * so its lines match all together or not at all. Null for any other filter.
+ */
+export function wholeTransactions(filter: LedgerFilter): SQL | null {
+  const { scope, accountIds, from, to, exclude, except, toReview, ...others } = filter;
+  const { accountIds: _, ...othersExcept } = except ?? {};
+  const isGiven = (value: unknown) => value !== undefined;
+  const asksMore = [others, othersExcept].some((part) => Object.values(part).some(isGiven));
+  if (scope !== 'all' || toReview || asksMore) return null;
+  // The `+` keeps SQLite from the index on the parent, which is null for nearly every row.
+  const isWhole = sql`+${transactions.parentId} is null`;
+  return and(isWhole, isNull(transactions.deletedAt), ...conditions(filter, new Map())) ?? isWhole;
+}
+
 function conditions(filter: LedgerFilter, tree: CategoryTree): (SQL | undefined)[] {
   const { scope, from, to, minAmount, maxAmount, text, transactionIds } = filter;
   const size = sql`abs(${transactions.amount})`;

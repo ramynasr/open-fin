@@ -1,4 +1,4 @@
-import { and, asc, count, desc, eq, isNull, or, type SQL, sql } from 'drizzle-orm';
+import { and, asc, count, desc, eq, isNull, ne, or, type SQL, sql } from 'drizzle-orm';
 import type { Db } from '../../../db/client.ts';
 import {
   accounts,
@@ -22,7 +22,7 @@ import {
 } from '../../../shared/transactions.ts';
 import { fail } from '../../lib/errors.ts';
 import { inIds } from '../../lib/in-ids.ts';
-import { type LedgerFilter, matchedTransactions } from '../../lib/ledger.ts';
+import { type LedgerFilter, matchedTransactions, wholeTransactions } from '../../lib/ledger.ts';
 import { readPreferences } from '../../lib/preferences.ts';
 import { readAccounts, readCategories } from '../reference/service.ts';
 import { balancesAfter } from './balances.ts';
@@ -80,6 +80,9 @@ const after = (keys: SortKey[], values: (string | number)[]) =>
     ),
   );
 
+const orderOf = ({ sort, order }: Pick<TransactionListQuery, 'sort' | 'order'>) =>
+  `${sort} ${order}`;
+
 /** Names the order too, because its values mean nothing under another one. */
 const writeCursor = (order: string, values: (string | number)[]) =>
   Buffer.from(JSON.stringify([order, ...values])).toString('base64url');
@@ -93,20 +96,25 @@ function readCursor(cursor: string, order: string, length: number): (string | nu
   return fail(400, 'This is not a cursor for the list in this order');
 }
 
-/** One page of the transactions behind the lines that match. */
-export function listTransactions(
-  db: Db,
-  filter: RegisterFilter,
-  { cursor, limit, ...by }: Omit<TransactionListQuery, 'view'>,
-): TransactionPage {
-  const matched = matchedTransactions(db, ledgerFilterOf(filter));
+type PageQuery = Omit<TransactionListQuery, 'view'>;
+
+/** A row of a page, with its place in the order for the cursor. */
+interface Found {
+  id: string;
+  keys: (string | number)[];
+  /** What matches of it. Left out when all of it does. */
+  matched?: { amount: number; partIds: string[] };
+}
+
+/** The rows after the cursor in any order, one more than the page has. It goes through all that match. */
+function findMatched(db: Db, filter: LedgerFilter, { cursor, limit, ...by }: PageQuery): Found[] {
+  const matched = matchedTransactions(db, filter);
   const keys = sortKeys(by, sql<number>`${matched.matchedAmount}`);
-  const order = `${by.sort} ${by.order}`;
-  const found = db
+  return db
     .select({
       id: transactions.id,
-      matchedAmount: matched.matchedAmount,
-      matchedPartIds: matched.matchedPartIds,
+      amount: matched.matchedAmount,
+      partIds: matched.matchedPartIds,
       keys: sql<string>`json_array(${sql.join(
         keys.map(({ value }) => value),
         sql`, `,
@@ -115,10 +123,55 @@ export function listTransactions(
     .from(matched)
     .innerJoin(transactions, eq(transactions.id, matched.id))
     .leftJoin(payees, eq(payees.id, transactions.payeeId))
-    .where(cursor ? after(keys, readCursor(cursor, order, keys.length)) : undefined)
+    .where(cursor ? after(keys, readCursor(cursor, orderOf(by), keys.length)) : undefined)
     .orderBy(...keys.map(({ value, descends }) => (descends ? desc : asc)(value)))
     .limit(limit + 1)
-    .all();
+    .all()
+    .map(({ id, keys, amount, partIds }) => ({
+      ...{ id, keys: JSON.parse(keys), matched: { amount, partIds } },
+    }));
+}
+
+/**
+ * The same as `findMatched` for whole transactions by date. It reads what is pending and what cleared one
+ * after the other. An index has what cleared in order, so that stops where the page is full. Few are
+ * pending and no index says which, so for those the `+` keeps SQLite from looking up every row in the
+ * order of the date: it reads them all once and sorts what it finds.
+ */
+function findByDate(db: Db, isWanted: SQL, { cursor, limit, ...by }: PageQuery): Found[] {
+  const { id, date, status } = transactions;
+  const descends = by.order === 'desc';
+  const [direction, beyond] = descends ? [desc, sql`<`] : [asc, sql`>`];
+  const [group, ...place] = cursor ? readCursor(cursor, orderOf(by), 3) : [];
+  const groups = descends ? [1, 0] : [0, 1];
+  const first = groups.indexOf(Number(group));
+  const found: Found[] = [];
+  for (const isPending of groups.slice(Math.max(first, 0))) {
+    const isAfter =
+      isPending === group && sql`(${date}, ${id}) ${beyond} (${place[0]}, ${place[1]})`;
+    const rows = db
+      .select({ id, date })
+      .from(transactions)
+      .where(and(isWanted, (isPending ? eq : ne)(status, 'pending'), isAfter || undefined))
+      .orderBy(direction(isPending ? sql`+${date}` : date), direction(id))
+      .limit(limit + 1 - found.length)
+      .all();
+    found.push(...rows.map((row) => ({ id: row.id, keys: [isPending, row.date, row.id] })));
+    if (found.length > limit) break;
+  }
+  return found;
+}
+
+/** One page of the transactions behind the lines that match. */
+export function listTransactions(
+  db: Db,
+  filter: RegisterFilter,
+  query: PageQuery,
+): TransactionPage {
+  const { sort, limit } = query;
+  const wanted = ledgerFilterOf(filter);
+  const whole = sort === 'date' ? wholeTransactions(wanted) : null;
+  const found = whole ? findByDate(db, whole, query) : findMatched(db, wanted, query);
 
   const page = found.slice(0, limit);
   const last = found.length > limit ? page.at(-1) : undefined;
@@ -128,16 +181,19 @@ export function listTransactions(
       page.map(({ id }) => id),
     ).map((row) => [row.id, row]),
   );
-  const accountId = by.sort === 'date' ? onlyAccount(filter) : undefined;
+  const accountId = sort === 'date' ? onlyAccount(filter) : undefined;
   const balances = accountId ? balancesAfter(db, accountId, [...byId.values()]) : undefined;
   return {
-    items: page.flatMap(({ id, matchedAmount, matchedPartIds: found }) => {
+    items: page.flatMap(({ id, matched }) => {
       const row = byId.get(id);
       if (!row) return [];
-      const matchedPartIds = found.length < row.parts.length ? found : null;
+      const lines = row.parts.length > 0 ? row.parts : [row];
+      const matchedAmount = matched?.amount ?? lines.reduce((sum, { amount }) => sum + amount, 0);
+      const isPartly = matched && matched.partIds.length < row.parts.length;
+      const matchedPartIds = isPartly ? matched.partIds : null;
       return { ...row, matchedAmount, matchedPartIds, balance: balances?.get(id) ?? null };
     }),
-    nextCursor: last ? writeCursor(order, JSON.parse(last.keys)) : null,
+    nextCursor: last ? writeCursor(orderOf(query), last.keys) : null,
   };
 }
 
@@ -194,7 +250,8 @@ function readTransactions(db: Db, ids: string[]): Transaction[] {
     .from(transactions)
     .innerJoin(accounts, eq(accounts.id, transactions.accountId))
     .leftJoin(payees, eq(payees.id, transactions.payeeId))
-    .where(and(inIds(transactions.id, ids), isNull(transactions.parentId), isLive))
+    // The `+` is as in `wholeTransactions`: these are looked up by their ids.
+    .where(and(inIds(transactions.id, ids), sql`+${transactions.parentId} is null`, isLive))
     .all();
   const parts = db
     .select()

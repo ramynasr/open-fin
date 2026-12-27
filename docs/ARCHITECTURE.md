@@ -241,6 +241,12 @@ const totals = totalsOf(lines); // per currency: income, spending, refunds, net 
   finds lines, so it may find only some parts of a split: the row then shows what those parts add up
   to (`matchedAmount`). `matchedTransactions(db, filter)` is that list as a subquery, to sort and page
   through in SQL.
+- By date and with no filter but accounts and dates, the register does not go through all that matches:
+  `findByDate` takes one page straight from an index. The account and the date are the two values that
+  triggers keep on the parts of a split as well, so the ledger reads them from the row itself; read any
+  other value of a split from the parent. `ledger-plans.test.ts` holds how SQLite goes about these
+  queries, and `ledger-answers.txt` what they answer on made-up records. A faster query has to give the
+  same answers.
 - The foot of the register counts transactions and adds up the lines that match, per currency: in is
   every line above zero and out every line below, so a split with both kinds of parts adds to both.
   These are plain sums and not the `countsAs` totals. Transfers and excluded lines are in them, so
