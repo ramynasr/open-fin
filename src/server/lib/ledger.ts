@@ -627,19 +627,30 @@ export const accountBalance = (db: Db, account: string, on: string): number | nu
  * comparison goes back no further, because nothing was kept before. With the scope `plan` it is that of
  * the accounts in the plan, and with `all` that of the first transaction in any account.
  */
-export const recordsBegin = (db: Db, scope: LedgerFilter['scope'] = 'reports'): string | null =>
-  db
-    .select({ day: sql<string | null>`min(${transactions.date})` })
+export function recordsBegin(db: Db, scope: LedgerFilter['scope'] = 'reports'): string | null {
+  const { accountId, date, parentId, deletedAt } = transactions;
+  const isCounted = {
+    all: undefined,
+    plan: eq(accounts.excludeFromPlan, false),
+    reports: eq(accounts.excludeFromReports, false),
+  }[scope];
+  const first = db
+    .select({ day: date })
     .from(transactions)
-    .innerJoin(accounts, eq(accounts.id, transactions.accountId))
+    // In the order of the dates, so that it stops at the first that fits. A plain join may begin with the
+    // accounts, and without the `+` SQLite may go by the index on the parent. Both read every row.
+    .crossJoin(accounts)
     .where(
       and(
+        eq(accounts.id, accountId),
         // Parts have the date of their split, and stay behind when that is deleted.
-        isNull(transactions.parentId),
-        isNull(transactions.deletedAt),
-        scope === 'all'
-          ? undefined
-          : eq(scope === 'plan' ? accounts.excludeFromPlan : accounts.excludeFromReports, false),
+        sql`+${parentId} is null`,
+        sql`+${deletedAt} is null`,
+        isCounted,
       ),
     )
-    .get()?.day ?? null;
+    .orderBy(asc(date))
+    .limit(1)
+    .get();
+  return first?.day ?? null;
+}

@@ -2,7 +2,7 @@ import { and, eq, gt } from 'drizzle-orm';
 import { beforeAll, describe, expect, it, vi } from 'vitest';
 import { transactions } from '../../../db/schema/index.ts';
 import type { Filter } from '../../../shared/filters.ts';
-import { type LedgerFilter, latestLines, ledgerLines } from '../../lib/ledger.ts';
+import { type LedgerFilter, latestLines, ledgerLines, recordsBegin } from '../../lib/ledger.ts';
 import { createTestDb } from '../../lib/testing.ts';
 import { fillLedger } from '../../lib/testing-ledger.ts';
 import { listTransactions, recentTransactions, totalTransactions } from './read.ts';
@@ -112,6 +112,67 @@ describe('a range of dates', () => {
   });
 });
 
+describe('the register over nearly all days', () => {
+  const wide = { from: '2023-01-02', to: '2026-06-29' };
+  const filter: Filter = { dates: { kind: 'fixed', ...wide } };
+  const byAmount = { sort: 'amount', order: 'desc', limit: 500 } as const;
+
+  it('reads the records as they lie for the totals and the order by amount', () => {
+    const inWide = [
+      plansOf(() => totalTransactions(db, filter)),
+      plansOf(() => listTransactions(db, filter, byAmount)),
+    ];
+    const inMonth = [
+      plansOf(() => totalTransactions(db, inMarch)),
+      plansOf(() => listTransactions(db, inMarch, byAmount)),
+    ];
+    const matching = (plans: string[]) => plans.find((plan) => plan.includes('matched'));
+    for (const plans of inWide) expect(matching(plans)).toMatch(/^SCAN transactions$/m);
+    for (const plans of inMonth) expect(matching(plans)).toContain(inDays);
+  });
+
+  it('has what the lines of those days come to', () => {
+    const all = ledgerLines(db, { scope: 'all' });
+    const lines = all.filter(({ date }) => date >= wide.from && date <= wide.to);
+    expect(all.length).toBeGreaterThan(lines.length);
+    const sum = (some: typeof lines) => some.reduce((total, { amount }) => total + amount, 0);
+    const byTransaction = [...Map.groupBy(lines, ({ transactionId }) => transactionId)];
+    const rows = byTransaction.map(([id, own]) => ({
+      id,
+      date: own[0]?.date ?? '',
+      amount: sum(own),
+    }));
+
+    const { count, currencies } = totalTransactions(db, filter);
+    expect(count).toBe(rows.length);
+    expect(currencies).toEqual(
+      ['CAD', 'USD'].map((currency) => {
+        const own = lines.filter((line) => line.currency === currency);
+        return {
+          currency,
+          count: new Set(own.map(({ transactionId }) => transactionId)).size,
+          in: sum(own.filter(({ amount }) => amount > 0)),
+          out: sum(own.filter(({ amount }) => amount < 0)),
+          net: sum(own),
+        };
+      }),
+    );
+
+    const listed: { id: string; amount: number }[] = [];
+    let cursor: string | undefined;
+    do {
+      const page = listTransactions(db, filter, { ...byAmount, cursor });
+      listed.push(...page.items.map(({ id, matchedAmount }) => ({ id, amount: matchedAmount })));
+      cursor = page.nextCursor ?? undefined;
+    } while (cursor);
+    const later = (a: string, b: string) => (a > b ? -1 : a < b ? 1 : 0);
+    const inOrder = rows.toSorted(
+      (a, b) => b.amount - a.amount || later(a.date, b.date) || later(a.id, b.id),
+    );
+    expect(listed).toEqual(inOrder.map(({ id, amount }) => ({ id, amount })));
+  });
+});
+
 it('takes the latest lines from the index on the date, without sorting all that match', () => {
   const filter = { scope: 'all', wouldCountAs: 'expense', within: { scope: 'reports' } } as const;
   const after = { date: '2025-03-31', id: 'row' };
@@ -172,4 +233,23 @@ describe('a page of the register', () => {
     const plans = plansOf(() => listTransactions(db, {}, byDate));
     expect(plans[2]).toContain('sqlite_autoindex_transactions_1 (id=?)');
   });
+});
+
+it('finds the day the records begin at the start of the index on the date', () => {
+  const plans = () =>
+    (['all', 'reports', 'plan'] as const).flatMap((scope) =>
+      plansOf(() => recordsBegin(db, scope)),
+    );
+  const expectInOrder = () => {
+    for (const plan of plans()) {
+      expect(plan).toMatch(/^SCAN transactions USING (COVERING )?INDEX transactions_date\n/);
+      expect(plan).not.toContain('ORDER BY');
+    }
+  };
+  expect(plans()).toHaveLength(3);
+  expectInOrder();
+  // Once SQLite has counted the records, it would begin with the accounts, which are few.
+  db.$client.exec('begin; analyze');
+  expectInOrder();
+  db.$client.exec('rollback; analyze sqlite_schema');
 });
