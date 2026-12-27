@@ -302,6 +302,46 @@ it('offers the balance after each row only for one account by date', async () =>
   await waitFor(() => expect(screen.queryByText('$1,234.56')).toBeNull());
 });
 
+it('shows no balance that a save has made wrong while the list cannot refresh', async () => {
+  localStorage.setItem('openfin.columns.transactions', JSON.stringify({ balance: true }));
+  let isBroken = false;
+  const before = [
+    testRow(101, { payeeName: 'Later', amount: -500, balance: 98_500 }),
+    testRow(100, { amount: -1000, balance: 99_000 }),
+  ];
+  const after = [
+    { ...before[0], balance: 89_500 },
+    { ...before[1], amount: -10_000, matchedAmount: -10_000, balance: 90_000 },
+  ] as TransactionRow[];
+  let items = before;
+  stubServer(({ path, method }) => {
+    if (method === 'PATCH') {
+      isBroken = true;
+      items = after;
+      const { balance: _, ...saved } = after[1] as TransactionRow;
+      return saved;
+    }
+    if (path !== 'transactions') return noTotals;
+    return isBroken ? refusal(400, 'validation', 'Not now') : { items, nextCursor: null };
+  });
+  const client = createQueryClient();
+  renderWithReference(<AccountTransactions accountId={testId(1)} />, client);
+  expect(within(await rowOf('Harbour Bakery')).getByText('$990.00')).toBeTruthy();
+  fireEvent.click(screen.getByText('Harbour Bakery'));
+  const dialog = await screen.findByRole('dialog', { name: 'Edit transaction' });
+  fireEvent.change(within(dialog).getByLabelText('Amount'), { target: { value: '100' } });
+  fireEvent.click(within(dialog).getByRole('button', { name: 'Save' }));
+  await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+  expect((await rowOf('Harbour Bakery')).textContent).toContain('-$100.00');
+  await waitFor(() => expect(client.isFetching()).toBe(0));
+  for (const wrong of ['$990.00', '$985.00']) expect(screen.queryByText(wrong)).toBeNull();
+
+  isBroken = false;
+  await act(() => client.invalidateQueries({ queryKey: ['transactions'] }));
+  expect(within(await rowOf('Harbour Bakery')).getByText('$900.00')).toBeTruthy();
+  expect(within(await rowOf('Later')).getByText('$895.00')).toBeTruthy();
+});
+
 it('drops a request for rows that nobody waits for any more', async () => {
   const sent = stubServer(({ path, query }) => {
     if (path !== 'transactions') return noTotals;

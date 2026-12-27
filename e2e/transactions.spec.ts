@@ -806,6 +806,53 @@ test('with the oldest first, the balances run on into what is pending', async ({
   expect(lines.at(-2)?.trim()).toBe('Pending');
 });
 
+test('a balance that a save made wrong is gone until the new one is there', async ({
+  page,
+  app,
+}) => {
+  test.skip(isPhone(), 'cards have no balance');
+  const account = changeDatabase(app.databasePath, (db) => {
+    const { id } = addAccount(db, { name: 'Yarrow Account' });
+    setOpeningBalance(db, id, addMonths(today(), -3), 100_000);
+    for (const [months, payee] of [
+      [-2, 'Yarrow First'],
+      [-1, 'Yarrow Second'],
+    ] as const) {
+      const payeeId = addPayee(db, payee).id;
+      addTransaction(db, {
+        accountId: id,
+        amount: -1000,
+        date: addMonths(today(), months),
+        payeeId,
+      });
+    }
+    return id;
+  });
+  await page.goto(`/transactions?account=${account}`);
+  await page.getByRole('button', { name: 'Columns' }).click();
+  await page.getByRole('checkbox', { name: 'Balance' }).click();
+  await page.keyboard.press('Escape');
+  await expect(row(page, 'Yarrow First')).toContainText('$990.00');
+  await expect(row(page, 'Yarrow Second')).toContainText('$980.00');
+
+  const { promise: held, resolve: release } = Promise.withResolvers<void>();
+  await page.route('**/api/transactions?*', async (route) => {
+    await held;
+    await route.continue();
+  });
+  await row(page, 'Yarrow First').getByText('Yarrow First').click();
+  const editor = page.getByRole('dialog', { name: 'Edit transaction' });
+  await editor.getByLabel('Amount', { exact: true }).fill('100');
+  await editor.getByRole('button', { name: 'Save' }).click();
+  await expect(editor).toHaveCount(0);
+  await expect(row(page, 'Yarrow First')).toContainText('-$100.00');
+  await expect(row(page, 'Yarrow First')).not.toContainText('$990.00');
+  await expect(row(page, 'Yarrow Second')).not.toContainText('$980.00');
+  release();
+  await expect(row(page, 'Yarrow First')).toContainText('$900.00');
+  await expect(row(page, 'Yarrow Second')).toContainText('$890.00');
+});
+
 /** How light a strip of the screen is, from 0 to 255. */
 const lightness = async (
   page: Page,

@@ -131,14 +131,39 @@ export function useSaveTransaction(id: string | undefined, onError: (error: Erro
         ? send(api.transactions[':id'].$patch({ param: { id }, json }))
         : send(api.transactions.$post({ json: json as TransactionCreate })),
     onSuccess: (saved, json) => {
+      const isMoved = movedBalances(saved, json, id === undefined);
       updateRows(client, (rows) =>
-        rows.map((row) => (row.id === saved.id ? merge(row, saved) : row)),
+        rows.map((row) => {
+          const next = row.id === saved.id ? merge(row, saved) : row;
+          return next.balance !== null && isMoved(row.accountId)
+            ? { ...next, balance: null }
+            : next;
+        }),
       );
       if (id && json.categoryId !== undefined) offerRule(saved);
       void refresh(client);
     },
     onError,
   });
+}
+
+/**
+ * Tells of an account whether a save may have changed the balances after its rows. Only the server can
+ * work those out, and not only for later rows: before the first known balance they are counted backwards.
+ */
+function movedBalances(
+  { accountId, transfer, parts }: Transaction,
+  json: TransactionCreate | TransactionUpdate,
+  isNew: boolean,
+): (account: string) => boolean {
+  const moves = ['accountId', 'amount', 'date', 'status', 'parts', 'transfer'] as const;
+  if (!isNew && moves.every((key) => json[key] === undefined)) return () => false;
+  // Which account it was in before is not in the answer.
+  if (!isNew && json.accountId !== undefined) return () => true;
+  // The other side of a transfer follows.
+  const links = [transfer, ...parts.map((part) => part.transfer)];
+  const accounts = new Set([accountId, ...links.map((link) => link?.accountId)]);
+  return (account) => accounts.has(account);
 }
 
 /**
