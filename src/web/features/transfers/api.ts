@@ -2,6 +2,7 @@ import { type QueryClient, useMutation, useQueryClient } from '@tanstack/react-q
 import { toast } from 'sonner';
 import type { TransferRejection, TransferUndo } from '@/shared/transfers';
 import { api, send } from '@/web/lib/api';
+import type { Records } from '@/web/lib/data-version';
 import { featureQuery, invalidate } from '@/web/lib/invalidation';
 import { undoTime } from '../transactions/queries';
 
@@ -34,8 +35,11 @@ const queryOf = ({ lineId, accountId, amount, date }: OwnSide, otherId: string |
   date: date ?? '',
   ...(lineId && { lineId }),
 });
-const askCandidates = (own: OwnSide, otherId: string | null, signal?: AbortSignal) =>
-  send(api.transfers.candidates.$get({ query: queryOf(own, otherId) }, { init: { signal } }));
+const askCandidates = (
+  own: OwnSide,
+  otherId: string | null,
+  options: Records | { init: { signal: AbortSignal } },
+) => send(api.transfers.candidates.$get({ query: queryOf(own, otherId) }, options));
 
 /** What is there already in another account that could be the other side. */
 export const candidatesQuery = (own: OwnSide, otherId: string | null) =>
@@ -43,16 +47,21 @@ export const candidatesQuery = (own: OwnSide, otherId: string | null) =>
     queryKey: ['transfers', 'candidates', queryOf(own, otherId)],
     dependsOn,
     enabled: isComplete(own, otherId),
-    queryFn: ({ signal }) => askCandidates(own, otherId, signal),
+    queryFn: ({ signal }) => askCandidates(own, otherId, { init: { signal } }),
   });
 
 /**
  * Asks again, because what the form shows may be of a moment before the last change, and shows the
  * answer. Not through the query, whose request ends when the form moves on to another question.
  */
-export async function readCandidates(client: QueryClient, own: OwnSide, otherId: string | null) {
+export async function readCandidates(
+  client: QueryClient,
+  own: OwnSide,
+  otherId: string | null,
+  records: Records,
+) {
   if (!isComplete(own, otherId)) return;
-  const found = await askCandidates(own, otherId);
+  const found = await askCandidates(own, otherId, records);
   client.setQueryData(candidatesQuery(own, otherId).queryKey, found);
 }
 

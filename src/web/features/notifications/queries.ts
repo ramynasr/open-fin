@@ -88,7 +88,7 @@ export const useMarkAllRead = () =>
       await mark(newest);
     } catch (error) {
       if (!(error instanceof ApiError && error.status === 404)) throw error;
-      const { items } = await send(api.notifications.$get({ query: { limit: '200' } }));
+      const { items } = await send(api.notifications.$get({ query: { limit: '200' } }, records));
       const next = items.find(({ id }) => seen.includes(id));
       if (next) await mark(next.id);
     }

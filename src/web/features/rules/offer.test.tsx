@@ -217,16 +217,20 @@ describe('the offer of a rule', () => {
     expect(sent).toEqual([]);
   });
 
-  it('adds nothing to the records that a restore brings before it is accepted', async () => {
-    await offer(testRow(100), [onText]);
-    await screen.findByText(like);
-    const server = await withRestore();
-    server.restore();
-    press('Always');
-    await screen.findByText(/^Other records were restored/);
-    expect(screen.queryByRole('button', { name: 'Try again' })).toBeNull();
-    expect(server.changed).toEqual([]);
-  });
+  it.each(['before it is accepted', 'before it is saved'])(
+    'adds nothing to the records that a restore brings %s',
+    async (moment) => {
+      await offer(testRow(100), [onText]);
+      await screen.findByText(like);
+      const server = await withRestore();
+      if (moment === 'before it is accepted') server.restore();
+      else server.restoreWhileReading('/api/rules/offer');
+      press('Always');
+      await screen.findByText(/^Other records were restored/);
+      expect(screen.queryByRole('button', { name: 'Try again' })).toBeNull();
+      expect(server.changed).toEqual([]);
+    },
+  );
 
   it('can be tried again', async () => {
     let tries = 0;

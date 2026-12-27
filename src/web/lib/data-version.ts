@@ -61,8 +61,9 @@ function noteChanges(said: string | null) {
  * `fetch` for the API. It notes what day it is to the server, and whether the records changed. It also
  * notices an answer from another set of records, and sends along with each change which one it is meant
  * for, so that the server can refuse one meant for the records of before. An answer that comes from
- * those after others took their place counts as such a refusal: what it says is not so any more. And it
- * notices when the server wants a password.
+ * those after others took their place counts as such a refusal: what it says is not so any more. So does
+ * no answer at all by then, or it would be offered to be sent again. And it notices when the server wants
+ * a password.
  */
 export async function fetchData(input: RequestInfo | URL, init: RequestInit = {}) {
   const shown = version;
@@ -71,7 +72,11 @@ export async function fetchData(input: RequestInfo | URL, init: RequestInit = {}
   const headers = new Headers(init.headers);
   const named = headers.get(dataVersionHeader);
   if (shown && !named && (init.method ?? 'GET') !== 'GET') headers.set(dataVersionHeader, shown);
-  const response = await fetch(input, { ...init, headers });
+  const meant = named ?? shown;
+  const response = await fetch(input, { ...init, headers }).catch((error: unknown) => {
+    if (meant && meant !== version && !init.signal?.aborted) return refuseReplaced();
+    throw error;
+  });
   if (response.status === 401) signedOut(visit);
   const day = response.headers.get(todayHeader);
   // One that took over midnight still says the day before.
@@ -87,7 +92,6 @@ export async function fetchData(input: RequestInfo | URL, init: RequestInit = {}
     version = found;
     if (shown) for (const listener of listeners) listener();
   }
-  const meant = named ?? shown;
   if (meant && meant !== version && (named || found === meant)) return refuseReplaced();
   return response;
 }

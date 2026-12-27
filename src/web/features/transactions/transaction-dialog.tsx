@@ -322,7 +322,7 @@ export function TransactionDialog({
       }
       const json = checked as TransactionCreate | TransactionUpdate;
       try {
-        const others = await readTransfers(client, sidesOf(values), { accounts, shown });
+        const others = await readTransfers(client, sidesOf(values), { accounts, shown, records });
         if (JSON.stringify(getValues()) !== pressed) {
           // Saving what it was would lose the change, and nobody checked what it is now.
           toast.error(

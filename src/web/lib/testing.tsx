@@ -5,7 +5,7 @@ import { afterAll, onTestFinished, vi } from 'vitest';
 import { dataVersionHeader } from '@/shared/data';
 import type { LedgerLine } from '@/shared/ledger';
 import type { AccountRef, CategoryRef, Reference } from '@/shared/reference';
-import { fetchData } from './data-version';
+import { fetchData, recordsNow } from './data-version';
 import { referenceQueryOptions } from './reference';
 import { learnToday } from './today';
 
@@ -46,24 +46,50 @@ export function browserAhead() {
 export const letMessagesGo = () =>
   afterAll(() => new Promise((resolve) => setTimeout(resolve, 300)));
 
-let sets = 0;
 /**
  * Has the stubbed server refuse a change that is meant for other records than it has, as the real one
  * does. Call it once the page is there. `restore` puts others in place, and `changed` has what was
- * changed in those.
+ * changed in those. With `restoreWhileReading` that happens once the next answer from this path has begun
+ * and before it is read to its end, and the page learns of it by then.
  */
 export async function withRestore() {
   const answer = fetch;
-  sets += 1;
-  let records = `records ${sets}`;
+  // Those that the page knows from the test before, or it would take these for restored ones.
+  let records = recordsNow().headers[dataVersionHeader] ?? 'records';
   let isRestored = false;
   const changed: string[] = [];
+  let slowPath: string | null = null;
+  const restore = () => {
+    isRestored = true;
+    records = `${records}, restored`;
+  };
+  /** The same answer, with the restore in the middle of it. */
+  async function interrupt(response: Response): Promise<Response> {
+    slowPath = null;
+    const text = await response.text();
+    const body = new ReadableStream<Uint8Array>(
+      {
+        async pull(controller) {
+          restore();
+          await fetchData('/api/health');
+          if (text) controller.enqueue(new TextEncoder().encode(text));
+          controller.close();
+        },
+      },
+      { highWaterMark: 0 },
+    );
+    const type = response.headers.get('content-type');
+    return new Response(body, { headers: type ? { 'content-type': type } : {} });
+  }
   vi.stubGlobal('fetch', async (input: string, init: RequestInit = {}) => {
     const { method = 'GET' } = init;
     const { pathname } = new URL(input, 'http://localhost');
     const meant = new Headers(init.headers).get(dataVersionHeader);
     const say = (response: Response) => {
-      response.headers.set(dataVersionHeader, records);
+      // One that a test gives another is of when it was asked.
+      if (!response.headers.has(dataVersionHeader)) {
+        response.headers.set(dataVersionHeader, records);
+      }
       return response;
     };
     if (pathname === '/api/health') return say(Response.json({}));
@@ -74,15 +100,16 @@ export async function withRestore() {
       }
       if (isRestored) changed.push(`${method} ${pathname}`);
     }
-    return say(await answer(input, init));
+    const response = await answer(input, init);
+    return say(pathname === slowPath ? await interrupt(response) : response);
   });
   // So that the page knows which it shows.
   await fetchData('/api/health');
   return {
     changed,
-    restore() {
-      isRestored = true;
-      records = `${records}, restored`;
+    restore,
+    restoreWhileReading(path: string) {
+      slowPath = path;
     },
   };
 }

@@ -4,6 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { today } from '@/shared/dates';
 import type { TransactionRow, TransferLink } from '@/shared/transactions';
 import { Toaster } from '@/web/components/ui/sonner';
+import { fetchData } from '@/web/lib/data-version';
 import {
   browserAhead,
   letMessagesGo,
@@ -318,6 +319,21 @@ it('does not offer to try again in other records than it was deleted from', asyn
   expect(await screen.findByText(/^Other records were restored/)).toBeTruthy();
   expect(screen.queryByRole('button', { name: 'Try again' })).toBeNull();
   expect(server.changed).toEqual([]);
+});
+
+it('does not offer to try again when the undo is lost and other records are there by then', async () => {
+  const gate = Promise.withResolvers<object>();
+  sent = stubServer(({ method }) => (method === 'DELETE' ? null : gate.promise));
+  const server = await withRestore();
+  open(testRow(100));
+  press('Delete');
+  fireEvent.click(await screen.findByRole('button', { name: 'Undo' }));
+  await waitFor(() => expect(sent).toHaveLength(2));
+  server.restore();
+  await fetchData('/api/health');
+  gate.reject(new TypeError('Failed to fetch'));
+  expect(await screen.findByText(/^Other records were restored/)).toBeTruthy();
+  expect(screen.queryByRole('button', { name: 'Try again' })).toBeNull();
 });
 
 describe('the undo of deleting both sides of a transfer', () => {

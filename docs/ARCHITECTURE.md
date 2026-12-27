@@ -2186,7 +2186,8 @@ transactions that are not saved yet have none. They are added and deleted at onc
   seen it yet is refused with a 409 and the code `data_replaced`. An operation of several requests takes
   `recordsNow()` as it begins and gives that with each of them (`send(api.….$post({ json }, records))`), or those
   after a restore would change the restored records. `fetchData` makes the same refusal of an answer that
-  comes from the records of before once others are there. Offer no "Try again" after it (`isForReplaced`).
+  comes from the records of before once others are there, and of a request that got none by then. After it
+  (`isForReplaced`), offer no "Try again", and put no value of before back into a list.
 - **A new table** needs nothing for the backup. The JSON export has every table by itself; leave out what is secret in
   `export.ts`, and add the table to the list in `docs/data-export.md`.
 

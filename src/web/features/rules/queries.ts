@@ -9,7 +9,7 @@ import { toast } from 'sonner';
 import type { Feature } from '@/shared/features';
 import type { TemplateKey } from '@/shared/rule-templates';
 import type { RuleApplyRequest, RuleItem, RulePreviewRequest, RuleRunCounts } from '@/shared/rules';
-import { ApiError, api, send } from '@/web/lib/api';
+import { ApiError, api, isForReplaced, send } from '@/web/lib/api';
 import { featureQuery, invalidate } from '@/web/lib/invalidation';
 import { plural } from '@/web/lib/plural';
 
@@ -123,7 +123,8 @@ export function useSwitchRule() {
       show(id, enabled);
     },
     onError(error, { rule: { id }, enabled }) {
-      show(id, !enabled);
+      // Else the restored rule would show what it was before.
+      if (!isForReplaced(error)) show(id, !enabled);
       toast.error(error.message);
     },
     onSettled: () => void refreshRules(client, 1),

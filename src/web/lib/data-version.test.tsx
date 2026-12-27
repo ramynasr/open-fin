@@ -371,6 +371,20 @@ describe('when other records take the place of those shown', () => {
     }
   });
 
+  it('takes a change that got no answer for a refusal as well, as it must not be sent again', async () => {
+    await openOne();
+    const answer = fetch;
+    const gate = Promise.withResolvers<Response>();
+    vi.stubGlobal('fetch', () => gate.promise);
+    const lost = [post(), post()];
+    vi.stubGlobal('fetch', answer);
+    await replace();
+    gate.reject(new TypeError('Failed to fetch'));
+    for (const one of lost) expect((await one).status).toBe(409);
+    vi.stubGlobal('fetch', () => Promise.reject(new TypeError('Failed to fetch')));
+    await expect(post(), 'one of now can be tried again').rejects.toThrow('Failed to fetch');
+  });
+
   it('does not let an operation go on that looks something up in the new ones', async () => {
     await openOne();
     const records = recordsNow();
@@ -416,12 +430,16 @@ describe('when other records take the place of those shown', () => {
     await openOne();
     const onClick = vi.fn();
     act(() => {
-      toast('Rent is deleted', { action: { label: 'Undo', onClick } });
-      toast('Pay is not saved');
+      // Neither goes by itself.
+      const duration = Number.POSITIVE_INFINITY;
+      toast('Rent is deleted', { duration, action: { label: 'Undo', onClick } });
+      toast('Pay is not saved', { duration });
     });
     const undo = await screen.findByRole('button', { name: 'Undo' });
     await replace();
-    await waitFor(() => expect(screen.queryByRole('button', { name: 'Undo' })).toBeNull());
+    // At once, although the message still fades out.
+    expect(screen.queryByRole('button', { name: 'Undo' })).toBeNull();
+    expect(screen.getByText('Rent is deleted')).toBeTruthy();
     fireEvent.click(undo);
     expect(onClick).not.toHaveBeenCalled();
     await waitFor(() => expect(screen.queryByText('Rent is deleted')).toBeNull());

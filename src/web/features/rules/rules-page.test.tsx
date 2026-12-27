@@ -3,7 +3,8 @@ import { cleanup, fireEvent, screen, act as step, waitFor, within } from '@testi
 import { toast } from 'sonner';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { RuleItem, RulePreview } from '@/shared/rules';
-import { testId, testReference } from '@/web/lib/testing';
+import { fetchData, recordsNow } from '@/web/lib/data-version';
+import { testId, testReference, withRestore } from '@/web/lib/testing';
 import { act, choose, openPage, press, refusal } from '../records/testing';
 import { testRow } from '../transactions/testing';
 
@@ -226,6 +227,34 @@ describe('the list', () => {
     fireEvent.click(await screen.findByRole('switch', { name: 'Use Late' }));
     expect(await screen.findByText('No such rule')).toBeTruthy();
     expect(row('Late').getByRole('switch').getAttribute('aria-checked')).toBe('false');
+  });
+
+  it('leaves a switch of restored records alone when one from before is answered late', async () => {
+    const [bread] = list;
+    let stored = [{ ...bread, enabled: true }];
+    const answer = Promise.withResolvers<Response>();
+    let isDown = false;
+    openPage('/settings/rules', ({ method }) => {
+      if (method !== 'GET') return answer.promise;
+      return isDown ? refusal(400, 'validation', 'No list') : stored;
+    });
+    const button = () => screen.findByRole('switch', { name: 'Use Bread' });
+    const before = await button();
+    const records = await withRestore();
+    const { headers } = recordsNow();
+    fireEvent.click(before);
+    await waitFor(() => expect(before.getAttribute('aria-checked')).toBe('false'));
+    stored = [{ ...bread, enabled: false }];
+    records.restore();
+    await step(() => fetchData('/api/health'));
+    await waitFor(() => expect(before.isConnected).toBe(false));
+    expect((await button()).getAttribute('aria-checked')).toBe('false');
+    // Else a refresh would hide what the late answer did.
+    isDown = true;
+    // From the records of before.
+    answer.resolve(Response.json({}, { headers }));
+    expect(await screen.findByText(/^Other records were restored/)).toBeTruthy();
+    expect((await button()).getAttribute('aria-checked')).toBe('false');
   });
 
   it('is one Tab stop, with a key for each control of a rule', async () => {

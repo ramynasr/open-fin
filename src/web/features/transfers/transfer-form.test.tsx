@@ -647,21 +647,32 @@ it('can be made whole once its part is unlinked', async () => {
   await waitFor(() => expect(remove.disabled).toBe(false));
 });
 
-it('is not saved in the records that a restore brings while it looks for the other side', async () => {
-  let restore = () => {};
-  const { asked } = open(undefined, () => {
-    restore();
-    return [];
-  });
-  const server = await withRestore();
-  type('Amount', '40');
-  press('Transfer to another account');
-  await choose('Transfer to', /^Rainy day/);
-  await screen.findByText(/Adds the other side to Rainy day/);
-  const before = asked().length;
-  restore = server.restore;
-  press('Add transaction');
-  expect(await screen.findByText(/^Other records were restored/)).toBeTruthy();
-  expect(asked().length).toBeGreaterThan(before);
-  expect(server.changed).toEqual([]);
-});
+it.each([
+  ['a new transaction', 'as it asks', 'Add transaction', undefined],
+  ['a new transaction', 'as it reads the answer', 'Add transaction', undefined],
+  ['an edit', 'as it asks', 'Save', testRow(100)],
+  ['an edit', 'as it reads the answer', 'Save', testRow(100)],
+])(
+  'keeps %s out of the records that a restore brings %s about the other side',
+  async (_, moment, button, row) => {
+    // A refused lookup is said in a message, a refused change in the form.
+    render(<Toaster />);
+    let restore = () => {};
+    const { asked } = open(row, () => {
+      restore();
+      return [];
+    });
+    const server = await withRestore();
+    type('Amount', '40');
+    press('Transfer to another account');
+    await choose('Transfer to', /^Rainy day/);
+    await screen.findByText(/Adds the other side to Rainy day/);
+    const before = asked().length;
+    if (moment === 'as it asks') restore = server.restore;
+    else server.restoreWhileReading('/api/transfers/candidates');
+    press(button);
+    expect(await screen.findByText(/^Other records were restored/)).toBeTruthy();
+    expect(asked().length).toBeGreaterThan(before);
+    expect(server.changed).toEqual([]);
+  },
+);

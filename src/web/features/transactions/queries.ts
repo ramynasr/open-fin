@@ -294,9 +294,12 @@ export function useEditRow() {
       if (underWay(row.id) === 1) showSaved(client, saved);
     },
     onError(error, { row, changes }) {
-      // The row may be gone, or changed elsewhere.
-      noteOutdated(client, () => true);
-      show(row.id, reverse(row, changes));
+      // Else the restored row would show a value of before.
+      if (!isForReplaced(error)) {
+        // The row may be gone, or changed elsewhere.
+        noteOutdated(client, () => true);
+        show(row.id, reverse(row, changes));
+      }
       toast.error(`${nameOf(row)} is not changed. ${error.message}`);
     },
     onSettled() {

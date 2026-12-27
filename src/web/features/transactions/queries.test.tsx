@@ -18,7 +18,8 @@ import type {
 } from '@/shared/transactions';
 import { Toaster } from '@/web/components/ui/sonner';
 import { createQueryClient } from '@/web/lib/api';
-import { letMessagesGo, testId } from '@/web/lib/testing';
+import { fetchData, recordsNow, useReplacements } from '@/web/lib/data-version';
+import { letMessagesGo, testId, withRestore } from '@/web/lib/testing';
 import {
   type RowChanges,
   transactionsQuery,
@@ -192,6 +193,20 @@ describe('the balances after a delete and its undo, until the list is back', () 
     await waitFor(() => expect(balances()).toEqual([[null, null], [null, null], all]));
   });
 
+  it('go for the accounts of the other sides of a split that go too, and for no other', async () => {
+    const [id, otherId] = [testId(100), testId(110)];
+    const { remove, balances } = openLists(() => ({
+      ...{ ids: [id, otherId], missing: 0, transferSides: 0 },
+    }));
+    const parts = [
+      testPart(140, { transfer: link(savings) }),
+      testPart(141, { transfer: { ...link(card), transactionId: testId(120) } }),
+    ];
+    const transaction = testRow(100, { parts });
+    await act(() => remove.current.mutateAsync({ transaction, alsoIds: [otherId] }));
+    expect(balances()).toEqual([[null], [null], all]);
+  });
+
   it('stay when nothing was left to restore', async () => {
     const { remove, balances, setBalances, undo } = openLists(({ method }) =>
       method === 'DELETE' ? null : refusal(404, 'not_found', 'No such transaction'),
@@ -217,7 +232,9 @@ describe('the pages of the register after an edit', () => {
     { filter = {}, follows = {} }: { filter?: RegisterFilter; follows?: Partial<Transaction> } = {},
   ) {
     let stored = Array.from({ length: count }, (_, index) => testRow(1000 + index));
-    const server: { edit: (id: string) => Promise<void> | Response | undefined } = {
+    const server: {
+      edit: (id: string) => Promise<Response> | Promise<void> | Response | undefined;
+    } = {
       edit: () => undefined,
     };
     const sent = stubServer(async ({ method, path, query, body }) => {
@@ -338,6 +355,30 @@ describe('the pages of the register after an edit', () => {
     await settled(client);
     expect(shown(1)?.flag).toBeNull();
     expect(asked()).toBe(3);
+  });
+
+  it('keep the row of restored records when an edit from before is answered late', async () => {
+    const { client, server, shown } = await loaded(3);
+    const records = await withRestore();
+    const { headers } = recordsNow();
+    hook(client, () => useReplacements(client));
+    const answer = Promise.withResolvers<Response>();
+    server.edit = () => answer.promise;
+    const edit = hook(client, useEditRow);
+    act(() =>
+      edit.current.mutate({ row: shown(1) as TransactionRow, changes: { reviewed: false } }),
+    );
+    await waitFor(() => expect(shown(1)?.reviewed).toBe(false));
+    records.restore();
+    await act(() => fetchData('/api/health'));
+    const { queryKey } = transactionsQuery({}, byDate);
+    const items = [testRow(1000), testRow(1001, { reviewed: false })];
+    client.setQueryData(queryKey, { pages: [{ items, nextCursor: null }], pageParams: [null] });
+    // From the records of before.
+    answer.resolve(Response.json({}, { headers }));
+    const said = () => toast.getToasts().map((one) => ('title' in one ? String(one.title) : ''));
+    await waitFor(() => expect(said().join()).toMatch(/Harbour Bakery is not changed\. Other/));
+    expect(client.getQueryData(queryKey)?.pages[0]?.items).toEqual(items);
   });
 
   it('are asked for again when the row turns out to be changed elsewhere', async () => {
