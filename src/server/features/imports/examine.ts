@@ -830,11 +830,12 @@ function examineSigns(
   const signs: Sign[] = [];
   const isTrusted = isDated && canTrust(mapping, columns, reading);
   for (const account of reading.accounts) {
-    const { accountKey, currency, places, run } = account;
+    const { accountKey, currency, places, run, isAgainst = false } = account;
     const kind = typeof kinds === 'function' ? kinds({ accountKey, currency }) : kinds;
     const own = places.flatMap((place) => moved.get(place) ?? []);
     // In an account that holds money, a balance goes up with money in.
-    const isOpposed = kind === 'cash' && !!run && isOneWay(run.fits) && run.fits[0]?.sign === -1;
+    const isDown = !!run && isOneWay(run.fits) && run.fits[0]?.sign === -1;
+    const isOpposed = kind === 'cash' && (isDown || isAgainst);
     const isProof = isTrusted && kind === 'cash' && !isOpposed;
     const proven = isProof ? findProven(file, own, new Set(run?.checked)) : new Set<Moved>();
     const open = own.filter((row) => !proven.has(row));

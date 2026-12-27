@@ -1034,6 +1034,22 @@ none stay without a currency, go where they would without it, and have a route o
 Marks alone never split a running balance: all rows that go to one account are followed together, as
 without marks, and only a row that goes to another account is passed over (`followAccounts` in `csv.ts`).
 
+**Where rows of another account stand between them, nothing is compared across those,** so a file of two
+accounts in turn could go against its balances unseen, and a saved answer would settle its signs. The
+balances of each account are therefore also followed alone (`isAgainst` in `csv.ts`). When they clearly go
+down with money in, in an account that holds money, its sign is `contradicted`, which no saved answer
+settles. That is all it does: it never proves a sign, and how the file is read, its rows and its balances
+do not depend on it, because one balance that both accounts share can look the same by chance. What stays
+open:
+
+- The first reading of such a file still has the signs the wrong way round, until the owner says that it
+  went the other way in every account.
+- A saved answer still settles the question when no account has balances that can be followed alone, as with
+  one or two rows, all rows on one day, a row missing among them, a balance that is wrong, or balances from
+  before each row.
+- A right file with one shared balance that is sent to two accounts can get the stronger question by
+  chance, and then each time, as "This is right" against a balance is never kept for the next file.
+
 The reasons are `missing` and `several` for columns, `unproven` when nothing in the file can check it,
 `contradicted` when the file also says otherwise, `reversal` for single rows that go against their
 column, and `unread`.

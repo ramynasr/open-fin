@@ -133,6 +133,12 @@ export interface AccountReading extends FileAccount {
   places: number[];
   /** Null without a column for the balance. */
   run: Run | null;
+  /**
+   * Rows of another account stand between its own, and its balances go down with money in when those
+   * are passed over. It only ever goes against the signs: one balance that several accounts share can
+   * look the same by chance, so nothing else goes by this.
+   */
+  isAgainst?: true;
 }
 
 /** Finds where the rows of an account in the file go, once those are read. */
@@ -466,6 +472,13 @@ export function followBalance(rows: Step[]): Run {
   };
 }
 
+/**
+ * Whether a balance clearly goes down with money in. A single step can do so by chance, and one that
+ * could as well be the balance before each row says nothing.
+ */
+const goesDown = ({ fits, compared, checked }: Run) =>
+  compared > 1 && checked.length > 0 && fits[0]?.sign === -1;
+
 /** Among more amounts than this, some always add up. */
 const maxAdded = 12;
 
@@ -628,6 +641,8 @@ function followAccounts(
         isOwn.has(place) ? read(place) : { ...read(place), amount: null, balance: null },
       ),
     );
+    // Nothing is compared across a row of another account, so there `run` cannot go against anything.
+    const isAgainst = own.length < steps.length && goesDown(followBalance(own));
     // The balance after the newest row has all of them, whatever day that row itself is of.
     const lastDay = own
       .flatMap(({ date }) => date ?? [])
@@ -652,6 +667,7 @@ function followAccounts(
     const { followed, checked, after, failed } = run;
     return {
       ...account,
+      ...(isAgainst && { isAgainst }),
       run: {
         ...{ ...run, followed: inFile(followed), after: inFile(after) },
         ...{ checked: inFile(checked), failed: inFile(failed) },
