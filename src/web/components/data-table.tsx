@@ -92,7 +92,7 @@ export interface DataTableProps<T extends object> {
   rows: readonly T[];
   /** Names what the rows were asked for by. When it changes, the table goes back to its top. */
   queryKey?: string;
-  /** Keep this array and `rows` stable between renders, or every render sorts again. */
+  /** Keep this array, `rows` and `getSection` stable between renders, or every render sorts again. */
   columns: readonly DataColumn<T>[];
   getRowId: (row: T) => string;
   /** Names a row for its checkbox and its expand button. */
@@ -216,6 +216,21 @@ function toItems<T extends object>(
     );
 }
 
+/** The rows among the items, and the place of each among the rows. */
+function toPlaces<T extends object>(items: readonly Item<T>[]) {
+  const rowItems: { key: string; row: TableRow<T>; index: number }[] = [];
+  const positions = new Map<string, number>();
+  const selectableIds: string[] = [];
+  for (const [index, item] of items.entries()) {
+    if (item.kind !== 'row') continue;
+    positions.set(item.key, rowItems.length);
+    rowItems.push({ key: item.key, row: item.row, index });
+    // Parts of a row belong to it and are never selected on their own.
+    if (item.row.depth === 0) selectableIds.push(item.key);
+  }
+  return { rowItems, positions, selectableIds };
+}
+
 const controls = [
   'a, button, input, label, select, textarea',
   ...['button', 'checkbox', 'combobox', 'radio', 'switch'].map((role) => `[role="${role}"]`),
@@ -286,7 +301,13 @@ export function DataTable<T extends object>({
   const isNarrow = useMediaQuery('(width < 40rem)');
   const { visible, chooser } = useColumnChooser(columns, columnsKey);
 
-  const sort = controlledSort === undefined ? ownSort : controlledSort;
+  const { id: sortId, desc: sortDesc = false } =
+    (controlledSort === undefined ? ownSort : controlledSort) ?? {};
+  // The same object while it says the same, or every render of the page would sort again.
+  const sort = useMemo(
+    () => (sortId === undefined ? null : { id: sortId, desc: sortDesc }),
+    [sortId, sortDesc],
+  );
   const asCards = isNarrow && renderCard !== undefined;
   const hasTotals = !asCards && visible.some((column) => column.footer !== undefined);
 
@@ -328,9 +349,9 @@ export function DataTable<T extends object>({
     () => toItems(tableRows, (row) => getSection?.(row, sort)),
     [tableRows, getSection, sort],
   );
-  const rowItems = items.filter((item) => item.kind === 'row');
-  // Parts of a row belong to it and are never selected on their own.
-  const selectableIds = rowItems.filter(({ row }) => row.depth === 0).map(({ key }) => key);
+  // The list can have thousands of rows, and this is drawn again for each scroll and each key.
+  const { rowItems, positions, selectableIds } = useMemo(() => toPlaces(items), [items]);
+  const positionOf = (id: string | null) => (id === null ? -1 : (positions.get(id) ?? -1));
 
   const virtualizer = useVirtualizer({
     count: items.length,
@@ -443,16 +464,16 @@ export function DataTable<T extends object>({
   function topRowId(): string | null {
     const top = scrollTop();
     const atTop = virtualizer.getVirtualItemForOffset(top);
-    const from = atTop ? atTop.index + Number(atTop.start < top) : 0;
-    const first = items.slice(from).find((item) => item.kind === 'row') ?? rowItems.at(-1);
-    return first?.key ?? null;
+    let from = atTop ? atTop.index + Number(atTop.start < top) : 0;
+    while (items[from]?.kind === 'section') from += 1;
+    return (items[from] ?? rowItems.at(-1))?.key ?? null;
   }
 
   /** Makes sure that the table has an active row, without moving what is on screen. */
   function ensureActive() {
     const first = topRowId();
     // A click sets the active row just before it moves the focus here.
-    setActiveId((current) => (rowItems.some(({ key }) => key === current) ? current : first));
+    setActiveId((current) => (positionOf(current) === -1 ? first : current));
   }
 
   const rowElement = (id: string) => document.getElementById(`${gridId}${id}`);
@@ -477,13 +498,13 @@ export function DataTable<T extends object>({
     const target = rowItems[Math.min(Math.max(position, 0), rowItems.length - 1)];
     if (!target) return;
     setActiveId(target.key);
-    virtualizer.scrollToIndex(items.indexOf(target));
+    virtualizer.scrollToIndex(target.index);
     showInWindow(target.key, room);
   }
 
   useImperativeHandle(ref, () => ({
     showRow(id, room) {
-      const position = rowItems.findIndex(({ key }) => key === id);
+      const position = positionOf(id);
       if (position !== -1) moveTo(position, room);
     },
   }));
@@ -501,7 +522,7 @@ export function DataTable<T extends object>({
     if (event.target !== event.currentTarget || event.ctrlKey || event.metaKey || event.altKey) {
       return;
     }
-    const position = rowItems.findIndex(({ key }) => key === activeId);
+    const position = positionOf(activeId);
     const row = rowItems[position]?.row;
     const moves: Record<string, number> = {
       ArrowDown: position + 1,
@@ -535,7 +556,7 @@ export function DataTable<T extends object>({
     } else if (event.key === 'ArrowLeft' && row.getCanExpand() && row.getIsExpanded()) {
       toggleOpen(row);
     } else if (event.key === 'ArrowLeft' && row.parentId) {
-      moveTo(rowItems.findIndex(({ key }) => key === row.parentId));
+      moveTo(positionOf(row.parentId));
     } else return;
     event.preventDefault();
   }
@@ -614,7 +635,7 @@ export function DataTable<T extends object>({
                 if (isActivating.current) return;
                 // Whoever comes back with Tab goes on from the same row, so it should be in sight.
                 const isByTab = event.relatedTarget && event.target.matches(':focus-visible');
-                const position = rowItems.findIndex(({ key }) => key === activeId);
+                const position = positionOf(activeId);
                 if (isByTab && activeId && position !== -1 && !inView(activeId)) moveTo(position);
                 return;
               }
@@ -965,7 +986,7 @@ function SelectAll({
   total?: number;
   onChange: (selection: RowSelection) => void;
 }) {
-  const state = loadedState(selection, loadedIds);
+  const state = useMemo(() => loadedState(selection, loadedIds), [selection, loadedIds]);
   const isAllLoaded = total !== undefined && total <= loadedIds.length;
   return (
     <Checkbox
@@ -992,8 +1013,8 @@ function describeSelection(value: RowSelection, loadedIds: readonly string[], to
     if (total === 1) return 'The matching row is selected';
     return `All ${total === undefined ? '' : `${total.toLocaleString()} `}matching rows selected`;
   }
-  const shown = loadedIds.filter((id) => value.ids.has(id)).length;
   const count = value.ids.size;
+  const shown = count === 0 ? 0 : loadedIds.filter((id) => value.ids.has(id)).length;
   const missing = count - shown;
   const rows = `${count.toLocaleString()} ${count === 1 ? 'row' : 'rows'} selected`;
   return missing > 0 ? `${rows}, ${missing.toLocaleString()} not shown` : rows;
@@ -1014,11 +1035,13 @@ function SelectionBar({
   hasMore: boolean;
   actions?: ReactNode;
 }) {
+  const state = useMemo(() => loadedState(value, loadedIds), [value, loadedIds]);
+  const description = useMemo(
+    () => describeSelection(value, loadedIds, total),
+    [value, loadedIds, total],
+  );
   if (value.kind === 'rows' && value.ids.size === 0) return null;
-  const offered =
-    value.kind === 'rows' && loadedState(value, loadedIds) === 'all' && total !== undefined
-      ? total
-      : 0;
+  const offered = value.kind === 'rows' && state === 'all' && total !== undefined ? total : 0;
   const allLoaded = total === undefined ? !hasMore : total <= loadedIds.length;
   const noneLeft = allLoaded && !loadedIds.some((id) => isSelected(value, id));
   return (
@@ -1027,7 +1050,7 @@ function SelectionBar({
       className="sticky bottom-0 z-10 flex flex-wrap items-center gap-2 border-t bg-secondary px-3 pt-2 pb-[max(0.5rem,var(--safe-bottom))] text-secondary-foreground"
     >
       <span role="status" className="font-medium">
-        {describeSelection(value, loadedIds, total)}
+        {description}
       </span>
       {offered > loadedIds.length && (
         <Button variant="outline" size="sm" onClick={() => onChange(everyMatch)}>

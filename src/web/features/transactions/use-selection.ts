@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useMemo, useState } from 'react';
 import type {
   BulkTarget,
   RegisterFilter,
@@ -17,7 +17,7 @@ import { noRows, pruneSelection, type RowSelection } from '@/web/lib/row-selecti
 export function useSelection(query: string, rowIds: readonly string[] | undefined) {
   const [state, setState] = useState({ query, value: noRows });
   const old = state.query === query ? state.value : noRows;
-  const value = rowIds ? pruneSelection(old, rowIds) : old;
+  const value = useMemo(() => (rowIds ? pruneSelection(old, rowIds) : old), [old, rowIds]);
   if (state.query !== query || state.value !== value) setState({ query, value });
   return {
     value,
@@ -61,9 +61,11 @@ const pairOf = ([first, second, ...others]: string[]): Selected['pair'] =>
 export function readSelection(
   selection: RowSelection,
   { view, ...filter }: RegisterFilter,
-  rows: readonly TransactionRow[],
+  loaded: readonly TransactionRow[],
   totals: Pick<TransactionTotals, 'count' | 'partly'> | undefined,
 ): Selected {
+  // With nothing selected there is nothing to look up, in what can be thousands of rows.
+  const rows = selection.kind === 'rows' && selection.ids.size === 0 ? [] : loaded;
   const shownParts = new Map(rows.map((row) => [row.id, row.matchedPartIds]));
   const named = [...(selection.kind === 'rows' ? selection.ids : selection.except)];
   const partly = named.filter((id) => shownParts.get(id)).length;

@@ -148,3 +148,47 @@ export function typeInto(field: HTMLElement, text: string) {
   set?.call(field, text);
   fireEvent(field, new InputEvent('input', { bubbles: true, inputType: 'insertText' }));
 }
+
+/**
+ * How many items of long arrays `work` goes through, to show that it takes as long for a long list as
+ * for a short one. Arrays of up to 1,000 items do not count.
+ */
+export function itemsWalked(work: () => void): number {
+  type Method = (this: unknown[], ...given: unknown[]) => unknown;
+  const all = Array.prototype as unknown as Record<string, Method>;
+  const withVisits = [
+    'every',
+    'filter',
+    'find',
+    'findIndex',
+    'flatMap',
+    'forEach',
+    'map',
+    'reduce',
+    'some',
+  ];
+  const inOneGo = ['includes', 'indexOf', 'slice'];
+  const before = [...withVisits, ...inOneGo].map((name) => [name, all[name] as Method] as const);
+  let count = 0;
+  for (const [name, method] of before) {
+    all[name] = function (...given) {
+      if (this.length <= 1000) return method.apply(this, given);
+      const [visit, ...rest] = given;
+      if (typeof visit !== 'function') {
+        count += this.length;
+        return method.apply(this, given);
+      }
+      const counted = (...item: unknown[]) => {
+        count += 1;
+        return visit(...item);
+      };
+      return method.apply(this, [counted, ...rest]);
+    };
+  }
+  try {
+    work();
+  } finally {
+    for (const [name, method] of before) all[name] = method;
+  }
+  return count;
+}

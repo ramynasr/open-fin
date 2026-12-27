@@ -3,6 +3,7 @@ import { createRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { noRows, type RowSelection } from '@/web/lib/row-selection';
+import { itemsWalked } from '@/web/lib/testing';
 import {
   type DataColumn,
   DataTable,
@@ -698,5 +699,40 @@ describe('records under each other', () => {
     expect(active()).toBe('food');
     fireEvent.keyDown(treegrid(), { key: 'ArrowLeft' });
     expect(payees()).toEqual(['food', 'tea', 'car']);
+  });
+});
+
+describe('a list of 20,000 rows', () => {
+  const long: Row[] = Array.from({ length: 20_000 }, (_, index) => ({
+    id: `r${index}`,
+    payee: `P${index}`,
+    amount: index,
+  }));
+  const props = { ...defaults, rows: long, getSection: () => null };
+
+  it('is not gone through again when the table is drawn again, or for a key', () => {
+    let latest: RowSelection = noRows;
+    const onChange = (value: RowSelection) => {
+      latest = value;
+    };
+    const table = (value: RowSelection) => (
+      <DataTable
+        {...props}
+        sort={{ id: 'amount', desc: false }}
+        selection={{ value, onChange, matchingCount: long.length }}
+      />
+    );
+    const view = render(table(noRows));
+    fireEvent.focus(grid());
+    const walked = {
+      drawn: itemsWalked(() => view.rerender(table(noRows))),
+      moved: itemsWalked(() => press('ArrowDown')),
+      opened: itemsWalked(() => press('Enter')),
+    };
+    press(' ');
+    expect(latest).toEqual({ kind: 'rows', ids: new Set(['r1']) });
+    view.rerender(table(latest));
+    const selected = itemsWalked(() => view.rerender(table(latest)));
+    for (const count of [...Object.values(walked), selected]) expect(count).toBeLessThan(100);
   });
 });
