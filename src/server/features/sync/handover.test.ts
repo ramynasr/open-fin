@@ -122,6 +122,8 @@ it('has the rows that are still there and look as a new one, or are pending', ()
   remember('gone', null, -905);
   remember('first', 'used twice', -906);
   remember('second', 'used twice', -335);
+  remember('third', 'used twice, the other way', -335);
+  remember('fourth', 'used twice, the other way', -906);
   remember('without content', 'without content', null);
   remember('gone otherwise', 'gone otherwise', -907);
   // One that came again after it was gone: what is here counts, and not what is remembered.
@@ -130,14 +132,17 @@ it('has the rows that are still there and look as a new one, or are pending', ()
 
   const known = [
     ...['live', 'other', 'made pending', 'deleted', 'corrected', 'corrected otherwise'],
-    ...['gone', 'gone as well', 'used twice', 'without content', 'gone otherwise', 'again'],
-    ...['never seen', 'live'],
+    ...['gone', 'gone as well', 'used twice', 'used twice, the other way', 'without content'],
+    ...['gone otherwise', 'again', 'never seen', 'live'],
   ].map((id) => row(id));
   const holds = ['deleted hold', 'hold'].map((id) => row(id, -700, { pending: true }));
   wait([row('new')], [...known, ...holds]);
   expect(beside()).toEqual({
     // In the order of the answer, and one that came twice is there twice.
-    ids: ['live', 'deleted', 'corrected', 'gone', 'gone as well', 'used twice', 'live', 'hold'],
+    ids: [
+      ...['live', 'deleted', 'corrected', 'gone', 'gone as well', 'used twice'],
+      ...['used twice, the other way', 'live', 'hold'],
+    ],
     live: 4,
   });
   wait([row('new', -5)], known);
@@ -156,7 +161,13 @@ it('takes no id of another account or another host for it', () => {
     .run();
   know(id, print(-335), contentSource);
   db.insert(importTombstones)
-    .values({ accountId: other, rowId: 'gone', source, externalId, fingerprint: print(-335) })
+    .values([
+      { accountId: other, rowId: 'gone', source, externalId, fingerprint: print(-335) },
+      {
+        ...{ accountId, rowId: 'gone there', source: 'simplefin:other.example', externalId },
+        fingerprint: print(-335),
+      },
+    ])
     .run();
   wait([row('new')], [row('theirs'), row('mine')]);
   expect(beside()).toEqual({ ids: ['mine'], live: 1 });
