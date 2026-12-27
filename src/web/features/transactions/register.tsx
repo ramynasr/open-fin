@@ -31,6 +31,7 @@ import {
 } from '@/web/components/ui/select';
 import { formatDate, formatMonth } from '@/web/lib/date-text';
 import { allFilterTypes, withoutFilter } from '@/web/lib/filter-chips';
+import { moreRows } from '@/web/lib/more-rows';
 import type { FilterChange, OwnParams } from '@/web/lib/url-filter';
 import { useMediaQuery } from '@/web/lib/use-media-query';
 import { useLinkSeries } from '../recurring/link-series';
@@ -163,7 +164,7 @@ export function Register({
   const query = accountId ? inAccount({ ...filter, view }, accountId) : { ...filter, view };
   const list = useInfiniteQuery(transactionsQuery(query, sort));
   const totals = useQuery(totalsQuery(query));
-  const { data, isFetching, isPlaceholderData } = list;
+  const { data, isPlaceholderData } = list;
 
   // A row that changes between two requests could be in both pages.
   const rows = useMemo(
@@ -211,9 +212,6 @@ export function Register({
   const found = totals.isPlaceholderData ? undefined : totals.data;
 
   const isFiltered = Object.keys(filterToParams(filter)).length > 0;
-  // While the list refreshes, the next page has to wait: asking for it would stop the refresh. A
-  // failed page counts as failed until its next answer, also while that is on its way.
-  const more = isFetching ? 'loading' : list.isFetchNextPageError ? 'error' : 'idle';
 
   // Another filter takes the place of all of this one, and of what is being typed too.
   const [searchKey, setSearchKey] = useState(0);
@@ -263,7 +261,7 @@ export function Register({
           ),
         }}
         stale={isPlaceholderData}
-        more={list.hasNextPage ? more : undefined}
+        more={moreRows(list)}
         onEndReached={() => void list.fetchNextPage()}
         // The rows of the filter before stay until the answer is there. If it had none, saying so
         // would be about the wrong filter.

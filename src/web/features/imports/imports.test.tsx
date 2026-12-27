@@ -12,7 +12,14 @@ import type {
   UndoPlan,
 } from '@/shared/imports';
 import { PrivacyProvider } from '@/web/components/money';
-import { choose, openPage, press, refusal } from '@/web/features/records/testing';
+import {
+  choose,
+  openPage,
+  press,
+  refusal,
+  scrollToEnd,
+  serveLongList,
+} from '@/web/features/records/testing';
 import { renderWithReference, testId } from '@/web/lib/testing';
 import { Reading } from './setup';
 
@@ -1326,6 +1333,22 @@ describe('the list of imports', () => {
     cleanup();
     openList(refusal(400, 'broken', 'It broke.'));
     expect(await screen.findByText('Your imports could not load')).toBeTruthy();
+  });
+
+  it('asks for older ones only once the ones above are up to date', async () => {
+    const list = serveLongList((id) => ({ ...batch, id: testId(id), fileName: `${id}.csv` }));
+    openPage('/settings/import', ({ path, query }) => {
+      if (path === '/api/imports') return list.answer(query);
+      return path.endsWith('/folder') ? noFolder : { items: [] };
+    });
+    await screen.findByRole('link', { name: '1000.csv' });
+    await list.startRefresh();
+    scrollToEnd(screen.getByRole('grid', { name: 'Earlier imports' }));
+    await screen.findByText('Loading more rows…');
+    expect(list.asked).toEqual([null, null]);
+    list.finish();
+    await screen.findByRole('link', { name: '2000.csv' });
+    expect(list.asked).toEqual([null, null, 'next']);
   });
 
   it('throws a waiting one away after asking, and stays on the page', async () => {

@@ -25,6 +25,7 @@ import { ErrorState } from '@/web/components/states';
 import { buttonVariants } from '@/web/components/ui/button';
 import { Sheet, SheetContent, SheetDescription, SheetTitle } from '@/web/components/ui/sheet';
 import { describeRange, formatDate } from '@/web/lib/date-text';
+import { moreRows } from '@/web/lib/more-rows';
 import { useReference } from '@/web/lib/reference';
 import { useToday } from '@/web/lib/today';
 import { reportLinesOptions } from './queries';
@@ -192,15 +193,7 @@ export function LinesTable({ label, currency, lines, className }: LinesTableProp
           <ErrorState title="The lines could not load" onRetry={() => void lines.refetch()} />
         )
       }
-      more={
-        lines.isFetchingNextPage
-          ? 'loading'
-          : lines.isFetchNextPageError
-            ? 'error'
-            : lines.hasNextPage
-              ? 'idle'
-              : undefined
-      }
+      more={moreRows(lines)}
       onEndReached={() => void lines.fetchNextPage()}
       renderCard={(line) => (
         <div className="flex justify-between gap-3">

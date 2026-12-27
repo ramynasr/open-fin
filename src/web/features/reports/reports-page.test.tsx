@@ -13,6 +13,7 @@ import {
   sumLines,
 } from '@/shared/reports';
 import { App } from '@/web/app';
+import { openPage, refusal, scrollToEnd, serveLongList } from '@/web/features/records/testing';
 import { formatDate } from '@/web/lib/date-text';
 import { testId, testReference } from '@/web/lib/testing';
 import { createAppRouter } from '@/web/router';
@@ -239,6 +240,24 @@ it('opens the lines behind a figure from its link, and links to the same ones in
   await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
   expect(search().q).toBe('line');
   expect([search().currency, search().group]).toEqual([undefined, undefined]);
+});
+
+it('asks for more lines only once the ones above are up to date', async () => {
+  const list = serveLongList((id) => line(id, -100, [car]), {
+    ...{ total: { amount: 20_100, count: 201 }, kinds: ['expense'], range: periodRange(lastMonth) },
+  });
+  openPage('/reports?currency=CAD', ({ path, query }) =>
+    path === '/api/reports/lines' ? list.answer(query) : refusal(400, 'down', 'Down'),
+  );
+  const panel = await screen.findByRole('dialog', { name: 'Spending' });
+  await within(panel).findByText('Line 1000');
+  await list.startRefresh();
+  scrollToEnd(within(panel).getByRole('grid'));
+  await within(panel).findByText('Loading more rows…');
+  expect(list.asked).toEqual([null, null]);
+  list.finish();
+  await within(panel).findByText('Line 2000');
+  expect(list.asked).toEqual([null, null, 'next']);
 });
 
 it.each([

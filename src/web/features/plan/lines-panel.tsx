@@ -14,6 +14,7 @@ import { Sheet, SheetContent, SheetDescription, SheetTitle } from '@/web/compone
 import { payeeOf } from '@/web/features/reports/lines-panel';
 import { ApiError } from '@/web/lib/api';
 import { formatDate, formatMonth } from '@/web/lib/date-text';
+import { moreRows } from '@/web/lib/more-rows';
 import { plural } from '@/web/lib/plural';
 import { useReference } from '@/web/lib/reference';
 import { useToday } from '@/web/lib/today';
@@ -184,15 +185,7 @@ function Lines({ month, drill, title, register }: Opened) {
               description="Nothing has come in or gone out for this figure."
             />
           }
-          more={
-            lines.isFetchingNextPage
-              ? 'loading'
-              : lines.isFetchNextPageError
-                ? 'error'
-                : lines.hasNextPage
-                  ? 'idle'
-                  : undefined
-          }
+          more={moreRows(lines)}
           onEndReached={() => void lines.fetchNextPage()}
           renderCard={columns.card}
           className="max-h-[calc(100dvh-14rem)]"

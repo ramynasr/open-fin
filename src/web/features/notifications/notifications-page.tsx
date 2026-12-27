@@ -93,8 +93,15 @@ function PausedNote() {
 function NoticeList() {
   const hintId = useId();
   const box = useRef<HTMLUListElement>(null);
-  const { data, isError, isFetchNextPageError, isFetchingNextPage, hasNextPage, ...list } =
-    useInfiniteQuery(noticesQuery);
+  const {
+    data,
+    isError,
+    isFetching,
+    isFetchNextPageError,
+    isFetchingNextPage,
+    hasNextPage,
+    ...list
+  } = useInfiniteQuery(noticesQuery);
   // For the button that goes once the list is here again.
   const keepsFocus = useKeptFocus([isError], findPage);
   const notices = data?.pages.flatMap(({ items }) => items) ?? [];
@@ -168,7 +175,8 @@ function NoticeList() {
         <div className="mt-4 flex flex-wrap items-center gap-3">
           <Button
             variant="outline"
-            disabled={isFetchingNextPage}
+            // Asking for more while the list refreshes would stop that.
+            disabled={isFetching}
             focusableWhenDisabled
             className="data-disabled:opacity-50"
             onClick={showOlder}

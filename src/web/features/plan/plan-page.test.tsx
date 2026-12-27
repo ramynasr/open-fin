@@ -11,7 +11,15 @@ import {
   type PlanSource,
 } from '@/shared/plan';
 import type { MonthPlan, PlanAnswer, PlanLine } from '@/shared/plan-api';
-import { act, choose, openPage, press, refusal } from '@/web/features/records/testing';
+import {
+  act,
+  choose,
+  openPage,
+  press,
+  refusal,
+  scrollToEnd,
+  serveLongList,
+} from '@/web/features/records/testing';
 import { testId } from '@/web/lib/testing';
 
 const on = '2026-05-17';
@@ -130,10 +138,10 @@ type Answer = Parameters<typeof openPage>[1];
 /** `respond` is for the changes. */
 const open = (
   answer: PlanAnswer | (() => PlanAnswer | Response) = answerFor(),
-  { path = '/plan', respond = () => null, lines = [] as PlanLine[] | Response } = {} as {
+  { path = '/plan', respond = () => null, lines = [] as PlanLine[] | Response | Answer } = {} as {
     path?: string;
     respond?: Answer;
-    lines?: PlanLine[] | Response;
+    lines?: PlanLine[] | Response | Answer;
   },
 ) =>
   openPage(path, (request) => {
@@ -141,6 +149,7 @@ const open = (
     if (request.path === '/api/plan') return typeof answer === 'function' ? answer() : answer;
     if (request.path === '/api/plan/lines') {
       if (lines instanceof Response) return lines;
+      if (typeof lines === 'function') return lines(request);
       const amount = lines.reduce((sum, { counted }) => sum + counted, 0);
       return {
         ...{ items: lines, nextCursor: null },
@@ -580,6 +589,25 @@ it('opens the lines of a figure, and counts one of them as a bill', async () => 
     ...{ method: 'PUT', path: `/api/plan/transactions/${testId(102)}` },
     body: { section: 'bill', before: null },
   });
+});
+
+it('asks for more lines only once the ones above are up to date', async () => {
+  const list = serveLongList((id) => planLine(line(id, '2026-05-03', -100, car)), {
+    total: { currency: 'CAD', amount: 20_100, count: 201 },
+  });
+  open(answerFor(), {
+    path: `/plan?open=other&key=${car}`,
+    lines: ({ query }) => list.answer(query),
+  });
+  const panel = await screen.findByRole('dialog', { name: 'Car' });
+  await within(panel).findByText('Payee 1000');
+  await list.startRefresh();
+  scrollToEnd(within(panel).getByRole('grid'));
+  await within(panel).findByText('Loading more rows…');
+  expect(list.asked).toEqual([null, null]);
+  list.finish();
+  await within(panel).findByText('Payee 2000');
+  expect(list.asked).toEqual([null, null, 'next']);
 });
 
 it('says that a link leads to nothing, without blaming the server', async () => {

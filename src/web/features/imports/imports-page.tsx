@@ -140,7 +140,7 @@ function Upload({ startAccountId }: { startAccountId: string | null }) {
 const keyHelp = 'U undoes an import, and T throws away one that waits for you.';
 
 function Batches() {
-  const { data, error, isPending, refetch, hasNextPage, isFetchingNextPage, fetchNextPage } =
+  const { data, error, isPending, refetch, hasNextPage, isFetching, fetchNextPage } =
     useInfiniteQuery(batchesQuery);
   const accounts = useReference().data?.accounts;
   const rows = useMemo(() => data?.pages.flatMap(({ items }) => items) ?? [], [data]);
@@ -246,7 +246,8 @@ function Batches() {
             description="Download a statement from your bank as CSV, OFX or QFX, and choose it above."
           />
         }
-        more={hasNextPage ? (isFetchingNextPage ? 'loading' : error ? 'error' : 'idle') : undefined}
+        // While the list refreshes, the next page has to wait: asking for it would stop the refresh.
+        more={hasNextPage ? (isFetching ? 'loading' : error ? 'error' : 'idle') : undefined}
         onEndReached={() => void fetchNextPage()}
         onRowActivate={({ id }) =>
           void navigate({ to: '/settings/import/$importId', params: { importId: id } })
