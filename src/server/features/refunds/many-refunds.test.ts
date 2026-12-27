@@ -6,10 +6,10 @@ import {
   expectedRefunds as refunds,
   transactions,
 } from '../../../db/schema/index.ts';
-import { daysInRange } from '../../../shared/dates.ts';
+import { addDays, daysInRange } from '../../../shared/dates.ts';
 import { foldText } from '../../../shared/names.ts';
 import { mostFound } from '../../../shared/refunds.ts';
-import { createTestDb } from '../../lib/testing.ts';
+import { addAccount, addCategory, addTransaction, createTestDb } from '../../lib/testing.ts';
 import { fillLedger } from '../../lib/testing-ledger.ts';
 import { fillPlans } from '../../lib/testing-plans.ts';
 import { creditFields, isRefundCredit, listExpected, listRefunds } from './read.ts';
@@ -80,6 +80,27 @@ describe('searching credits', () => {
       }
     }
     expect(Object.values(seen).every((count) => count > 5)).toBe(true);
+  });
+
+  it('goes on after the nearest 40 when more than 20 of those are transfers', () => {
+    const db = createTestDb();
+    const { id: accountId } = addAccount(db);
+    const { id: moves } = addCategory(db, 'Moves', { kind: 'transfer' });
+    const expectedDate = '2026-03-10';
+    const refund = { accountId, amount: 100, expectedDate };
+    const { id } = db.insert(refunds).values(refund).returning().get();
+    // One a day, of which three in five are transfers.
+    const credits = Array.from({ length: 100 }, (_, nth) => {
+      const isMoved = nth % 5 < 3;
+      const { id } = addTransaction(db, {
+        ...{ accountId, amount: 100, notes: 'Ferry', date: addDays(expectedDate, nth) },
+        categoryId: isMoved ? moves : null,
+      });
+      return { id, isMoved };
+    });
+    expect(credits.slice(0, 2 * mostFound).filter(({ isMoved }) => isMoved)).toHaveLength(24);
+    const free = credits.filter(({ isMoved }) => !isMoved).map(({ id }) => id);
+    expect(findCredits(db, id, 'ferry').map(({ id }) => id)).toEqual(free.slice(0, mostFound));
   });
 });
 
