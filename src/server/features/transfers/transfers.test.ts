@@ -908,6 +908,13 @@ describe('candidates for the other side', () => {
     expect(await find({ amount: -100, accountId: everyday })).toEqual([]);
   });
 
+  it('gives the nearest five at most', async () => {
+    const ids = [5, 4, 3, 2, 1, 0].map((days) =>
+      add(savings, 100, { date: addDays('2026-03-10', days) }),
+    );
+    expect(idsOf(await find({ amount: -100 }))).toEqual(ids.toReversed().slice(0, 5));
+  });
+
   it('says which ones were unlinked from this line or turned down', async () => {
     const own = add(everyday, -100);
     const [unlinked, other] = [add(savings, 100), add(savings, 100, { date: '2026-03-11' })];

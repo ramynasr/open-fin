@@ -132,6 +132,20 @@ it.each([
   },
 );
 
+it('finds the side behind any number that are something else', async () => {
+  const gifts = addCategory(db, 'Gifts').id;
+  const values = { accountId: savings, amount: 10_000 };
+  for (let i = 0; i < 6; i += 1) {
+    addTransaction(db, { ...values, date: today, categoryId: gifts }, 'manual');
+  }
+  addTransaction(db, { ...values, date: '2026-03-07' }, 'import');
+  const there = addTransaction(db, { ...values, date: '2026-03-09' }, 'import').id;
+  const paid = await pay();
+  expect(paid.undo.addedIds).toEqual([]);
+  expect(links()).toEqual([{ out: paymentId(paid), into: there }]);
+  expect(lines(savings)).toHaveLength(8);
+});
+
 it('leaves alone what is linked to something else', async () => {
   const card = addAccount(db, { name: 'Card', type: 'credit_card' }).id;
   const out = addTransaction(db, { accountId: card, date: today, amount: -10_000 }).id;
