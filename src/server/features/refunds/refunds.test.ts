@@ -1,5 +1,5 @@
 import { eq } from 'drizzle-orm';
-import { beforeEach, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Db } from '../../../db/client.ts';
 import { accounts, expectedRefunds, transactions } from '../../../db/schema/index.ts';
 import type { CalendarMonth, Projection } from '../../../shared/calendar.ts';
@@ -21,6 +21,9 @@ import { linkLines } from '../transfers/link.ts';
 
 const on = today();
 const inDays = (days: number) => addDays(on, days);
+// It stays that day, also when the tests run past midnight.
+beforeAll(() => void vi.useFakeTimers({ toFake: ['Date'], now: new Date(`${on}T12:00:00`) }));
+afterAll(() => void vi.useRealTimers());
 
 let db: Db;
 let call: ReturnType<typeof requester>;
