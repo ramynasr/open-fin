@@ -9,6 +9,9 @@ const known = new WeakMap<Db, { state: unknown; answers: Map<string, unknown> }>
  * Works something out from the records, and gives the same answer again for the same `key` until any of
  * the records changes, whoever changes it. The key has to say all that the answer depends on besides the
  * records. For what is asked for again and again, such as a total beside each page of a list.
+ *
+ * Not for use inside a database transaction that writes. The count of changed rows does not go back when
+ * that is rolled back, so an answer worked out in it stays, with what was never saved. Nothing does this.
  */
 export function whileSame<T>(db: Db, key: string, work: () => T): T {
   // The rows that this connection changed, and a number that is another one once anyone else did.
