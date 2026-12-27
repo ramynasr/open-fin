@@ -1,4 +1,5 @@
 import { type DateOrder, dateOrders } from '../../../shared/imports.ts';
+import type { Currency } from '../../../shared/money.ts';
 import { foldText } from '../../../shared/names.ts';
 
 /* Reads the dates and amounts that banks write. Null is text that is not clearly one. */
@@ -53,12 +54,22 @@ export function parseDate(input: string, order: DateOrder): string | null {
   return one.length === 4 ? toIso(+one, month, +other) : toIso(+other, month, +one);
 }
 
+const currencyMark = /(?:CAD|CA|C|USD|US)?\s?\$|CAD|USD/gi;
+
+/** The currencies that an amount names, as "US$5" and "5 USD" do. A plain "$" can be any. */
+export const currenciesIn = (text: string): Set<Currency> =>
+  new Set(
+    [...text.matchAll(currencyMark)].flatMap(([mark]) =>
+      /^u/i.test(mark) ? 'USD' : /^c/i.test(mark) ? 'CAD' : [],
+    ),
+  );
+
 /** Reads an amount in cents. Brackets, a minus on either side and "DR" are money out. */
 export function parseAmount(input: string, decimal: '.' | ','): number | null {
   if (input.length > 40) return null;
   const plain = input
     .replaceAll(/[\u2212\u2013]/g, '-')
-    .replaceAll(/(?:CAD|CA|C|USD|US)?\s?\$|CAD|USD/gi, '')
+    .replaceAll(currencyMark, '')
     .replaceAll(/[\s']/g, '');
   const inner = /^\((.*)\)$/.exec(plain)?.[1];
   const [, before, digits, after, side = ''] =

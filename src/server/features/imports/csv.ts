@@ -10,7 +10,7 @@ import { foldText } from '../../../shared/names.ts';
 import { refuseFile } from './decode.ts';
 import { hideNumber, keyShower } from './keys.ts';
 import type { ParsedBalance, ParsedRow, ParsedSource } from './parsed.ts';
-import { isMoneyText, parseAmount, parseDate, readsAsNumber } from './values.ts';
+import { currenciesIn, isMoneyText, parseAmount, parseDate, readsAsNumber } from './values.ts';
 
 type Cells = string[];
 
@@ -198,12 +198,18 @@ export function readCsv(
       );
     }
     const shape = shapeOf(cells);
-    const read = shape === 'wide' ? null : readAmount(cells, mapping, usual);
+    const found = shape === 'wide' ? null : readAmount(cells, mapping, usual);
+    const balance = (shape === 'wide' ? null : cell(mapping.balance)) ?? '';
+    const money = compareCurrencies(
+      found?.currency ?? shown(currency)?.toUpperCase() ?? null,
+      `${cells[found?.trace.column ?? -1] ?? ''} ${balance}`,
+    );
+    const read = money.isClear ? found : null;
     rows.push({
       line: index + 1,
       accountKey: keyOf(keys.join(' ')),
       accountName: shown(mapping.accountName),
-      currency: read?.currency ?? shown(currency)?.toUpperCase() ?? null,
+      currency: money.currency,
       date: parseDate(day, mapping.dateOrder),
       amount: read?.amount ?? null,
       description: bankText.join(' ') || null,
@@ -216,9 +222,9 @@ export function readCsv(
       notes: shown(notes),
     });
     traces.push({ ...(read?.trace ?? { column: null, way: null, written: 0 }), shape });
-    const balance = shape === 'wide' ? null : cell(mapping.balance);
-    running.push(parseAmount(balance ?? '', mapping.decimal));
+    running.push(money.isClear ? parseAmount(balance, mapping.decimal) : null);
   }
+  if (currency === null && mapping.amount?.kind !== 'perCurrency') shareCurrencies(rows);
   if (rows.length > maxFileRows) refuseLong();
   const name = mapping.hasHeader ? (table[mapping.skipRows]?.[mapping.balance ?? -1] ?? '') : '';
   const followed = followAccounts(rows, running, mapping, isAvailable(name));
@@ -234,6 +240,27 @@ export function readCsv(
     ...{ traces, leftOut, hide },
     accounts: followed.map(({ closing: _, ...account }) => account),
   };
+}
+
+/**
+ * The currency of a row: the one that its cell or column for that gives, or else the one that the texts
+ * of its amount and its balance name. When these name two, nothing says which of them the money is in.
+ */
+function compareCurrencies(given: string | null, texts: string) {
+  const marked = currenciesIn(texts);
+  // The cell can have a currency that the app does not have.
+  const own = given === null ? [] : [currenciesIn(given).values().next().value ?? given];
+  const [first = null, ...others] = new Set([...own, ...marked]);
+  const isClear = others.length === 0;
+  return { currency: given ?? (isClear ? first : null), isClear };
+}
+
+/** An account is in one currency, so a mark at some of its amounts goes for those without one too. */
+function shareCurrencies(rows: ParsedRow[]) {
+  for (const own of Map.groupBy(rows, ({ accountKey }) => accountKey).values()) {
+    const [currency, ...others] = new Set(own.flatMap((row) => row.currency ?? []));
+    if (currency && others.length === 0) for (const row of own) row.currency = currency;
+  }
 }
 
 /** A name of what can be spent, which leaves out what is on hold or adds a credit limit. */

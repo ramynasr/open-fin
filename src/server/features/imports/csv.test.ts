@@ -272,6 +272,89 @@ describe('reading the rows', () => {
     expect(two.rows.map((row) => row.amount)).toEqual([null, 500, null]);
   });
 
+  describe('knows the currency that an amount names', () => {
+    const read = (lines: string[], mapping: Partial<CsvMapping> = {}) =>
+      parseText(`${lines.join('\n')}\n`, simpleMapping({ hasHeader: false, ...mapping }));
+    const seen = (lines: string[], mapping?: Partial<CsvMapping>) =>
+      read(lines, mapping).rows.map(({ currency, amount }) => [currency, amount]);
+
+    it('in every kind of mapping, and a plain "$" names none', () => {
+      const pair = { kind: 'debitCredit', debit: 2, credit: 3 } as const;
+      const typed = { kind: 'typed', column: 2, type: 3, out: ['out'], in: ['in'] } as const;
+      const words = { ...typed, out: [...typed.out], in: [...typed.in] };
+      expect(seen(['2026-01-02,A,USD 12.34'])).toEqual([['USD', 1234]]);
+      expect(seen(['2026-01-02,A,-C$12.34'])).toEqual([['CAD', -1234]]);
+      expect(seen(['2026-01-02,A,$12.34'])).toEqual([[null, 1234]]);
+      expect(seen(['2026-01-02,A,,US$5.00'], { amount: pair })).toEqual([['USD', 500]]);
+      expect(seen(['2026-01-02,A,US$5.00,out'], { amount: words })).toEqual([['USD', -500]]);
+    });
+
+    it('and cannot read a row that names two', () => {
+      const lines = [
+        '2026-01-02,A,USD 1.00,CAD',
+        '2026-01-03,B,USD 2.00,USD',
+        '2026-01-04,C,3.00,CAD',
+        '2026-01-05,D,CAD 4.00,US$',
+        '2026-01-06,E,USD 5.00 CAD,',
+        '2026-01-07,F,USD 6.00,EUR',
+      ];
+      expect(seen(lines, { currency: 3 })).toEqual([
+        ...[
+          ['CAD', null],
+          ['USD', 200],
+          ['CAD', 300],
+          ['US$', null],
+          [null, null],
+        ],
+        ['EUR', null],
+      ]);
+      const perCurrency = { kind: 'perCurrency', columns: { CAD: 2, USD: 3 } } as const;
+      expect(
+        seen(['2026-01-02,A,USD 1.00,', '2026-01-03,B,,US$2.00'], { amount: perCurrency }),
+      ).toEqual([
+        ['CAD', null],
+        ['USD', 200],
+      ]);
+    });
+
+    it('also from its balance, which has to be in the same one', () => {
+      const lines = ['2026-01-02,A,-5.00,USD 60.00', '2026-01-03,B,-10.00,USD 50.00'];
+      const { rows, balances } = read(lines, { balance: 3 });
+      expect(rows.map(({ currency }) => currency)).toEqual(['USD', 'USD']);
+      expect(balances).toMatchObject([{ currency: 'USD', balance: 5000 }]);
+      const others = lines.map((line) => line.replace(',-', ',CAD -'));
+      expect(read(others, { balance: 3 })).toMatchObject({
+        rows: [{ amount: null }, { amount: null }],
+        balances: [],
+      });
+    });
+
+    it('for the rows of its account that name none, so that one balance runs through them', () => {
+      const lines = [
+        '2026-01-02,A,US$5.00,65.00',
+        '2026-01-03,B,-10.00,55.00',
+        '2026-01-04,C,-10.00,45.00',
+      ];
+      expect(read(lines, { balance: 3 })).toMatchObject({
+        rows: [{ currency: 'USD' }, { currency: 'USD' }, { currency: 'USD' }],
+        balances: [{ currency: 'USD', balance: 4500 }],
+      });
+      const twoAccounts = ['2026-01-02,A,US$5.00,one', '2026-01-03,B,-10.00,two'];
+      expect(seen(twoAccounts, { accountKey: [3] })).toEqual([
+        ['USD', 500],
+        [null, -1000],
+      ]);
+      // With two currencies in it, nothing tells which of them the others are in.
+      expect(seen(['2026-01-02,A,US$5.00', '2026-01-03,B,C$6.00', '2026-01-03,C,7.00'])).toEqual([
+        ...[
+          ['USD', 500],
+          ['CAD', 600],
+        ],
+        [null, 700],
+      ]);
+    });
+  });
+
   it('gives no closing balance when the newest row cannot be read', () => {
     const rows = ['2026-01-02,A,-5.00,60.00', '2026-01-03,B,-10.00,50.00'];
     const read = (last: string) =>

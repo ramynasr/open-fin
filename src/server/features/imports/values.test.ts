@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest';
-import { detectDateOrder, detectDecimal, parseAmount, parseDate } from './values.ts';
+import { currenciesIn, detectDateOrder, detectDecimal, parseAmount, parseDate } from './values.ts';
 
 it.each([
   ['2026-03-05', 'YMD', '2026-03-05'],
@@ -56,6 +56,22 @@ it.each([
   ['99999999999999999999', '.', null],
 ] as const)('reads the amount %j with "%s"', (text, decimal, expected) => {
   expect(parseAmount(text, decimal)).toBe(expected);
+});
+
+it.each([
+  ['USD 12.34', ['USD']],
+  ['-US$5.00', ['USD']],
+  ['5,00 $ usd', ['USD']],
+  ['CAD $5.00', ['CAD']],
+  ['(CA$5.00)', ['CAD']],
+  ['C$5.00', ['CAD']],
+  ['5.00 CAD DR', ['CAD']],
+  ['USD 5.00 CAD', ['USD', 'CAD']],
+  ['$5.00', []],
+  ['5.00 CR', []],
+  ['', []],
+])('finds in %j the currencies %j', (text, expected) => {
+  expect([...currenciesIn(text)]).toEqual(expected);
 });
 
 it('finds the decimal mark from the whole column', () => {

@@ -19,7 +19,7 @@ beforeEach(() => {
   accountId = addAccount(db, { name: 'Everyday' }).id;
   other = addAccount(db, { name: 'Rainy days', type: 'savings' }).id;
 });
-const { call, upload, commit, confirm, setUp } = importCalls(() => ({ app, accountId }));
+const { call, upload, commit, confirm, setUp, refused } = importCalls(() => ({ app, accountId }));
 
 /** Says where the only account in a file goes. */
 const choose = ({ id, routes }: ImportPreview, accountId: string) =>
@@ -147,6 +147,37 @@ describe('a file that names no account', () => {
     db.delete(accounts).where(eq(accounts.id, accountId)).run();
     const { routes } = await call<ImportPreview>('GET', `/${id}`);
     expect(routes[0]).not.toHaveProperty('suggestedId');
+  });
+});
+
+describe('a file whose amounts name their currency', () => {
+  const file = (mark: string, more = '') =>
+    `Date,Description,Amount${more && ',Currency'}\n2026-03-02,KETTLE,${mark}-4.75${more}\n2026-03-03,PAY,${mark}20.00${more}\n`;
+
+  it('does not go to an account of another one, also when it is uploaded for that', async () => {
+    const preview = await upload(file('USD '));
+    expect(preview.routes).toEqual([{ key: '', name: null, currency: 'USD', rows: 2 }]);
+    expect(openIn(preview)).toContain('account missing');
+    const chosen = [{ key: '', currency: 'USD', accountId }];
+    expect((await refused('PUT', `/${preview.id}/setup`, { routes: chosen })).code).toBe(
+      'other_currency',
+    );
+    const dollars = addAccount(db, { name: 'Dollars', currency: 'USD' }).id;
+    await choose(preview, dollars);
+    expect(await commit(preview.id)).toMatchObject({ accountIds: [dollars], counts: { added: 2 } });
+  });
+
+  it('goes to one of the same as before', async () => {
+    const preview = await upload(file('C$'));
+    expect(preview.routes).toMatchObject([{ currency: 'CAD', accountId }]);
+    expect(await commit(preview.id)).toMatchObject({ counts: { added: 2 } });
+  });
+
+  it('is not read where its column says another one', async () => {
+    const preview = await upload(file('USD ', ',CAD'));
+    expect(preview).toMatchObject({ routes: [{ currency: 'CAD', accountId }] });
+    expect(preview.counts).toMatchObject({ added: 0, invalid: 2 });
+    expect(openIn(preview)).toContain('rows unread');
   });
 });
 
