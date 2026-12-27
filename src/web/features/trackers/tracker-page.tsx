@@ -1,5 +1,6 @@
 import { useInfiniteQuery, useQuery } from '@tanstack/react-query';
 import { Link, useNavigate, useRouter, useSearch } from '@tanstack/react-router';
+import { cn } from 'cn';
 import { ArrowLeft, SearchX } from 'lucide-react';
 import type { ReactNode } from 'react';
 import { type DateRange, periodRange } from '@/shared/dates';
@@ -54,8 +55,10 @@ const allTrackers = (
 
 /** Everything about one tracker. Give it the tracker as its `key`. */
 export function TrackerPage({ trackerId }: { trackerId: string }) {
-  const { data, error, refetch } = useQuery(trackerQuery(useToday(), trackerId));
-  const { data: reference } = useReference();
+  const found = useQuery(trackerQuery(useToday(), trackerId));
+  const { data, isPlaceholderData } = found;
+  const names = useReference();
+  const { data: reference } = names;
   const navigate = useNavigate();
   const router = useRouter();
   const { ask, dialogs } = useTrackerDialogs({ onDeleted: leave, afterDelete: findPage });
@@ -67,7 +70,7 @@ export function TrackerPage({ trackerId }: { trackerId: string }) {
     focusPage();
   }
 
-  const status = error instanceof ApiError ? error.status : null;
+  const status = found.error instanceof ApiError ? found.error.status : null;
   // An id that is not one gets a 400, which to the owner is the same.
   if (status === 404 || (status === 400 && !data)) {
     return (
@@ -85,11 +88,15 @@ export function TrackerPage({ trackerId }: { trackerId: string }) {
       </PageShell>
     );
   }
+  function retry() {
+    if (found.isError) void found.refetch();
+    if (names.isError) void names.refetch();
+  }
   if (!data || !reference) {
     return (
       <PageShell title="Tracker" actions={allTrackers}>
-        {error ? (
-          <ErrorState title="The tracker could not load" onRetry={() => void refetch()} />
+        {found.isError || names.isError ? (
+          <ErrorState title="The tracker could not load" onRetry={retry} />
         ) : (
           <LoadingState label="Loading the tracker" />
         )}
@@ -115,7 +122,12 @@ export function TrackerPage({ trackerId }: { trackerId: string }) {
         </>
       }
     >
-      <div className="space-y-6">
+      <div
+        // Until the figures of a new day are here, they are those of the day before.
+        inert={isPlaceholderData}
+        aria-busy={isPlaceholderData}
+        className={cn('space-y-6', isPlaceholderData && 'opacity-60')}
+      >
         <div className="space-y-1.5 empty:hidden">
           <TrackerNotes tracker={tracker} isDetail />
         </div>
