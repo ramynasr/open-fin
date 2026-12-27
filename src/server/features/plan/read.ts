@@ -1,4 +1,4 @@
-import { asc, eq } from 'drizzle-orm';
+import { and, asc, eq } from 'drizzle-orm';
 import type { Db } from '../../../db/client.ts';
 import {
   accounts,
@@ -6,6 +6,7 @@ import {
   plannedItemMonths,
   plannedItems,
   planSettings,
+  recurringOccurrences,
 } from '../../../db/schema/index.ts';
 import { addPeriods, formatMonth, periodOf, periodRange, today } from '../../../shared/dates.ts';
 import type { Currency } from '../../../shared/money.ts';
@@ -28,10 +29,11 @@ import type { PlanAnswer, PlanLinesPage, PlanLinesQuery } from '../../../shared/
 import { readCategoryTree } from '../../lib/category-tree.ts';
 import { fail } from '../../lib/errors.ts';
 import { goalsInPlan, purchasesFromGoals, transfersToGoals } from '../../lib/goals.ts';
-import { ledgerLines, recordsBegin } from '../../lib/ledger.ts';
+import { inIds } from '../../lib/in-ids.ts';
+import { type LedgerLine, ledgerLines, recordsBegin } from '../../lib/ledger.ts';
 import { readPreferences } from '../../lib/preferences.ts';
 import { versionOf } from '../../lib/version.ts';
-import { listOccurrences } from '../recurring/read.ts';
+import { listOccurrences, readOccurrences } from '../recurring/read.ts';
 
 /** The first and last month that has a plan. */
 export function reachOf(on: string) {
@@ -94,9 +96,10 @@ export const settingsVersion = (settings: PlanSettings): string =>
 
 export const monthVersion = (customIncome: number | null): string => versionOf([customIncome]);
 
-/** The dates that lines pay, and those that are open up to a day, however long ago. */
-function readOccurrences(
+/** The dates that these lines pay, and those that are open up to a day, however long ago. */
+function occurrencesFor(
   db: Db,
+  lines: readonly LedgerLine[],
   to: string,
   on: string,
 ): { horizon: string; occurrences: PlanOccurrence[] } {
@@ -110,8 +113,13 @@ function readOccurrences(
       .map(({ id }) => id),
   );
   const { horizon, occurrences: due } = listOccurrences(db, { status: 'open', to }, on);
-  // A payment can be from any month, whatever day it was due.
-  const { occurrences: paid } = listOccurrences(db, { status: 'paid' }, on);
+  // By the lines and not by the day it was due: a payment can be from any other month.
+  const named = new Set(lines.flatMap((line) => line.recurringOccurrenceId ?? []));
+  const isPaid = and(
+    eq(recurringOccurrences.status, 'paid'),
+    inIds(recurringOccurrences.id, named),
+  );
+  const paid = readOccurrences(db, isPaid, on);
   const occurrences = [...due, ...paid].map((each): PlanOccurrence => {
     const { id, seriesId, name, kind, currency, status, dueDate, amount, isEstimate } = each;
     const isLeftOut =
@@ -128,14 +136,16 @@ function readSource(db: Db, when: PlanWhen): { source: PlanSource; horizon: stri
   const items = readItems(db);
   const settings = db.select().from(planSettings).all();
   const range = planRange({ items, settings }, when);
-  const { horizon, occurrences } = readOccurrences(db, range.to, on);
+  const lines = ledgerLines(db, { scope: 'all', ...range });
+  const { horizon, occurrences } = occurrencesFor(db, lines, range.to, on);
+  const purchases = purchasesFromGoals(db, range);
   const custom = db.select().from(planMonths).where(eq(planMonths.month, month)).all();
   const source: PlanSource = {
-    lines: ledgerLines(db, { scope: 'all', ...range }),
+    lines,
     occurrences,
     items,
-    goals: goalsInPlan(db, month, on).map(({ purchases: _, ...goal }) => goal),
-    purchases: purchasesFromGoals(db, range),
+    goals: goalsInPlan(db, month, on, purchases).map(({ purchases: _, ...goal }) => goal),
+    purchases,
     movedToGoals: transfersToGoals(db, range),
     settings,
     customIncome: new Map(

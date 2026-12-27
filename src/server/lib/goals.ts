@@ -102,9 +102,19 @@ export interface PlannedGoal extends GoalMonth {
   purchases: { transactionId: string; amount: number }[];
 }
 
-/** What each goal that is part of the plan takes in a month, seen on the day `on`. */
-export function goalsInPlan(db: Db, month: string, on: string): PlannedGoal[] {
-  const purchases = Map.groupBy(purchasesFromGoals(db, periodRange(month)), ({ goalId }) => goalId);
+/**
+ * What each goal that is part of the plan takes in a month, seen on the day `on`. Give it the purchases
+ * of a longer range when those are read already: a transaction has one date, so what each goal pays of
+ * it is the same in any range that holds the month.
+ */
+export function goalsInPlan(
+  db: Db,
+  month: string,
+  on: string,
+  known: GoalPurchase[] = purchasesFromGoals(db, periodRange(month)),
+): PlannedGoal[] {
+  const inMonth = known.filter(({ date }) => periodOf(date, 'month') === month);
+  const purchases = Map.groupBy(inMonth, ({ goalId }) => goalId);
   return readGoalRecords(db)
     .filter(({ goal }) => goal.includeInPlan)
     .map(({ goal, entries }) => {
@@ -120,20 +130,26 @@ export function goalsInPlan(db: Db, month: string, on: string): PlannedGoal[] {
     .filter((goal) => goal.due + goal.contributed + goal.released + goal.purchases.length > 0);
 }
 
+/** What a goal paid of a transaction, with the date of that. */
+export interface GoalPurchase {
+  goalId: string;
+  transactionId: string;
+  date: string;
+  amount: number;
+}
+
 /**
  * What was bought from the goals in the plan, by the date of the transaction. Deleted transactions,
  * those that are now in another currency and those that are no spending are not in it. When more is
  * linked to a transaction than was spent, the entries that were made first have it. A goal that is not
  * in the plan pays for nothing here: the plan did not count what was set aside for it either.
  */
-export function purchasesFromGoals(
-  db: Db,
-  { from, to }: DateRange,
-): { goalId: string; transactionId: string; amount: number }[] {
+export function purchasesFromGoals(db: Db, { from, to }: DateRange): GoalPurchase[] {
   const rows = db
     .select({
       goalId: goalEntries.goalId,
       transactionId: transactions.id,
+      date: transactions.date,
       amount: goalEntries.amount,
     })
     .from(goalEntries)

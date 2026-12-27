@@ -83,3 +83,19 @@ it('comes to the same plans, lines and goals as before', { timeout: patience }, 
   }
   await expect(`${answers.join('\n')}\n`).toMatchFileSnapshot('./plan-answers.txt');
 });
+
+it('reads the purchases for goals once, and of what was paid only what its lines name', () => {
+  const prepare = vi.spyOn(db.$client, 'prepare');
+  readPlan(db, '2026-05', '2026-05-17');
+  const queries = prepare.mock.calls.map(([query]) => query);
+  prepare.mockRestore();
+  expect(queries.filter((query) => query.includes('from "goal_entries" inner join'))).toHaveLength(
+    1,
+  );
+  const [open, paid, ...others] = queries.filter((query) =>
+    query.includes('from "recurring_occurrences"'),
+  );
+  expect(open).toContain('"recurring_occurrences"."due_date" <= ?');
+  expect(paid).toContain('"recurring_occurrences"."id" in (select value from json_each(?))');
+  expect(others).toEqual([]);
+});
