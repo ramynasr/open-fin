@@ -8,6 +8,7 @@ import { PrivacyProvider } from '@/web/components/money';
 import { browserAhead, letMessagesGo, testId } from '@/web/lib/testing';
 import { createAppRouter } from '@/web/router';
 import { act, choose, openPage, press, refusal } from '../records/testing';
+import { testRow } from '../transactions/testing';
 
 beforeEach(() => {
   vi.useFakeTimers({ toFake: ['Date'], now: new Date('2026-03-09T12:00:00') });
@@ -346,4 +347,20 @@ describe('linking its transaction', () => {
       ['link', { transactionId: testId(600), version: 'version after', fileCredit: false }],
     ]);
   });
+});
+
+it('opens the transaction that came, but over no dialog that is open by then', async () => {
+  open(everyRefund(), ({ path }) =>
+    path === `/api/transactions/${testId(600)}` ? testRow(600) : null,
+  );
+  await rows();
+  const { rerender } = render(<div role="dialog" data-open="" />);
+  const openIt = () => act('Quiet Otter, Mar 6, 2026', 'Open the transaction…');
+  await openIt();
+  await new Promise((resolve) => setTimeout(resolve, 50));
+  expect(screen.queryByRole('dialog', { name: 'Edit transaction' })).toBeNull();
+  // One that fades out is as good as gone.
+  rerender(<div role="dialog" data-closed="" />);
+  await openIt();
+  expect(await screen.findByRole('dialog', { name: 'Edit transaction' })).toBeTruthy();
 });

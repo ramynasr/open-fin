@@ -3,6 +3,7 @@ import { useEffect, useEffectEvent, useRef } from 'react';
 import type { Transaction } from '@/shared/transactions';
 import { Button } from '@/web/components/ui/button';
 import { ApiError, api, send } from '@/web/lib/api';
+import { hasNoDialog } from '@/web/lib/no-dialog';
 import { focusPage } from '../accounts/use-kept-focus';
 import type { useTransactionEditor } from './use-transaction-editor';
 
@@ -13,10 +14,6 @@ interface LinkedTransactionProps {
   onDone: () => void;
   onDismiss: () => void;
 }
-
-/** One that fades out is as good as gone, and a popover, which has the same role, is no form to lose. */
-const hasNoDialog = () =>
-  !document.querySelector('[role$=dialog][data-open]:not([data-slot=popover-content])');
 
 /**
  * Opens the transaction that a link to the register names, which may be in no list. It is asked for

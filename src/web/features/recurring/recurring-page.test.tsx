@@ -496,6 +496,14 @@ describe('while an answer is on its way', () => {
     expect(notes.value).toBe('Half of it');
   });
 
+  it('opens a transaction although a dialog still fades out', async () => {
+    open('/recurring', {}, () => testRow(300));
+    await ready();
+    render(<div role="dialog" data-closed="" />);
+    await act(/^Actions for Rent, Feb 5/, 'Open the transaction…');
+    expect(await screen.findByRole('dialog', { name: 'Edit transaction' })).toBeTruthy();
+  });
+
   it('does not say that nothing is due in days it has not asked about yet', async () => {
     const { promise } = later();
     open('/recurring', { occurrences: [] });
