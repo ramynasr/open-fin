@@ -41,6 +41,15 @@ export interface RegisterSort {
   desc: boolean;
 }
 
+export const sortLabels: Record<`${RegisterSort['id']} ${'asc' | 'desc'}`, string> = {
+  'date desc': 'Newest first',
+  'date asc': 'Oldest first',
+  'amount desc': 'Most money in first',
+  'amount asc': 'Most money out first',
+  'payee asc': 'Payee, A to Z',
+  'payee desc': 'Payee, Z to A',
+};
+
 const pageSize = '200';
 export const dependsOn = [
   'accounts',

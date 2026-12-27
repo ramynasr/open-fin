@@ -132,7 +132,7 @@ export function SearchBox({ value, onChange, isOneAccount = false }: SearchBoxPr
   // While there are values to choose from, it is no mistake that there is none yet.
   const isWrong = isTold && problem !== undefined && !(isListed && problem.start === problem.end);
   return (
-    <div className="w-full min-w-0 sm:max-w-lg sm:flex-1 sm:basis-48">
+    <div className="w-full min-w-0 sm:max-w-lg sm:flex-1 sm:basis-42">
       <Autocomplete.Root<Option>
         items={suggestions.map(({ label, detail, text }) => ({
           value: text,

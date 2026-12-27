@@ -1,10 +1,12 @@
-import { cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
+import { changesHeader, unsureState } from '@/shared/data';
 import type { TransactionRow, TransactionTotals } from '@/shared/transactions';
 import { openPage, refusal } from '@/web/features/records/testing';
 import { createQueryClient } from '@/web/lib/api';
 import { browserAhead, testId } from '@/web/lib/testing';
-import { printUrl, wholeListQuery } from './print-query';
+import { learnToday } from '@/web/lib/today';
+import { wholeListQuery } from './print-query';
 import { partlyFound, testRow } from './testing';
 
 afterEach(() => {
@@ -32,23 +34,29 @@ function open(
     totals = () => totalsOf(rows),
     refuses = () => false,
     reference,
+    state = () => 'first',
   }: {
     totals?: () => TransactionTotals | Promise<TransactionTotals>;
     refuses?: (path: string, cursor: number) => boolean;
     reference?: () => unknown;
+    /** What the server says that the records are up to. */
+    state?: () => string;
   } = {},
 ) {
   const asked: { path: string; query: Record<string, string> }[] = [];
   openPage(
     `/transactions/print${search}`,
-    ({ path, query }) => {
+    async ({ path, query }) => {
+      const headers = { [changesHeader]: state() };
+      if (path === '/api/access/session') return new Response(null, { status: 204, headers });
       if (!path.startsWith('/api/transactions')) return null;
       asked.push({ path, query: Object.fromEntries(query) });
       const start = Number(query.get('cursor') ?? 0);
       if (refuses(path, start)) return refusal(400, 'down', 'The disk is full');
-      if (path.endsWith('/totals')) return totals();
+      if (path.endsWith('/totals')) return Response.json(await totals(), { headers });
       const end = start + Number(query.get('limit'));
-      return { items: rows.slice(start, end), nextCursor: end < rows.length ? `${end}` : null };
+      const nextCursor = end < rows.length ? `${end}` : null;
+      return Response.json({ items: rows.slice(start, end), nextCursor }, { headers });
     },
     undefined,
     reference && { reference },
@@ -137,6 +145,11 @@ it('names the one account in its heading, and has the balance after each row', a
   expect(headings()).toEqual(['Date', 'Payee', 'Category', 'Amount', 'Balance']);
   expect(lines()[0]).toBe('Mar 20, 2026 | Harbour Bakery | Groceries | -$12.50 | $987.50');
   cleanup();
+  open(`?account=${testId(1)}&order=asc`, rows.toReversed());
+  await totals();
+  expect(headings()).toEqual(['Date', 'Payee', 'Category', 'Amount', 'Balance']);
+  expect(lines()[1]).toContain('-$12.50 | $987.50');
+  cleanup();
   // In another order no balance leads to the next.
   open(`?account=${testId(1)}&sort=payee&order=asc`, rows);
   await totals();
@@ -204,6 +217,61 @@ it('reads the list again when it changed on the way', async () => {
   expect(asked).toHaveLength(4);
 });
 
+/**
+ * A server on which a change can be made between two answers: from the answer with that number on it gives
+ * `after`. Rows come two at a time.
+ */
+function changing(before: TransactionRow[], after: TransactionRow[], from: number) {
+  let asked = 0;
+  vi.stubGlobal('fetch', async (input: string) => {
+    const isAfter = asked++ >= from;
+    const rows = isAfter ? after : before;
+    const { pathname, searchParams } = new URL(input, 'http://localhost');
+    const start = Number(searchParams.get('cursor') ?? 0);
+    const page = {
+      items: rows.slice(start, start + 2),
+      nextCursor: start + 2 < rows.length ? `${start + 2}` : null,
+    };
+    return Response.json(pathname.endsWith('/totals') ? totalsOf(rows) : page, {
+      headers: { [changesHeader]: isAfter ? 'second' : 'first' },
+    });
+  });
+}
+const byDate = { id: 'date', desc: true } as const;
+const wholeList = wholeListQuery({}, byDate, '2026-03-31', () => {});
+
+const dated = (day: number, rest: Partial<TransactionRow> = {}) =>
+  testRow(100 + day, { date: `2026-03-${10 + day}`, ...rest });
+const inOrder = [dated(5), dated(4), dated(3), dated(2)];
+
+it.each([
+  // The one that moves was read on the first page already, so the count and the sums are the same.
+  ['a row to another date', [dated(4), dated(3), dated(2), testRow(105, { date: '2026-03-01' })]],
+  ['the balances from outside the list', inOrder.map((row) => ({ ...row, balance: 5 }))],
+])('reads the list again when a change moved %s on the way', async (_, after) => {
+  const before = inOrder.map((row) => ({ ...row, balance: 0 }));
+  const later = after.map((row) => ({ ...row, balance: row.balance ?? 0 }));
+  for (const from of [1, 2]) {
+    changing(before, later, from);
+    const reading = createQueryClient().fetchQuery({ ...wholeList, retry: false });
+    await expect(reading, `after ${from}`).rejects.toThrow('kept changing');
+  }
+  changing(before, later, 1);
+  const { rows } = await createQueryClient().fetchQuery({ ...wholeList, retryDelay: 0, retry: 1 });
+  expect(rows).toEqual(later);
+});
+
+it('does not trust answers that are not sure of what they are up to', async () => {
+  vi.stubGlobal('fetch', async (input: string) =>
+    Response.json(
+      input.includes('/totals') ? totalsOf(many(3)) : { items: many(3), nextCursor: null },
+      { headers: { [changesHeader]: unsureState } },
+    ),
+  );
+  const reading = createQueryClient().fetchQuery({ ...wholeList, retry: false });
+  await expect(reading).rejects.toThrow('kept changing');
+});
+
 it.each([
   ['a row', totalsOf(many(4))],
   ['an amount', totalsOf([...many(2), testRow(1002, { amount: -5 })])],
@@ -211,10 +279,84 @@ it.each([
   vi.stubGlobal('fetch', async (input: string) =>
     Response.json(input.includes('/totals') ? sums : { items: many(3), nextCursor: null }),
   );
-  const query = wholeListQuery({}, { id: 'date', desc: true }, '2026-03-31', () => {});
-  await expect(createQueryClient().fetchQuery({ ...query, retry: false })).rejects.toThrow(
-    'kept changing',
-  );
+  const reading = createQueryClient().fetchQuery({ ...wholeList, retry: false });
+  await expect(reading).rejects.toThrow('kept changing');
+});
+
+it('stops asking when the sheet is closed', async () => {
+  const signals: (AbortSignal | null | undefined)[] = [];
+  vi.stubGlobal('fetch', (input: string, { signal }: RequestInit) => {
+    signals.push(signal);
+    if (input.includes('/totals')) return new Promise(() => {});
+    return Promise.resolve(Response.json({ items: many(3), nextCursor: null }));
+  });
+  const client = createQueryClient();
+  void client.prefetchQuery(wholeList);
+  await waitFor(() => expect(signals).toHaveLength(2));
+  expect(signals.map((signal) => signal?.aborted)).toEqual([false, false]);
+  await client.cancelQueries();
+  expect(signals.map((signal) => signal?.aborted)).toEqual([true, true]);
+});
+
+it('keeps a sheet that could not be refreshed, and says on it that it may be old', async () => {
+  const rows = many(3);
+  let state = 'first';
+  let isDown = false;
+  let answer = Promise.withResolvers<TransactionTotals>();
+  answer.resolve(totalsOf(rows));
+  open('', rows, { state: () => state, refuses: () => isDown, totals: () => answer.promise });
+  await totals();
+  const button = screen.getByRole<HTMLButtonElement>('button', { name: 'Print or save as PDF' });
+  expect(button.disabled).toBe(false);
+  const notice = () => screen.queryByText(/^This list may be out of date/);
+  expect(notice()).toBeNull();
+
+  // Something changed elsewhere, which the page finds out on a return to it.
+  state = 'second';
+  isDown = true;
+  document.dispatchEvent(new Event('visibilitychange'));
+  await screen.findByRole('alert');
+  expect(notice()?.className).not.toContain('hidden');
+  expect(lines()).toHaveLength(3);
+  await waitFor(() => expect(button.disabled).toBe(false));
+
+  isDown = false;
+  answer = Promise.withResolvers();
+  const again = screen.getByRole<HTMLButtonElement>('button', { name: 'Try again' });
+  expect(again.className).toContain('print:hidden');
+  fireEvent.click(again);
+  // What is there is of before for as long as this takes.
+  await waitFor(() => expect(button.disabled).toBe(true));
+  expect(again.disabled).toBe(true);
+  answer.resolve(totalsOf(rows));
+  await waitFor(() => expect(notice()).toBeNull());
+  expect(button.disabled).toBe(false);
+
+  state = 'third';
+  answer = Promise.withResolvers();
+  document.dispatchEvent(new Event('visibilitychange'));
+  await waitFor(() => expect(button.disabled).toBe(true));
+  // On screen nothing says so, as it is over in a moment.
+  expect(notice()?.className).toContain('hidden print:block');
+  expect(screen.queryByRole('alert')).toBeNull();
+  answer.resolve(totalsOf(rows));
+  await waitFor(() => expect(button.disabled).toBe(false));
+  expect(notice()).toBeNull();
+});
+
+it('is read anew when a day begins, and has that day on it', async () => {
+  browserAhead();
+  const asked = open('?date=recent-1-month', [testRow(100)]);
+  await totals();
+  expect(sheet().textContent).toContain('Month to date: Apr 1, 2026 to Apr 30, 2026');
+  expect(sheet().textContent).toContain('Printed Apr 30, 2026.');
+  const before = asked.length;
+  act(() => learnToday('2026-05-01'));
+  expect(screen.queryByRole('table')).toBeNull();
+  await totals();
+  expect(asked.length).toBe(2 * before);
+  expect(sheet().textContent).toContain('May 1, 2026 to May 1, 2026');
+  expect(sheet().textContent).toContain('Printed May 1, 2026.');
 });
 
 it('says when nothing matches, and which part of the link it could not read', async () => {
@@ -222,14 +364,4 @@ it('says when nothing matches, and which part of the link it could not read', as
   await screen.findByText('No transaction fits this search and these filters.');
   expect(screen.queryByRole('table')).toBeNull();
   expect(screen.getByRole('alert').textContent).toContain('(status)');
-});
-
-it('has an address with the filter, and with the order when it is not the usual one', () => {
-  const newest = { id: 'date', desc: true } as const;
-  expect(printUrl({ text: 'tea', view: 'review' }, newest)).toBe(
-    '/transactions/print?q=tea&view=review',
-  );
-  expect(printUrl({ accountIds: [testId(1)] }, { id: 'payee', desc: false })).toBe(
-    `/transactions/print?account=${testId(1)}&sort=payee&order=asc`,
-  );
 });

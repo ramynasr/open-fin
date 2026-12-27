@@ -1,5 +1,4 @@
-import { QueryClientProvider } from '@tanstack/react-query';
-import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { useState } from 'react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import type { Filter } from '@/shared/filters';
@@ -7,7 +6,13 @@ import type { Occurrence } from '@/shared/recurring';
 import type { SavedFilter } from '@/shared/saved-filters';
 import type { TransactionPage, TransactionRow, TransactionTotals } from '@/shared/transactions';
 import { createQueryClient } from '@/web/lib/api';
-import { itemsWalked, renderWithReference, testId, typeInto } from '@/web/lib/testing';
+import {
+  itemsWalked,
+  renderWithLinks,
+  renderWithReference,
+  testId,
+  typeInto,
+} from '@/web/lib/testing';
 import { testOccurrence } from '../recurring/testing';
 import { AccountTransactions } from './account-transactions';
 import type { RegisterSort } from './queries';
@@ -126,11 +131,7 @@ it('has the currency of each amount before the accounts are known, and without t
     const answer = pathname === '/api/transactions' ? { items, nextCursor: null } : noTotals;
     return Promise.resolve(Response.json(answer));
   });
-  render(
-    <QueryClientProvider client={createQueryClient()}>
-      <Harness initial={{}} onOpen={() => {}} />
-    </QueryClientProvider>,
-  );
+  renderWithLinks(<Harness initial={{}} onOpen={() => {}} />, createQueryClient());
   expect((await rowOf('Harbour Bakery')).textContent).toContain('-US$12.50');
   const part = await rowOf('Part');
   expect(part.textContent).toContain('-US$6.00');

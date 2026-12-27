@@ -17,8 +17,7 @@ import { describeFilter } from '../reports/report-search';
 import { AmountCell, categoryText, payeeText } from './cells';
 import { type Lookup, useLookup } from './lookup';
 import { wholeListQuery } from './print-query';
-import { countRows, type RegisterSort } from './queries';
-import { sortLabels } from './register';
+import { countRows, type RegisterSort, sortLabels } from './queries';
 import { Sums } from './totals';
 
 /** The register as one sheet for paper or a PDF: every row of its filter, and nothing to press. */
@@ -38,8 +37,14 @@ export function PrintPage() {
   const account = accountId && lookup.accounts.get(accountId)?.name;
   const title = account ? `Transactions in ${account}` : 'Transactions';
   // Without the names it would be half a sheet too.
-  const failed = list.isError ? list : reference.isError && !reference.data ? reference : null;
-  const data = failed || !reference.data ? undefined : list.data;
+  const both = [list, reference];
+  const failed = both.find(({ isError, data }) => isError && !data);
+  const data = reference.data && list.data;
+  const isRefreshing = data !== undefined && both.some(({ isFetching }) => isFetching);
+  const isOld = data !== undefined && both.some(({ isError }) => isError);
+  const refetch = () => {
+    for (const query of both) if (query.isError) void query.refetch();
+  };
   const narrowed = describeFilter(
     account ? withoutFilter(filter, 'account') : filter,
     reference.data,
@@ -56,7 +61,7 @@ export function PrintPage() {
         >
           <ArrowLeft aria-hidden /> Back to the transactions
         </Link>
-        <Button disabled={!data} onClick={() => window.print()}>
+        <Button disabled={!data || isRefreshing} onClick={() => window.print()}>
           <Printer aria-hidden /> Print or save as PDF
         </Button>
       </div>
@@ -84,6 +89,26 @@ export function PrintPage() {
                 )}
               </>
             )}
+            {/* It is on paper as well: nobody could tell an old sheet from a new one. */}
+            {(isOld || isRefreshing) && (
+              <div
+                role={isOld ? 'alert' : undefined}
+                className={cn('font-medium', !isOld && 'hidden print:block')}
+              >
+                This list may be out of date, because its last refresh did not finish.{' '}
+                {isOld && (
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    disabled={isRefreshing}
+                    onClick={refetch}
+                    className="ml-1 print:hidden"
+                  >
+                    Try again
+                  </Button>
+                )}
+              </div>
+            )}
             {ignored && (
               <p role="alert" className="text-destructive">
                 This link has a part that cannot be read ({ignored.split('.').join(', ')}), so the
@@ -95,7 +120,7 @@ export function PrintPage() {
             <ErrorState
               title="The transactions could not load"
               description={failed.error?.message}
-              onRetry={() => void failed.refetch()}
+              onRetry={refetch}
             />
           ) : !data ? (
             <>

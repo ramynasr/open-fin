@@ -16,6 +16,8 @@ export const dataReplaced = {
  * the state it left.
  */
 export const changesHeader = 'Open-Fin-Changes';
+/** In place of a state, when other work ran during the request. It fits none, and not itself either. */
+export const unsureState = 'unsure';
 
 export const weekStarts = ['sunday', 'monday', 'saturday'] as const;
 export type WeekStart = (typeof weekStarts)[number];

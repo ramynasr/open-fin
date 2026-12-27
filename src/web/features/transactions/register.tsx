@@ -1,6 +1,6 @@
 import { useInfiniteQuery, useQuery } from '@tanstack/react-query';
 import { cn } from 'cn';
-import { CircleCheck, Download, Printer, ReceiptText, SearchX } from 'lucide-react';
+import { CircleCheck, Download, ReceiptText, SearchX } from 'lucide-react';
 import {
   type CSSProperties,
   type RefObject,
@@ -41,11 +41,12 @@ import { payeeText } from './cells';
 import { registerColumns, TransactionCard } from './columns';
 import { useLookup } from './lookup';
 import { partRows, type RegisterRow } from './part-rows';
-import { printUrl } from './print-query';
+import { PartOnPaper, PrintLink } from './print-link';
 import {
   exportUrl,
   queryName,
   type RegisterSort,
+  sortLabels,
   totalsQuery,
   transactionsQuery,
   useEditRow,
@@ -239,11 +240,7 @@ export function Register({
       style={edges}
       className={cn('space-y-3', isPlaceholderData && '**:[tbody]:opacity-60')}
     >
-      {/* The list only draws the rows in sight, which on paper would pass for all of them. */}
-      <p className="hidden font-medium print:block">
-        This page prints only the rows that are on screen. For every transaction of this list,
-        choose Print beside Export.
-      </p>
+      <PartOnPaper />
       {savedOnes && <PinnedFilters {...savedOnes} />}
       <DataTable<RegisterRow>
         label="Transactions"
@@ -325,7 +322,7 @@ export function Register({
             />
             {isNarrow && <SortSelect value={sort} onChange={onSortChange} />}
             {/* With one filter, however long its chip would be, all of this is one row at 1280 px. */}
-            <div className="contents sm:[&_fieldset>span]:max-w-56">
+            <div className="contents sm:[&_fieldset>span]:max-w-72">
               <FilterBar
                 value={filter}
                 onChange={onFilterChange}
@@ -342,13 +339,7 @@ export function Register({
             >
               <Download aria-hidden /> Export
             </a>
-            <a
-              href={printUrl(query, sort)}
-              title="Every transaction of this list as a sheet to print"
-              className={cn(buttonVariants({ variant: 'outline' }))}
-            >
-              <Printer aria-hidden /> Print
-            </a>
+            <PrintLink filter={query} sort={sort} />
           </>
         }
         footer={<RegisterTotals filter={query} />}
@@ -362,14 +353,6 @@ export function Register({
   );
 }
 
-export const sortLabels: Record<`${RegisterSort['id']} ${'asc' | 'desc'}`, string> = {
-  'date desc': 'Newest first',
-  'date asc': 'Oldest first',
-  'amount desc': 'Most money in first',
-  'amount asc': 'Most money out first',
-  'payee asc': 'Payee, A to Z',
-  'payee desc': 'Payee, Z to A',
-};
 type SortChoice = keyof typeof sortLabels;
 
 /** For cards, which have no column headings to sort by. */

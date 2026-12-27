@@ -174,7 +174,8 @@ Requests for any other host name are refused, and so are changes sent by another
   attached file, keeps it.
 - **What changed.** Every answer names the state of the records in `Open-Fin-Changes`, from what SQLite counts itself,
   so nothing has to report a change. The answer to a change names the state before and after. Answers that need no
-  sign-in leave it out.
+  sign-in leave it out. What is read in several requests and has to fit together compares it, as
+  `wholeListQuery` of the register does; `unsure` is no state and equals nothing.
 - Never add permissive CORS headers to the API. The browser's refusal to let other sites read
   responses or send JSON is part of what protects the records.
 - Feature routers are written as chained Hono calls so the typed client (`hc<AppType>`) works.
@@ -259,8 +260,9 @@ const totals = totalsOf(lines); // per currency: income, spending, refunds, net 
   `/reports/print` (a `.paper`, see Reports). The register itself loads 200 rows at a time and draws those in
   sight, so on its own paper a line says that it has only those and where the whole list is; Print beside Export
   leads there. `wholeListQuery` in `print-query.ts` reads every page of the list, 500 rows each, and then the
-  totals. When the rows do not add up to those, something changed on the way and it reads them again: the sheet
-  has the whole list or an error, never a part. It has no limit, but the rows are in tables of 1,000, one right
+  totals. Each answer must name the same state of the records (`Open-Fin-Changes`), and the rows must add up to the
+  totals. If not, something changed on the way and it reads them again: the sheet has the whole list as it was at
+  one moment, or an error. One that could not be refreshed stays, and says so on paper too. It has no limit, but the rows are in tables of 1,000, one right
   after the other, because Chromium crashes when it breaks one table of some 30,000 rows over pages. In
   headless Chromium 5,117 rows opened in 0.5 s and made 171 pages, and 50,720 in 5 s and made 1,693. In an order
   other than by date, 50,720 take over half a minute to load, as each page goes through all that match.

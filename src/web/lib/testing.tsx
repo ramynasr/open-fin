@@ -1,4 +1,10 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import {
+  createMemoryHistory,
+  createRootRoute,
+  createRouter,
+  RouterContextProvider,
+} from '@tanstack/react-router';
 import { fireEvent, render } from '@testing-library/react';
 import { type ReactNode, useState } from 'react';
 import { afterAll, onTestFinished, vi } from 'vitest';
@@ -7,6 +13,7 @@ import type { LedgerLine } from '@/shared/ledger';
 import type { AccountRef, CategoryRef, Reference } from '@/shared/reference';
 import { fetchData, recordsNow } from './data-version';
 import { referenceQueryOptions } from './reference';
+import { searchParams } from './search-params';
 import { learnToday } from './today';
 
 interface HeldProps<T> {
@@ -204,12 +211,26 @@ export function testLine(
   };
 }
 
-/** Renders with the reference data already there, so that nothing is requested. */
+/** Renders with an address for each link, which leads nowhere: open the app itself to follow one. */
+export function renderWithLinks(children: ReactNode, client: QueryClient) {
+  const router = createRouter({
+    routeTree: createRootRoute(),
+    history: createMemoryHistory(),
+    ...searchParams,
+  });
+  return render(children, {
+    wrapper: ({ children }) => (
+      <RouterContextProvider router={router as never}>
+        <QueryClientProvider client={client}>{children}</QueryClientProvider>
+      </RouterContextProvider>
+    ),
+  });
+}
+
+/** The same with the reference data already there, so that nothing is requested. */
 export function renderWithReference(children: ReactNode, client = new QueryClient()) {
   client.setQueryData(referenceQueryOptions.queryKey, testReference);
-  return render(children, {
-    wrapper: (props) => <QueryClientProvider client={client} {...props} />,
-  });
+  return renderWithLinks(children, client);
 }
 
 /** Types into a field whose list opens on typing. `fireEvent.change` looks like browser autofill. */
