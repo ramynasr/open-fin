@@ -2609,6 +2609,12 @@ pnpm e2e          # playwright, against the built app and seeded scratch databas
 - `e2e/crawl.spec.ts` opens every page of the router at both widths, and fails on an error, a failed request,
   a missing record or heading, and sideways scroll. A new page is in it without being listed. One with a
   parameter needs a line in `e2e/pages.ts` that says which record of the demo data to open.
+- `settle(page)` in `e2e/pages.ts` waits until a page is done: its requests are answered, what they brought is
+  drawn, and nothing moves. `quiet(page)` in `e2e/quiet.ts` is the part about the requests, for a page that is
+  open already. It also waits for each `setTimeout` that runs out within half a second, but not for longer ones,
+  for `setInterval`, for a chain of animation frames, or for the timers of a page after `clock.install`: a test
+  about what those do waits for its result. Do not wait for `networkidle`: it takes half a second for each page,
+  and does nothing on a page that was idle before.
 - `page.goto('/path')` opens the built app. Routes that exist only in development are opened
   through the `devUrl` fixture.
 - Unit, API and e2e tests all run in the time zone `America/Toronto` (`vite.config.ts` and

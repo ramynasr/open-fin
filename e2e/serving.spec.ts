@@ -1,5 +1,5 @@
 import { once } from 'node:events';
-import { createServer } from 'node:net';
+import { type AddressInfo, createServer } from 'node:net';
 import { resolve } from 'node:path';
 import { newId } from '../src/shared/ids';
 import { settle } from './pages';
@@ -126,9 +126,9 @@ test('the development server proxies the API and withholds the database', async 
 });
 
 test('development stops before the web server when the API port is taken', async () => {
-  const port = await freePort();
-  const other = createServer().listen(port, '127.0.0.1');
+  const other = createServer().listen(0, '127.0.0.1');
   await once(other, 'listening');
+  const { port } = other.address() as AddressInfo;
   const { child, output } = run('dev', {
     PORT: String(await freePort()),
     API_PORT: String(port),

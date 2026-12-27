@@ -2,6 +2,7 @@ import { readFileSync } from 'node:fs';
 import type { Page } from '@playwright/test';
 import SqliteDatabase from 'better-sqlite3';
 import type { FileRouteTypes } from '../src/web/routeTree.gen';
+import { quiet } from './quiet';
 import { expect } from './test';
 
 type Route = FileRouteTypes['to'];
@@ -94,10 +95,60 @@ export async function uploadStatement(page: Page, url: string) {
   expect(response.status()).toBe(201);
 }
 
-/** Waits until a page has its heading and has loaded everything it asks for. */
+/** Waits for what fades or slides in, which would be measured on its way. */
+export const standStill = (page: Page) =>
+  page.evaluate(() =>
+    Promise.allSettled(
+      document
+        .getAnimations()
+        // One that goes round and round, or is held, never ends.
+        .filter(
+          ({ effect, playState }) =>
+            playState === 'running' && effect?.getComputedTiming().endTime !== Infinity,
+        )
+        .map(({ finished }) => finished),
+    ),
+  );
+
+/** Waits until a page has its heading, has loaded and drawn everything it asks for, and stands still. */
 export async function settle(page: Page) {
   await expect(page.getByRole('heading', { level: 1 })).toBeVisible();
-  await page.waitForLoadState('networkidle');
+  await quiet(page);
   await expect(page.locator('[data-slot=skeleton]')).toHaveCount(0);
   await expect(page.getByRole('status').filter({ hasText: /loading/i })).toHaveCount(0);
+  await standStill(page);
+}
+
+/** The requests that failed, with their address, which the console leaves out. */
+function failedRequests(page: Page): string[] {
+  const failed: string[] = [];
+  page.on('response', (response) => {
+    if (response.status() < 400) return;
+    failed.push(`${response.status()} ${response.request().method()} ${response.url()}`);
+  });
+  page.on('requestfailed', (request) => {
+    // The page itself gave up on this one, for example because it has moved on to another address.
+    const reason = request.failure()?.errorText;
+    if (reason !== 'net::ERR_ABORTED')
+      failed.push(`${reason} ${request.method()} ${request.url()}`);
+  });
+  return failed;
+}
+
+/** Opens a page and looks at what is the same for all: that it is there, whole, and fits. */
+export async function openWhole(page: Page, address: string, name: string | null) {
+  const failed = failedRequests(page);
+  await page.goto(address);
+  await settle(page);
+  const heading = page.getByRole('heading', { level: 1 });
+  await expect(heading).toHaveCount(1);
+  await expect(heading).toHaveText(name ?? /\S/);
+  await expect(page.getByRole('heading', { name: /not found/i })).toHaveCount(0);
+  // The whole page, or a part of it.
+  await expect(page.getByText(/could not (load|be (shown|checked|searched))/)).toHaveCount(0);
+  const overflow = await page.evaluate(
+    () => document.documentElement.scrollWidth - document.documentElement.clientWidth,
+  );
+  expect(overflow, 'sideways scroll').toBe(0);
+  expect(failed, 'failed requests').toEqual([]);
 }
