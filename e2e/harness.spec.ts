@@ -2,6 +2,7 @@ import { spawn } from 'node:child_process';
 import { once } from 'node:events';
 import { createServer } from 'node:net';
 import { join } from 'node:path';
+import { quiet } from './quiet';
 import {
   keptOutput,
   lastOutput,
@@ -14,7 +15,7 @@ import {
 } from './server';
 import { expect, startVite, test } from './test';
 
-// What the other specs rely on: their servers.
+// What the other specs rely on: their servers, and the wait until a page is done.
 
 /** Runs a few lines in a Node process of its own, which `stop` can end. */
 const script = (lines: string) =>
@@ -94,4 +95,50 @@ test('a server that does not stop when it is told to is killed, and fails', asyn
   await once(child.stdout, 'data');
   await expect(stop(child, 200)).rejects.toThrow('did not stop within 0.2 s');
   expect(child.signalCode).toBe('SIGKILL');
+});
+
+test('a page is quiet once it has drawn every answer and asks for nothing more', async ({
+  page,
+}) => {
+  await page.goto('/goals');
+  await quiet(page);
+  // Each request is made after the answer to the one before is drawn, and takes longer than the last.
+  await page.route('**/api/health?*', async (route) => {
+    await new Promise((done) => setTimeout(done, 300));
+    await route.continue();
+  });
+  const ask = () =>
+    page.evaluate(() => {
+      const steps = document.body.appendChild(document.createElement('output'));
+      const next = async (step: number) => {
+        await (await fetch(`/api/health?step=${step}`)).json();
+        requestAnimationFrame(() => {
+          steps.textContent += `${step} `;
+          if (step < 3) setTimeout(() => next(step + 1));
+        });
+      };
+      void next(1);
+    });
+  await ask();
+  await quiet(page);
+  expect(await page.locator('body > output').textContent()).toBe('1 2 3 ');
+});
+
+test('a page that is never quiet fails, and says what it waits for', async ({ page }) => {
+  await page.goto('/goals');
+  await quiet(page);
+  await page.route('**/api/health?*', () => {});
+  await page.evaluate(() => {
+    void fetch('/api/health?never').catch(() => {});
+  });
+  await expect(quiet(page, 500)).rejects.toThrow(/No answer yet to:\nGET .*\/api\/health\?never/);
+});
+
+test('a page is quiet too when it does not read an answer to its end', async ({ page }) => {
+  await page.goto('/goals');
+  await quiet(page);
+  await page.evaluate(async () => {
+    Object.assign(window, { kept: await fetch('/api/health') });
+  });
+  await quiet(page, 5000);
 });

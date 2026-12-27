@@ -2,6 +2,7 @@ import { readFileSync } from 'node:fs';
 import type { Page } from '@playwright/test';
 import SqliteDatabase from 'better-sqlite3';
 import type { FileRouteTypes } from '../src/web/routeTree.gen';
+import { quiet } from './quiet';
 import { expect } from './test';
 
 type Route = FileRouteTypes['to'];
@@ -94,10 +95,26 @@ export async function uploadStatement(page: Page, url: string) {
   expect(response.status()).toBe(201);
 }
 
-/** Waits until a page has its heading and has loaded everything it asks for. */
+/** Waits for what fades or slides in, which would be measured on its way. */
+export const standStill = (page: Page) =>
+  page.evaluate(() =>
+    Promise.allSettled(
+      document
+        .getAnimations()
+        // One that goes round and round, or is held, never ends.
+        .filter(
+          ({ effect, playState }) =>
+            playState === 'running' && effect?.getComputedTiming().endTime !== Infinity,
+        )
+        .map(({ finished }) => finished),
+    ),
+  );
+
+/** Waits until a page has its heading, has loaded and drawn everything it asks for, and stands still. */
 export async function settle(page: Page) {
   await expect(page.getByRole('heading', { level: 1 })).toBeVisible();
-  await page.waitForLoadState('networkidle');
+  await quiet(page);
   await expect(page.locator('[data-slot=skeleton]')).toHaveCount(0);
   await expect(page.getByRole('status').filter({ hasText: /loading/i })).toHaveCount(0);
+  await standStill(page);
 }

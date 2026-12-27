@@ -2,6 +2,7 @@ import { join } from 'node:path';
 import { test as base, expect } from '@playwright/test';
 import { createServer } from 'vite';
 import { moveClock, shiftVariable } from './clock';
+import { watchRequests } from './quiet';
 import { onFreePort, startApp, viteCacheFolder } from './server';
 
 interface App {
@@ -23,6 +24,8 @@ interface WorkerFixtures {
   app: App;
   /** The same API behind the Vite development server, for routes left out of the build. */
   devUrl: string;
+  /** Lets `settle` and `quiet` know what the pages of the browser are waiting for. */
+  watchedBrowser: undefined;
 }
 
 /** For a server to start or stop. Longer than the limits in server.ts, which say what went wrong. */
@@ -68,6 +71,14 @@ export const test = base.extend<TestFixtures, WorkerFixtures>({
       await vite.stop();
     },
     { scope: 'worker', timeout },
+  ],
+
+  watchedBrowser: [
+    async ({ browser }, use) => {
+      watchRequests(browser);
+      await use(undefined);
+    },
+    { scope: 'worker', auto: true },
   ],
 
   baseURL: ({ app }, use) => use(app.url),

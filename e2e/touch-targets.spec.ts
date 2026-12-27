@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs';
 import type { Locator, Page } from '@playwright/test';
-import { addressOf, appPages, settle, uploadStatement } from './pages';
+import { addressOf, appPages, settle, standStill, uploadStatement } from './pages';
 import { expectNoSidewaysScroll, register } from './register';
 import { expect, test } from './test';
 
@@ -174,21 +174,6 @@ test('every control of every page is large enough for a finger', async ({ page, 
   }
   expect(count, 'there are charts that open something').toBeGreaterThan(5);
 });
-
-/** Waits for what fades or slides in, which would be measured on its way. */
-const standStill = (page: Page) =>
-  page.evaluate(() =>
-    Promise.allSettled(
-      document
-        .getAnimations()
-        // One that goes round and round, or is held, never ends.
-        .filter(
-          ({ effect, playState }) =>
-            playState === 'running' && effect?.getComputedTiming().endTime !== Infinity,
-        )
-        .map(({ finished }) => finished),
-    ),
-  );
 
 async function expectLargeEnough(page: Page, what: string, area = 'body') {
   await expect(page.locator(area).last()).toBeVisible();
