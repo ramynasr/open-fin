@@ -1,10 +1,12 @@
 import { describe, expect, it } from 'vitest';
+import { transactions } from '../../../db/schema/index.ts';
 import type { CsvMapping } from '../../../shared/imports.ts';
+import { addAccount, testApp } from '../../lib/testing.ts';
 import { followBalance, parseCsv, readTable } from './csv.ts';
 import { detectCsv } from './detect.ts';
 import { examine, findDoubts, type Kinds } from './examine.ts';
 import { changeMapping, createRandom, judge, today, writeFile } from './generator.ts';
-import { simpleMapping } from './testing.ts';
+import { importCalls, negates, simpleMapping } from './testing.ts';
 
 /** What a file says once it is read as detected, and what is asked about it. */
 function read(text: string, kinds?: Kinds) {
@@ -1402,5 +1404,121 @@ describe('which column holds the money is only asked where it matters', () => {
     expect(amountOf(file('Date,Details,Montant,Balance,Amount', ...zero, ...more))).toContain(
       'amount contradicted: 2 of 1',
     );
+  });
+});
+
+describe('two accounts that only the marks at their amounts tell apart', () => {
+  type Line = [mark: string, amount: number, left: number];
+  /** Rows of one account, each with its own balance after it. */
+  const run = (mark: string, start: number, amounts: number[], isOwed = false): Line[] => {
+    let left = start;
+    return amounts.map((amount) => {
+      left += isOwed ? -amount : amount;
+      return [mark, amount, left];
+    });
+  };
+  const [cad, usd] = [
+    [-5, -12.5, 100, -7.25],
+    [-7, -21, 50, -1.5],
+  ] as const;
+  const canadian = run('C$', 500, [...cad]);
+  const american = run('US$', 900, [...usd]);
+  const alternate = (one: Line[], other: Line[]) =>
+    one.flatMap((line, i) => [line, ...other.slice(i, i + 1)]);
+  /** `isPlus`: money out has no mark, and money in has a minus. */
+  const write = (lines: Line[], isPlus: boolean, isMarkedBalance = true, isNewestFirst = false) => {
+    const rows = lines.map(([mark, amount, left], i) => {
+      const minus = amount < 0 === isPlus ? '' : '-';
+      const day = String(i + 1).padStart(2, '0');
+      const after = `${isMarkedBalance ? mark : ''}${left.toFixed(2)}`;
+      return `2026-01-${day},SHOP,${minus}${mark}${Math.abs(amount).toFixed(2)},${after}`;
+    });
+    return file('Date,Description,Amount,Balance', ...(isNewestFirst ? rows.toReversed() : rows));
+  };
+  const isTurned = (text: string, kinds?: Kinds) => negates(detectCsv(text, today, kinds).mapping);
+  const orders = [
+    ['in sections', [...canadian, ...american], false],
+    ['alternating', alternate(canadian, american), false],
+    ['alternating, the newest first', alternate(canadian, american), true],
+  ] as const;
+
+  describe.each(orders)('%s', (_, lines, isNewestFirst) => {
+    it.each([
+      ['plus, uploaded for a cash account', true, true],
+      ['plus, uploaded for none', true, false],
+      ['minus, uploaded for a cash account', false, true],
+      ['minus, uploaded for none', false, false],
+    ])('are saved with the right signs: money out as %s', async (_, isPlus, isKnown) => {
+      const { app, db } = testApp();
+      const accountId = addAccount(db, { name: 'Everyday' }).id;
+      const dollars = addAccount(db, { name: 'Dollars', currency: 'USD' }).id;
+      const { upload, setUp, commit } = importCalls(() => ({ app, accountId }));
+      const { id, routes } = await upload(
+        write([...lines], isPlus, true, isNewestFirst),
+        isKnown ? accountId : null,
+      );
+      await setUp(id, {
+        routes: routes.map(({ key, currency }) => ({
+          ...{ key, currency },
+          accountId: currency === 'USD' ? dollars : accountId,
+        })),
+      });
+      await commit(id);
+      const amountsIn = (account: string) =>
+        db
+          .select()
+          .from(transactions)
+          .orderBy(transactions.date)
+          .all()
+          .flatMap((row) => (row.accountId === account ? row.amount / 100 : []));
+      expect([amountsIn(accountId), amountsIn(dollars)]).toEqual([cad, usd]);
+    });
+  });
+
+  it('also where some rows or all of one of them have no mark', () => {
+    const half = canadian.map(([mark, ...rest], i): Line => [i % 2 ? mark : '', ...rest]);
+    const none = canadian.map(([, ...rest]): Line => ['', ...rest]);
+    for (const own of [half, none]) {
+      const lines = alternate(own, american);
+      expect([true, false].map((isPlus) => isTurned(write(lines, isPlus, false), 'cash'))).toEqual([
+        true,
+        false,
+      ]);
+    }
+  });
+
+  it('keep the signs of a card or a loan, also when only one of them is one', () => {
+    const lines = alternate(run('C$', 500, [...cad], true), run('US$', 900, [...usd], true));
+    const card = ({ currency }: { currency: string | null }) =>
+      currency === 'USD' ? ('credit' as const) : ('cash' as const);
+    // What is owed goes up with a purchase, as money does with a deposit.
+    for (const kinds of ['credit', 'loan', undefined, () => 'credit' as const, card]) {
+      expect(isTurned(write(lines, false), kinds as Kinds)).toBe(false);
+    }
+    // Uploaded for the first one, and nobody has said yet that the other is a card.
+    const other = run('US$', 900, [...usd], true);
+    expect(isTurned(write(alternate(canadian, other), false), 'cash')).toBe(false);
+    expect(isTurned(write(alternate(canadian.slice(0, 1), other), false), 'cash')).toBe(false);
+  });
+
+  it('keep the signs when words say them', () => {
+    const lines = ['C$5.00,Credit,C$105.00', 'US$2.00,Debit,US$52.00', 'C$6.00,Credit,C$111.00'];
+    const text = file(
+      'Date,Description,Amount,Type,Balance',
+      ...[...lines, 'US$3.00,Debit,US$55.00'].map((line, i) => `2026-01-0${i + 1},SHOP,${line}`),
+    );
+    expect(detectCsv(text, today, 'cash').mapping.amount).toMatchObject({ kind: 'typed' });
+  });
+
+  it('are not looked for where one balance runs through all rows', () => {
+    const shared = run('', 500, [...cad, ...usd]).map(
+      ([, ...rest], i): Line => [i % 2 ? 'C$' : '', ...rest],
+    );
+    // One row is missing, so that the balance does not go with the others.
+    const broken = shared.filter((_, i) => i !== 3);
+    for (const lines of [shared, broken]) {
+      expect(isTurned(write(lines, false, false), 'cash')).toBe(false);
+    }
+    expect(isTurned(write(shared, true, false), 'cash')).toBe(true);
   });
 });

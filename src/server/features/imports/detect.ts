@@ -6,6 +6,7 @@ import {
   type Delimiter,
   delimiters,
 } from '../../../shared/imports.ts';
+import { currencies } from '../../../shared/money.ts';
 import type { CsvProfile } from './bank-profiles.ts';
 import { type BankReading, readAsBank } from './banks.ts';
 import {
@@ -34,6 +35,7 @@ import {
   isBlank,
   looksLikeRow,
   markOf,
+  type Run,
   readCsv,
   readTable,
   textOf,
@@ -124,6 +126,12 @@ export function detectCsv(
     const next = read(other);
     if (goes(next.reading, canTurn)) best = next;
   }
+  // Words that say the direction go before that.
+  const isTold = first.amount?.kind === 'typed';
+  if (!isTold && !goes(best.reading, canTurn) && holdsMoney(best.reading, kinds)) {
+    const apart = directions.map((mapping) => read({ ...mapping, balance: guess.balance }));
+    best = apart.find((one) => goesApart(table, one)) ?? best;
+  }
   const { mapping, reading } = best;
   return {
     mapping,
@@ -141,6 +149,59 @@ const goes = ({ accounts }: CsvReading, isUp: boolean) => {
     compared.every(({ fits }) => fits.length > 0 && (!isUp || fits.every(({ sign }) => sign === 1)))
   );
 };
+
+/**
+ * The same, up with money in, for a file in which only the marks at its amounts tell two accounts
+ * apart: each currency then has a balance of its own. Their rows can alternate, so only those of one
+ * currency are compared with each other. Rows without a mark all belong to one of the currencies. A
+ * number whose rows do share one balance is left as one. Each account has to show it, because one of
+ * them can still be a card that nobody has said is one.
+ */
+function goesApart(
+  table: string[][],
+  { mapping, reading }: { mapping: CsvMapping; reading: CsvReading },
+): boolean {
+  const { balance, amount, currency, decimal } = mapping;
+  if (balance === null || currency !== null || amount?.kind === 'perCurrency') return false;
+  const { rows } = reading.source;
+  if (!rows.some(({ isMarked }) => isMarked)) return false;
+  const isUp = ({ compared, fits }: Run) =>
+    compared > 0 && fits.length > 0 && fits.every(({ sign }) => sign === 1);
+  const numbers = Map.groupBy(
+    rows.filter(({ pending }) => !pending),
+    ({ accountKey }) => accountKey,
+  );
+  return [...numbers.values()].every((own) => {
+    const steps = own.map(({ line, date, amount, currency }) => {
+      // One that cannot be read can be of any currency, and no balance is followed past it.
+      const isLost = currency === null && amount === null;
+      const cell = isLost ? '' : (table[line - 1]?.[balance] ?? '');
+      return { currency, isLost, date, amount, balance: parseAmount(cell, decimal) };
+    });
+    const whole = followBalance(steps);
+    if (whole.compared === 0 || whole.fits.length > 0) return isUp(whole);
+    return currencies.some((unmarked) =>
+      currencies.every((one) =>
+        isUp(
+          followBalance(steps.filter((step) => step.isLost || (step.currency ?? unmarked) === one)),
+        ),
+      ),
+    );
+  });
+}
+
+/**
+ * Whether one of the accounts is known to hold money, and none is a card or a loan, whose balance can
+ * be what is owed. Without that, a balance of its own for each currency does not say which way is in.
+ */
+function holdsMoney({ source: { rows } }: CsvReading, kinds: Kinds): boolean {
+  const known = new Set(
+    rows.map(({ accountKey, currency }) =>
+      typeof kinds === 'function' ? kinds({ accountKey, currency }) : kinds,
+    ),
+  );
+  return known.has('cash') && !known.has('credit') && !known.has('loan');
+}
 
 const balancesOf = (columns: Column[]) =>
   columns.filter(({ header, hasNumbers }) => hasNumbers && balanceNames.test(header));
