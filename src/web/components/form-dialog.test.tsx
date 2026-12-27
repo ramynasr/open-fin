@@ -331,11 +331,14 @@ describe.each(['dialog', 'sheet'] as const)('FormDialog as a %s', (variant) => {
     await waitFor(() => expect(document.activeElement).toBe(name));
     rerender(dialog({ pending: true }));
     expect(isLocked(name)).toBe(true);
+    // The switches and checkboxes of the app are no controls of the browser.
+    expect(name.closest('fieldset')?.inert).toBe(true);
     // A locked field loses the focus, which would then be outside of the dialog.
     expect(document.activeElement).not.toBe(name);
     expect(screen.getByRole('dialog').contains(document.activeElement)).toBe(true);
     rerender(dialog({ errors: ['Not like that'] }));
     expect(isLocked(name)).toBe(false);
+    expect(name.closest('fieldset')?.inert).toBe(false);
     expect(document.activeElement).toBe(name);
 
     // Whoever went to a button meanwhile stays there.

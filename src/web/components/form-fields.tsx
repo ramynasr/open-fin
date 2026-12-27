@@ -23,7 +23,8 @@ export function FormFields({ locked, children }: { locked: boolean; children: Re
   }, [locked]);
   return (
     <div ref={box} tabIndex={-1} className="outline-none">
-      <fieldset disabled={locked} className="min-w-0 space-y-4">
+      {/* A switch or checkbox is no control of the browser, so only "inert" stops it. */}
+      <fieldset disabled={locked} inert={locked} className="min-w-0 space-y-4">
         {children}
       </fieldset>
     </div>

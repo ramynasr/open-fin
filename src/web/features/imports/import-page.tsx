@@ -288,34 +288,36 @@ function Commit({
       <form className="space-y-3" noValidate onSubmit={submit}>
         {mapping && mapping.format !== 'open-fin' && mappingFrom !== 'profile' && (
           <FormFields locked={isSaving}>
-            <span className="flex min-h-8 items-center gap-2">
-              <Checkbox id={checkId} checked={isKept} onCheckedChange={setIsKept} />
-              <label htmlFor={checkId}>Give this way to read a file a name</label>
-            </span>
-            {isKept && (
-              <div className="max-w-sm">
-                <Field
-                  label="Name"
-                  hint="Files like this one are read the same way next time."
-                  error={nameError}
-                >
-                  {(control) => (
-                    <Input
-                      {...control}
-                      ref={nameInput}
-                      placeholder="Such as “Chequing download”"
-                      className="max-md:h-10"
-                      maxLength={80}
-                      value={name}
-                      onChange={(event) => {
-                        setName(event.target.value);
-                        setNameError(undefined);
-                      }}
-                    />
-                  )}
-                </Field>
-              </div>
-            )}
+            <div className="space-y-2">
+              <span className="flex min-h-8 items-center gap-2">
+                <Checkbox id={checkId} checked={isKept} onCheckedChange={setIsKept} />
+                <label htmlFor={checkId}>Give this way to read a file a name</label>
+              </span>
+              {isKept && (
+                <div className="max-w-sm">
+                  <Field
+                    label="Name"
+                    hint="Files like this one are read the same way next time."
+                    error={nameError}
+                  >
+                    {(control) => (
+                      <Input
+                        {...control}
+                        ref={nameInput}
+                        placeholder="Such as “Chequing download”"
+                        className="max-md:h-10"
+                        maxLength={80}
+                        value={name}
+                        onChange={(event) => {
+                          setName(event.target.value);
+                          setNameError(undefined);
+                        }}
+                      />
+                    )}
+                  </Field>
+                </div>
+              )}
+            </div>
           </FormFields>
         )}
         {open.length > 0 && (

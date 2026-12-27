@@ -96,8 +96,19 @@ for (const { name, path, open, fill, submit, sends } of cases) {
   });
 }
 
+const controls = 'input, textarea, button, [role=switch], [role=checkbox], [role=combobox]';
+
+/** What each control of the form holds. */
+const heldIn = (fields: Locator) =>
+  fields.locator(controls).evaluateAll((all) =>
+    all.map((control) => {
+      const { value, checked } = control as HTMLInputElement;
+      return [value, checked, control.ariaChecked, control.ariaExpanded, control.textContent];
+    }),
+  );
+
 for (const { name, path, open, fill, submit, sends } of cases) {
-  test(`nothing can be typed into the form of ${name} while it is saved`, async ({
+  test(`nothing can be changed in the form of ${name} while it is saved`, async ({
     page,
     freshApp,
     consoleErrors,
@@ -119,9 +130,32 @@ for (const { name, path, open, fill, submit, sends } of cases) {
     const form = page.getByRole('dialog');
     await fill(page, form);
     await form.getByRole('button', { name: submit, exact: true }).click();
-    await expect(form.getByRole('button', { name: 'Saving…' })).toBeVisible();
     const fields = form.locator('input:visible, textarea:visible');
     for (const field of await fields.all()) await expect(field).toBeDisabled();
+    const button = form.getByRole('button', { name: 'Saving…' });
+    await expect(button).toBeFocused();
+    const locked = form.locator('fieldset').first();
+    const before = await heldIn(locked);
+    expect(before).not.toEqual([]);
+    // The hidden input of a switch lies in a corner of the page, so a click there misses the form.
+    for (const control of await locked
+      .locator(controls)
+      .and(page.locator(':not([aria-hidden])'))
+      .all()) {
+      await control.evaluate((element) => element.scrollIntoView({ block: 'center' }));
+      const box = await control.boundingBox();
+      if (box) await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
+      // Each by itself: a second one would turn a switch back.
+      expect(await heldIn(locked)).toEqual(before);
+      await control.evaluate((element) => element.focus());
+      await page.keyboard.press('Space');
+      expect(await heldIn(locked)).toEqual(before);
+      await page.keyboard.press('ArrowDown');
+      expect(await heldIn(locked)).toEqual(before);
+    }
+    await expect(page.getByRole('option')).toHaveCount(0);
+    expect(await form.evaluate((dialog) => dialog.contains(document.activeElement))).toBe(true);
+    await button.focus();
     // What the server refuses can be put right.
     answer.resolve();
     await expect(form.getByText('Not like that')).toBeVisible();
