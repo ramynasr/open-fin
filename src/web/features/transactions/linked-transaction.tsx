@@ -1,21 +1,29 @@
 import { useQuery } from '@tanstack/react-query';
-import { useEffect, useEffectEvent } from 'react';
+import { useEffect, useEffectEvent, useRef } from 'react';
 import type { Transaction } from '@/shared/transactions';
 import { Button } from '@/web/components/ui/button';
 import { ApiError, api, send } from '@/web/lib/api';
+import { focusPage } from '../accounts/use-kept-focus';
+import type { useTransactionEditor } from './use-transaction-editor';
 
 interface LinkedTransactionProps {
   id: string;
-  onFound: (transaction: Transaction) => void;
+  editor: Pick<ReturnType<typeof useTransactionEditor>, 'expect' | 'isOpen'>;
+  /** It is found, or nobody waits for it any more. */
+  onDone: () => void;
   onDismiss: () => void;
 }
 
+/** One that fades out is as good as gone. */
+const hasNoDialog = () => !document.querySelector('[role$=dialog][data-open]');
+
 /**
  * Opens the transaction that a link to the register names, which may be in no list. It is asked for
- * each time: one that was deleted has to show as missing, whatever is still in memory.
+ * each time: one that was deleted has to show as missing, whatever is still in memory. Whoever opens
+ * something else meanwhile keeps that: the link is dropped.
  */
-export function LinkedTransaction({ id, onFound, onDismiss }: LinkedTransactionProps) {
-  const { data, error, refetch } = useQuery({
+export function LinkedTransaction({ id, editor, onDone, onDismiss }: LinkedTransactionProps) {
+  const { data, error, isFetching, refetch } = useQuery({
     // Not under the name of a feature: a change to the transaction must not open it once more.
     queryKey: ['linked-transaction', id],
     queryFn: ({ signal }) =>
@@ -24,10 +32,27 @@ export function LinkedTransaction({ id, onFound, onDismiss }: LinkedTransactionP
     refetchOnWindowFocus: false,
     refetchOnReconnect: false,
   });
-  const found = useEffectEvent(onFound);
+  const answer = useRef<ReturnType<typeof editor.expect>>(null);
+  const ask = useEffectEvent(() => {
+    answer.current = editor.expect(hasNoDialog);
+  });
+  // Also when it is tried again.
   useEffect(() => {
-    if (data) found(data);
+    if (isFetching) ask();
+  }, [isFetching]);
+  const show = useEffectEvent((found: Transaction) => {
+    // Whoever closes the dialog goes on from the page, because what they pressed is gone.
+    if (answer.current?.show(found)) focusPage();
+    onDone();
+  });
+  useEffect(() => {
+    if (data) show(data);
   }, [data]);
+  const isInterrupted = editor.isOpen && isFetching;
+  const drop = useEffectEvent(onDone);
+  useEffect(() => {
+    if (isInterrupted) drop();
+  }, [isInterrupted]);
 
   if (!error) {
     return (

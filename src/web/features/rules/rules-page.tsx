@@ -1,7 +1,7 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useNavigate, useSearch } from '@tanstack/react-router';
 import { LayoutList, ListChecks, Play, Plus, TriangleAlert } from 'lucide-react';
-import { useEffect, useEffectEvent, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useEffectEvent, useMemo, useRef, useState } from 'react';
 import { flushSync } from 'react-dom';
 import { toast } from 'sonner';
 import { toIsoDate } from '@/shared/dates';
@@ -58,7 +58,16 @@ export function RulesPage() {
   /** The rule that was added last, until the owner goes on to something else. */
   const [addedId, setAddedId] = useState<string | null>(null);
 
+  /** Counts what is opened and asked for, so that a late answer can tell it is late. */
+  const asks = useRef(0);
+  const forget = useCallback(() => {
+    asks.current += 1;
+  }, []);
+  // Whoever has left the page has no use for an answer, nor for what went wrong with it.
+  useEffect(() => forget, [forget]);
+
   function open(dialog: Dialog) {
+    forget();
     setAddedId(null);
     openDialog(dialog);
   }
@@ -93,22 +102,32 @@ export function RulesPage() {
   const client = useQueryClient();
   // The list from before the rule was made or changed may still be there while it loads again.
   const isReady = !isFetching && !isPending && lookup.categories.size > 0;
+  const forgetLink = useEffectEvent(() => void navigate({ to: '/settings/rules', replace: true }));
   const openLinked = useEffectEvent(async () => {
-    const linked = data?.find(({ id }) => id === linkedId);
-    if (linked) open({ kind: 'form', rule: linked });
-    if (like) {
-      try {
-        const row = await client.fetchQuery(transactionQuery(like));
-        open({ kind: 'form', start: valuesLike(row) });
-      } catch (error) {
-        toast.error((error as Error).message);
-      }
+    if (props.open) return;
+    if (!like) {
+      const linked = data?.find(({ id }) => id === linkedId);
+      return linked ? open({ kind: 'form', rule: linked }) : forgetLink();
     }
-    void navigate({ to: '/settings/rules', replace: true });
+    forget();
+    const asked = asks.current;
+    try {
+      const row = await client.fetchQuery(transactionQuery(like));
+      if (asks.current === asked) open({ kind: 'form', start: valuesLike(row) });
+    } catch (error) {
+      if (asks.current !== asked) return;
+      toast.error((error as Error).message);
+      forgetLink();
+    }
   });
   useEffect(() => {
     if ((linkedId || like) && isReady) void openLinked();
   }, [linkedId, like, isReady]);
+  // It has done its work, or whoever opened something else meanwhile keeps that.
+  const hasLink = !!(linkedId || like);
+  useEffect(() => {
+    if (hasLink && props.open) forgetLink();
+  }, [hasLink, props.open]);
 
   const box = useRef<HTMLElement>(null);
   const table = useRef<DataTableHandle>(null);

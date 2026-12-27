@@ -59,12 +59,8 @@ export function TransactionsPage() {
         <LinkedTransaction
           key={linkedId}
           id={linkedId}
-          onFound={(transaction) => {
-            // Whoever closes the dialog goes on from the page, because what they pressed is gone.
-            focusPage();
-            editor.edit(transaction);
-            forgetLink();
-          }}
+          editor={editor}
+          onDone={forgetLink}
           onDismiss={() => {
             forgetLink();
             focusPage();

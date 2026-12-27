@@ -24,17 +24,34 @@ export function useTransactionEditor({
   }
 
   /**
+   * Call it when a transaction is asked for. `show` then opens the answer, unless it comes late:
+   * something else was opened, closed or asked for since, or `mayReplace` says that it cannot be shown.
+   * It says whether it did.
+   */
+  function expect(mayReplace = () => true) {
+    forget();
+    const asked = turn.current;
+    const isCurrent = () => turn.current === asked;
+    return {
+      isCurrent,
+      show(row: Transaction) {
+        const isWanted = isCurrent() && mayReplace();
+        if (isWanted) show({ row });
+        return isWanted;
+      },
+    };
+  }
+
+  /**
    * Asks the server for it, so for one that may be in no list, or has changed since. By then, the
    * form that asked may be in use: `mayReplace` says whether it can go.
    */
-  async function open(id: string, mayReplace = () => true) {
-    forget();
-    const asked = turn.current;
+  async function open(id: string, mayReplace?: () => boolean) {
+    const answer = expect(mayReplace);
     try {
-      const row = await send(api.transactions[':id'].$get({ param: { id } }));
-      if (turn.current === asked && mayReplace()) show({ row });
+      answer.show(await send(api.transactions[':id'].$get({ param: { id } })));
     } catch (error) {
-      if (turn.current === asked) toast.error((error as Error).message);
+      if (answer.isCurrent()) toast.error((error as Error).message);
     }
   }
 
@@ -46,6 +63,8 @@ export function useTransactionEditor({
      * whether it can still be shown, for a page with dialogs of its own.
      */
     open: (id: string, mayReplace?: () => boolean) => void open(id, mayReplace),
+    /** For a page that asks for the transaction itself. */
+    expect,
     /** Drops what `open` still waits for, for when the place it was asked from is closed. */
     forget,
     isOpen: props.open,

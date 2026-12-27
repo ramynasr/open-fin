@@ -1,9 +1,9 @@
 import { createMemoryHistory } from '@tanstack/react-router';
-import { cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
+import { cleanup, fireEvent, screen, act as step, waitFor, within } from '@testing-library/react';
 import { toast } from 'sonner';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { RuleItem, RulePreview } from '@/shared/rules';
-import { testId } from '@/web/lib/testing';
+import { testId, testReference } from '@/web/lib/testing';
 import { act, choose, openPage, press, refusal } from '../records/testing';
 import { testRow } from '../transactions/testing';
 
@@ -315,6 +315,68 @@ describe('the list', () => {
     await screen.findByRole('dialog', { name: 'Add a rule' });
     expect(screen.getByLabelText<HTMLInputElement>('Text').value).toBe('HB QUAY');
     expect(screen.getByRole('combobox', { name: 'Category: Groceries' })).toBeTruthy();
+  });
+
+  describe('of a link whose transaction comes late', () => {
+    async function openSlowly() {
+      const row = testRow(100, { originalDescription: 'HB 0231 QUAY' });
+      const answer = Promise.withResolvers<unknown>();
+      const history = createMemoryHistory({ initialEntries: [`/settings/rules?like=${row.id}`] });
+      const asked = vi.fn();
+      openPage(
+        '',
+        ({ method, path }) => {
+          if (method !== 'GET') return preview();
+          if (path === '/api/rules') return list;
+          if (path !== `/api/transactions/${row.id}`) return [];
+          asked();
+          return answer.promise;
+        },
+        history,
+      );
+      await screen.findByText('Bread');
+      await waitFor(() => expect(asked).toHaveBeenCalled());
+      const settle = (result: unknown) =>
+        step(async () => {
+          answer.resolve(result);
+          await new Promise((resolve) => setTimeout(resolve, 20));
+        });
+      return { history, settle, row };
+    }
+
+    it('leaves a form alone that was opened meanwhile', async () => {
+      const { history, settle, row } = await openSlowly();
+      press('Add rule');
+      await screen.findByRole('dialog', { name: 'Add a rule' });
+      type('Name', 'Typed');
+      await waitFor(() => expect(history.location.search).toBe(''));
+      await settle(row);
+      expect(screen.getByLabelText<HTMLInputElement>('Name').value).toBe('Typed');
+      expect(screen.getByLabelText<HTMLInputElement>('Text').value).toBe('');
+    });
+
+    it('opens nothing once such a form is closed again', async () => {
+      const { settle, row } = await openSlowly();
+      await act('Bread', 'Edit…');
+      await screen.findByRole('dialog', { name: 'Edit rule' });
+      press('Cancel');
+      await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+      await settle(row);
+      expect(screen.queryByRole('dialog')).toBeNull();
+    });
+
+    it.each([
+      ['a transaction', (row: object) => row],
+      ['an error', () => refusal(404, 'not_found', 'No such transaction')],
+    ])('does nothing with %s once the page is left', async (_, result) => {
+      const told = vi.spyOn(toast, 'error');
+      const { history, settle, row } = await openSlowly();
+      history.push('/settings/tags');
+      await waitFor(() => expect(screen.queryByText('Bread')).toBeNull());
+      await settle(result(row));
+      expect(history.location.pathname).toBe('/settings/tags');
+      expect(told).not.toHaveBeenCalled();
+    });
   });
 
   it('keeps a switch as it was left while a move is saved before it', async () => {

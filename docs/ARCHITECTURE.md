@@ -516,7 +516,9 @@ What is told, and when:
 - Nothing is shown as read, on or off before the server has it. A change that fails says why, and the pages
   ask again how things are.
 - `/transactions?open=<id>` opens a transaction that may be in no list. The register asks for it each time,
-  takes `open` out of the URL once the dialog is there, and says so when it was deleted.
+  takes `open` out of the URL once the dialog is there, and says so when it was deleted. Whoever opens
+  something else meanwhile keeps that, and the link is dropped. Whatever opens the editor with an answer
+  that it waits for goes through `open` or `expect` of `useTransactionEditor`, which see to that.
 
 **Rules.** A rule says what to look for and what to change. `src/shared/rules.ts` has their form and
 the engine, which is pure and never throws: `prepareRules` makes stored rules ready, each then has
