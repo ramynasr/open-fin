@@ -2,7 +2,7 @@ import { eq, sql } from 'drizzle-orm';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Db } from '../../../db/client.ts';
 import { accounts, recurringSeries, settings, transactions } from '../../../db/schema/index.ts';
-import { addDays } from '../../../shared/dates.ts';
+import { addDays, daysInRange } from '../../../shared/dates.ts';
 import type {
   OccurrenceList,
   OccurrenceQuery,
@@ -135,6 +135,15 @@ describe('the daily work', () => {
     const before = await states();
     keepUp(db, '2032-05-01');
     expect(await states()).toEqual(before);
+  });
+
+  it('adds more dates at once than one statement can take', async () => {
+    await create({ startDate: today, schedule: { every: 'day', interval: 1 } });
+    keepUp(db, '2038-03-10');
+    const all = await dates();
+    expect([all[0], all.at(-1)]).toEqual([today, '2039-04-10']);
+    expect(all).toHaveLength(daysInRange({ from: today, to: '2039-04-10' }));
+    expect((await answer()).horizon).toBe('2039-04-10');
   });
 
   it('leaves no gap when the clock was wrong for a day', async () => {

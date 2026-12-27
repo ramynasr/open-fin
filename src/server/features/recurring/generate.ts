@@ -56,12 +56,18 @@ const isPlain = and(
   isNull(occurrences.notes),
 );
 
+/** So many rows go into one statement, which takes only so many values. */
+const groupSize = 500;
+
+/** Call it inside a database transaction, so that all of them are added or none. */
 function insert(db: Db, seriesId: string, dates: string[]) {
-  if (dates.length === 0) return;
-  db.insert(occurrences)
-    .values(dates.map((date) => ({ seriesId, scheduledDate: date, dueDate: date })))
-    .onConflictDoNothing()
-    .run();
+  const rows = dates.map((date) => ({ seriesId, scheduledDate: date, dueDate: date }));
+  for (let start = 0; start < rows.length; start += groupSize) {
+    db.insert(occurrences)
+      .values(rows.slice(start, start + groupSize))
+      .onConflictDoNothing()
+      .run();
+  }
 }
 
 /**
