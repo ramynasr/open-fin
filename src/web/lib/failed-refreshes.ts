@@ -31,26 +31,34 @@ export function copyRefresh(client: QueryClient, from: QueryKey, to: QueryKey) {
 /** Of a result of `useQuery` or `useInfiniteQuery`. */
 type Refetch = (options?: { cancelRefetch?: boolean }) => unknown;
 
+/** Whether there is nothing yet, as the first load failed. */
+const isMissing = ({ state }: Query) => state.status === 'error' && state.data === undefined;
+
 /**
- * The query behind a result, if its last refresh failed. A result does not name its query, but its
- * `refetch` is that of its observer alone.
+ * The query behind a result, if it could not be loaded or refreshed. A result does not name its query,
+ * but its `refetch` is that of its observer alone.
  */
 function failedOf(cache: QueryCache, refetch: Refetch): Query | undefined {
   const query = cache
     .getAll()
     .find(({ observers }) => observers.some((observer) => observer.refetch === refetch));
-  return query && failed.has(query) ? query : undefined;
+  return query && (failed.has(query) || isMissing(query)) ? query : undefined;
 }
 
-/** Whether a refresh failed for one of these results, and whether that is tried again. */
+/**
+ * Whether a refresh failed for one of these results, and whether that is tried again. `missing` when all
+ * that failed is a first load, which the page tells of in the place of what is missing.
+ */
 export function refreshOf(cache: QueryCache, all: readonly Refetch[]) {
-  const old = all.flatMap((refetch) => failedOf(cache, refetch) ?? []);
-  if (old.length === 0) return 'fine';
+  const broken = all.flatMap((refetch) => failedOf(cache, refetch) ?? []);
+  if (broken.length === 0) return 'fine';
+  const old = broken.filter((query) => failed.has(query));
+  if (old.length === 0) return 'missing';
   const isTrying = old.some((query) => query.state.fetchStatus !== 'idle' && !isForMore(query));
   return isTrying ? 'trying' : 'failed';
 }
 
-/** Refreshes those that failed. Two cards can share a query, and it is asked for once. */
+/** Asks again for those that failed. Two cards can share a query, and it is asked for once. */
 export function tryAgain(cache: QueryCache, all: readonly Refetch[]) {
   for (const refetch of all) {
     const query = failedOf(cache, refetch);

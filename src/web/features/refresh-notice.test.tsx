@@ -288,7 +288,31 @@ it('says that a balance is old after a look at a period that could not load', as
   const box = within(notice.parentElement as HTMLElement);
   fireEvent.click(box.getByRole('button', { name: 'Try again' }));
   await waitFor(() => expect(screen.queryByText(oldFigures)).toBeNull());
-  expect(asked, 'only the balance was old').toEqual([page.replace('/accounts', '/api/accounts')]);
+  await waitFor(() => expect(screen.queryByText('This period could not load')).toBeNull());
+  expect(asked.filter((path) => !isFor(path, `/api/accounts/${uuid}`))).toEqual([]);
+});
+
+it('tries a period that could not load again along with the rows that could not be refreshed', async () => {
+  const page = `/accounts/${idOf('accounts')}`;
+  const { asked, fail, go } = await open(page);
+  fail('/api/(accounts|transactions).*');
+  go(`${page}?range=last-1-year`);
+  await screen.findByText('This period could not load');
+  expect(screen.queryByText(oldFigures), 'nothing was refreshed yet').toBeNull();
+  fireEvent(window, new Event('visibilitychange'));
+  const notice = await screen.findByText(oldFigures);
+  fail(null);
+  await waitFor(() => expect(screen.getAllByRole('button', { name: 'Try again' })).toHaveLength(2));
+  asked.length = 0;
+  const box = within(notice.parentElement as HTMLElement);
+  fireEvent.click(box.getByRole('button', { name: 'Try again' }));
+  await waitFor(() => expect(screen.queryByText(oldFigures)).toBeNull());
+  await waitFor(() => expect(screen.queryByText('This period could not load')).toBeNull());
+  expect([...asked].sort()).toEqual([
+    `/api${page}`,
+    '/api/transactions',
+    '/api/transactions/totals',
+  ]);
 });
 
 it('says that a month is old once one of its days is open too', async () => {

@@ -28,6 +28,8 @@ export interface Asked {
 }
 
 interface Failure {
+  /** A first load that failed gives no notice, but is tried again with the rest. */
+  isOld: boolean;
   isTrying: boolean;
   retry: () => void;
 }
@@ -49,7 +51,7 @@ export function RefreshNotices({ children }: { children: ReactNode }) {
     });
   }, []);
   const all = [...failures.values()];
-  const hasFailed = all.length > 0;
+  const hasFailed = all.some((each) => each.isOld);
   const isTrying = all.some((each) => each.isTrying);
   const box = useRef<HTMLDivElement>(null);
   // For the button that goes once the figures are here again.
@@ -111,6 +113,7 @@ export function FailedRefresh({ of }: { of: readonly Pick<Asked, 'refetch'>[] })
   useEffect(() => {
     if (standing === 'fine') return;
     report(id, {
+      isOld: standing !== 'missing',
       isTrying: standing === 'trying',
       retry: () => tryAgain(cache, latest.current),
     });

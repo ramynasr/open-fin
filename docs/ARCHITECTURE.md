@@ -1420,6 +1420,7 @@ rule about writing transactions, and there because the helper keeps from happeni
   - A refresh failed: the figures stay in use, and one notice at the top of the page says so, with "Try again", until
     a refresh succeeds. A page never replaces figures that it has by an error. `lib/failed-refreshes.ts` remembers per
     query that its refresh failed, as `isError` goes with a next page that loads or an edit that shows at once.
+    "Try again" there also asks for what is missing on the page, as its first load failed.
 - Charts use the shared `chart` wrapper and theme tokens; no hard-coded colours.
 - The value axis of a chart takes cents: it writes them with `formatTick`, or with `formatValue` when a step
   is no whole amount. Bars that are all zero give the empty state, and so do lines with `isZeroEmpty`,
