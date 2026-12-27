@@ -1572,6 +1572,14 @@ describe('two accounts that only the marks at their amounts tell apart', () => {
     },
   );
 
+  it('are not turned round when one balance has a row missing and is not written on every row', () => {
+    // After the first, a row of 28.00 is missing. Each amount after the next is half of the one before.
+    const lines = ['5.00,505.00', 'C$100.00,633.00', '-64.00,569.00', 'C$32.00,', '-16.00,585.00'];
+    const more = ['C$8.00,593.00', '-4.00,', 'C$2.00,591.00', '-1.00,590.00'];
+    const all = [...lines, ...more].map((line, i) => `2026-01-0${i + 1},SHOP,${line}`);
+    expect(both(all)).toEqual([false, false]);
+  });
+
   it('are not turned round when the newest day cannot be read, and rows of one balance are missing', () => {
     const lines = ['01,SHOP,6.00,506.00', '02,SHOP,C$10.00,474.00', '03,SHOP,16.00,490.00'];
     const more = ['04,SHOP,-C$8.00,482.00', '05,SHOP,4.00,486.00', '06,SHOP,-C$2.00,484.00'];

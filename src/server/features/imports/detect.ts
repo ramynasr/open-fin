@@ -183,13 +183,14 @@ function goesApart(
     // other sign. A day that cannot be read does not say which row is the oldest.
     const days = steps.flatMap(({ date }) => date ?? []);
     const isFalling = (days[0] ?? '') > (days.at(-1) ?? '');
-    const near = steps.slice(1).filter((row, i) => {
+    const moves = steps.slice(1).flatMap((row, i) => {
       const [x, y] = [steps[i]?.balance ?? null, row.balance];
-      if (x === null || y === null) return false;
+      // A row without a balance says nothing about the step to it or from it.
+      if (x === null || y === null) return [];
       const moved = isFalling ? x - y : y - x;
-      return moved === -(row.amount ?? 0) || moved === -(steps[i]?.amount ?? 0);
-    }).length;
-    if (near * 2 > steps.length - 1) return false;
+      return [moved === -(row.amount ?? 0) || moved === -(steps[i]?.amount ?? 0)];
+    });
+    if (moves.filter((isNear) => isNear).length * 2 > moves.length) return false;
     return currencies.some((unmarked) =>
       currencies.every((one) =>
         provesUp(followBalance(steps.filter(({ currency }) => (currency ?? unmarked) === one))),
