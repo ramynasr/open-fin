@@ -378,6 +378,12 @@ opening balance is what the account held when the day began: the helper stores i
 before, so that an expense entered on the same day still counts. It refuses to replace a balance
 from the bank or the owner for that day unless `replace` is set.
 
+The page of an account lists its anchors with the source `manual` or `import` under "Balance
+corrections", as `corrections` in `readDetail`. A change to an older transaction does not reach past
+such a day, so the running balance can jump there, and the list says why. Only the owner's own can be
+removed there. That of an import goes, or gives way to the one before it, when the import is undone.
+An import or a sync that gives a balance for the same day takes its place. Those of a sync are not listed.
+
 **Writing names.** Payees, tags and categories have a unique `name_key` next to their `name`. Write
 both with `named(name)` from `src/shared/names.ts`, for changes as well: `set(named(name))`.
 Category names are unique within their parent. The key tells accents apart, because bank files can

@@ -1,7 +1,13 @@
 import { createMemoryHistory } from '@tanstack/react-router';
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { Account, AccountDetail, AccountGroup, AccountList } from '@/shared/accounts';
+import type {
+  Account,
+  AccountDetail,
+  AccountGroup,
+  AccountList,
+  BalanceCorrection,
+} from '@/shared/accounts';
 import { today, todayHeader } from '@/shared/dates';
 import { App } from '@/web/app';
 import { browserAhead, testId, testReference } from '@/web/lib/testing';
@@ -548,7 +554,7 @@ describe('the page of an account', () => {
       { date: '2026-01-01', balance: 0 },
       { date: '2026-01-02', balance: 120_000 },
     ],
-    corrections: [{ id: testId(50), date: '2026-01-02', balance: 120_000 }],
+    corrections: [{ id: testId(50), date: '2026-01-02', balance: 120_000, source: 'manual' }],
   };
   const path = `/accounts/${account.id}`;
   async function choosePeriod(name: string) {
@@ -667,6 +673,22 @@ describe('the page of an account', () => {
     expect(await screen.findByText(/^The correction of .+ is removed$/)).toBeTruthy();
     await waitFor(() => expect(within(section).queryByRole('button')).toBeNull());
     expect(document.activeElement).toBe(within(section).getByRole('heading'));
+  });
+
+  it('lists the balance of an import, which cannot be removed there', async () => {
+    const [own] = detail.corrections as [BalanceCorrection];
+    const imported = {
+      ...{ id: testId(51), date: '2026-01-01', balance: 283_348 },
+      source: 'import' as const,
+    };
+    open(() => ({ ...detail, corrections: [own, imported] }), path);
+    const section = await screen.findByRole('region', { name: 'Balance corrections' });
+    const items = within(section).getAllByRole('listitem');
+    expect(items.map((item) => item.textContent)).toEqual([
+      'Jan 2, 2026$1,200.00',
+      'Jan 1, 2026From an import$2,833.48',
+    ]);
+    expect(items.map((item) => within(item).queryAllByRole('button').length)).toEqual([1, 0]);
   });
 });
 

@@ -543,6 +543,26 @@ describe('the balance of the bank', () => {
     ]);
   });
 
+  it('takes the place of one from a file for that day, also on the page of the account', async () => {
+    const { connection, accountId } = await started(posted('T1', '2026-03-09', '-10.00'));
+    const files = importCalls(() => ({ app, accountId }));
+    const listed = async () =>
+      (await requester(app, '/api/accounts')('GET', `/${accountId}`)).body.corrections;
+    expect(await listed()).toEqual([]);
+    const rows = '2026-03-09,SHOP,-5.00,95.00\n2026-03-10,SHOP,-6.00,89.00\n';
+    await files.importFile(`Date,Description,Amount,Balance\n${rows}`);
+    expect(await listed()).toMatchObject([{ date: '2026-03-10', balance: 8900, source: 'import' }]);
+
+    days(1);
+    Object.assign(bridge.set.accounts[0] ?? {}, { 'balance-date': at('2026-03-11') });
+    await sync(connection);
+    expect(anchors()).toMatchObject([
+      { date: '2026-03-09', source: 'sync' },
+      { date: '2026-03-10', source: 'sync' },
+    ]);
+    expect(await listed()).toEqual([]);
+  });
+
   it.each([
     ['corrects an amount', [posted('T1', '2026-03-08', '-12.50')], '997.50'],
     [

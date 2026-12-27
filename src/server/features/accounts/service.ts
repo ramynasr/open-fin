@@ -1,4 +1,4 @@
-import { and, count, desc, eq, isNull, lte, max, ne, or } from 'drizzle-orm';
+import { and, count, desc, eq, inArray, isNull, lte, max, ne, or, sql } from 'drizzle-orm';
 import type { Db } from '../../../db/client.ts';
 import {
   accounts,
@@ -159,9 +159,12 @@ export function readDetail(db: Db, id: string, query: Partial<DateRange>): Accou
   const days: string[] = [];
   for (let day = to; day >= from; day = addDays(day, -step)) days.unshift(day);
   const corrections = db
-    .select({ id: anchors.id, date: anchors.date, balance: anchors.balance })
+    .select({
+      ...{ id: anchors.id, date: anchors.date, balance: anchors.balance },
+      source: sql<BalanceCorrection['source']>`${anchors.source}`,
+    })
     .from(anchors)
-    .where(and(eq(anchors.accountId, id), eq(anchors.source, 'manual')))
+    .where(and(eq(anchors.accountId, id), inArray(anchors.source, ['manual', 'import'])))
     .orderBy(desc(anchors.date))
     .all();
   return { account, range, series: balanceSeries(db, id, days), corrections };
@@ -384,7 +387,7 @@ export function addCorrection(
     }
     saveAnchor(tx, { accountId, date, balance, source: 'manual' });
     const saved = tx.select().from(anchors).where(isThatDay).get();
-    return { id: saved?.id ?? fail(404, 'No such correction'), date, balance };
+    return { id: saved?.id ?? fail(404, 'No such correction'), date, balance, source: 'manual' };
   });
 }
 

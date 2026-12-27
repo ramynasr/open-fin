@@ -20,9 +20,10 @@ import {
   transactionTags,
   transfers,
 } from '../../../db/schema/index.ts';
+import type { AccountDetail } from '../../../shared/accounts.ts';
 import type { GoalDetail } from '../../../shared/goals.ts';
 import type { ImportProfile, UndoPlan } from '../../../shared/imports.ts';
-import { saveAnchor } from '../../lib/anchors.ts';
+import { saveAnchor, setOpeningBalance } from '../../lib/anchors.ts';
 import { goalsInPlan } from '../../lib/goals.ts';
 import { accountBalance } from '../../lib/ledger.ts';
 import { quick } from '../../lib/test-mode.ts';
@@ -71,6 +72,13 @@ const balances = () =>
     .orderBy(anchors.date)
     .all()
     .map(({ date, balance }) => [date, balance]);
+/** The balances that the page of the account lists as corrections. */
+const corrections = async () => {
+  const { body } = await requester(app, '/api/accounts')('GET', `/${accountId}`);
+  return (body as AccountDetail).corrections.map(({ date, balance, source }) => [
+    ...[date, balance, source],
+  ]);
+};
 
 /** Everything an import can touch. */
 const tables: Table[] = [
@@ -346,6 +354,32 @@ describe('an entry of a goal that names an imported transaction', () => {
   });
 });
 
+it('takes the balance off the page of the account, which shows it when an older row changes', async () => {
+  const [first, later] = [
+    ['2026-03-16', 507_873, 'import'],
+    ['2026-03-23', 498_593, 'import'],
+  ];
+  const around = () =>
+    ['2026-03-15', '2026-03-16'].map((day) => accountBalance(db, accountId, day));
+  // Without a balance from before, the days before that of the file are worked out from it.
+  setOpeningBalance(db, accountId, '2026-03-01', 100_000);
+  expect(await corrections()).toEqual([]);
+  const one = await importFile('signed.csv');
+  expect(await corrections()).toEqual([first]);
+  expect(around()).toEqual([292_873, 507_873]);
+
+  change(all()[1]?.id, { amount: -10_000 });
+  expect(around(), 'the balance of the bank stays').toEqual([291_290, 507_873]);
+  expect(await corrections()).toEqual([first]);
+
+  const two = await importFile('signed-later.csv');
+  expect(await corrections()).toEqual([later, first]);
+  await undo(two.id);
+  expect(await corrections()).toEqual([first]);
+  await undo(one.id, 'keep');
+  expect(await corrections()).toEqual([]);
+});
+
 describe('several imports of one account', () => {
   beforeEach(() => {
     saveAnchor(db, { accountId, date: '2026-02-28', balance: 10_000, source: 'manual' });
@@ -370,6 +404,16 @@ describe('several imports of one account', () => {
     await undo(one.id);
     expect(dump()).toEqual(before);
     expect(accountBalance(db, accountId, '2026-03-31')).toBe(10_000);
+  });
+
+  it('leave one balance for a day on the page of the account, that of the latest', async () => {
+    const own = ['2026-02-28', 10_000, 'manual'];
+    await importFile(first);
+    expect(await corrections()).toEqual([['2026-03-31', 9500, 'import'], own]);
+    const two = await importFile(second);
+    expect(await corrections()).toEqual([['2026-03-31', 7500, 'import'], own]);
+    await undo(two.id);
+    expect(await corrections()).toEqual([['2026-03-31', 9500, 'import'], own]);
   });
 
   it('go in that order when both gave the balance of one day', async () => {

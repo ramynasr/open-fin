@@ -250,6 +250,7 @@ function Corrections({ account, corrections }: Pick<AccountDetail, 'account' | '
   const remove = useRemoveCorrection(account.id);
   const heading = useRef<HTMLHeadingElement>(null);
   const keepsFocus = useKeptFocus(corrections, () => heading.current);
+  const hasOwn = corrections.some(({ source }) => source === 'manual');
   return (
     <section
       aria-label="Balance corrections"
@@ -266,23 +267,31 @@ function Corrections({ account, corrections }: Pick<AccountDetail, 'account' | '
       ) : (
         <ul className="max-h-72 space-y-1 overflow-y-auto">
           {corrections.map((correction) => {
-            const { id, date, balance } = correction;
+            const { id, date, balance, source } = correction;
             return (
               <li key={id} className="flex items-center gap-2">
-                <span className="mr-auto text-muted-foreground">{formatDate(date)}</span>
+                <div className="mr-auto text-muted-foreground">
+                  {formatDate(date)}
+                  {source === 'import' && <p className="text-xs">From an import</p>}
+                </div>
                 <Money amount={balance} currency={account.currency} />
-                <Button
-                  variant="ghost"
-                  size="icon"
-                  className="max-md:size-11"
-                  disabled={remove.isPending}
-                  // Keeps the focus until the row goes, and `useKeptFocus` takes over.
-                  focusableWhenDisabled
-                  aria-label={`Remove the correction of ${formatDate(date)}`}
-                  onClick={() => remove.mutate(correction)}
-                >
-                  <Trash2 />
-                </Button>
+                {source === 'manual' ? (
+                  <Button
+                    variant="ghost"
+                    size="icon"
+                    className="max-md:size-11"
+                    disabled={remove.isPending}
+                    // Keeps the focus until the row goes, and `useKeptFocus` takes over.
+                    focusableWhenDisabled
+                    aria-label={`Remove the correction of ${formatDate(date)}`}
+                    onClick={() => remove.mutate(correction)}
+                  >
+                    <Trash2 />
+                  </Button>
+                ) : (
+                  // Keeps the amounts under each other.
+                  hasOwn && <span className="size-8 shrink-0 max-md:size-11" />
+                )}
               </li>
             );
           })}

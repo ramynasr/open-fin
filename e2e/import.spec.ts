@@ -1,9 +1,10 @@
 import { copyFile, mkdir, readdir, readFile, writeFile } from 'node:fs/promises';
 import { basename, join } from 'node:path';
 import type { Locator, Page } from '@playwright/test';
+import { saveAnchor } from '../src/server/lib/anchors';
 import { addDays, today } from '../src/shared/dates';
 import { formatDate } from '../src/web/lib/date-text';
-import { tabTo } from './register';
+import { changeDatabase, editor, expectNoSidewaysScroll, row, tabTo } from './register';
 import { expect, test } from './test';
 
 const overflowOf = (page: Page) =>
@@ -138,6 +139,55 @@ test('a CSV is mapped, flags the two rows that are already here, and can be undo
   await expect(which).toHaveCount(0);
   await expect(forget).toHaveCount(0);
   await expect(page.getByRole('heading', { name: 'Saved ways to read a file' })).toBeFocused();
+});
+
+test('the page of an account says that a balance is from an import, also where it does not add up', async ({
+  page,
+  freshApp: { url, databasePath },
+}) => {
+  const name = 'Merlin Chequing';
+  const data = { name, type: 'chequing', openingBalance: 100_000, openingDate: '2026-03-01' };
+  const response = await page.request.post(`${url}/api/accounts`, { data });
+  const { id } = (await response.json()) as { id: string };
+  await importInto(page, url, name, 'signed.csv');
+  await agreeToAll(page);
+  await page.getByRole('button', { name: 'Import 7 transactions' }).click();
+  await expect(page.getByText('7 added.')).toBeVisible();
+
+  await page.goto(`${url}/accounts/${id}`);
+  const corrections = page.getByRole('region', { name: 'Balance corrections' });
+  const entry = corrections.getByRole('listitem');
+  await expect(entry).toHaveText('Mar 16, 2026From an import$5,078.73');
+  await expect(entry.getByRole('button')).toHaveCount(0);
+
+  await row(page, 'Lantern Books').getByText('Lantern Books').click();
+  await editor(page).getByLabel('Amount', { exact: true }).fill('100');
+  await editor(page).getByRole('button', { name: 'Save' }).click();
+  await expect(editor(page)).toHaveCount(0);
+  await expect(row(page, 'Lantern Books')).toContainText('-$100.00');
+  await expect(entry).toHaveText('Mar 16, 2026From an import$5,078.73');
+  if (test.info().project.name === 'desktop') {
+    await page.getByRole('button', { name: 'Columns' }).click();
+    await page.getByRole('checkbox', { name: 'Balance' }).click();
+    await page.keyboard.press('Escape');
+    // The pay of $2,150.00 comes between these two, and the bank's balance takes over with it.
+    await expect(row(page, 'Mossy Pine Hydro')).toContainText('$2,859.93');
+    await expect(row(page, 'Mar 16')).toContainText('$5,078.73');
+  }
+
+  // A long list, with amounts as wide as they get, scrolls within its own height.
+  changeDatabase(databasePath, (db) => {
+    for (let day = 1; day <= 30; day += 1) {
+      const source = day % 2 ? 'import' : 'manual';
+      const date = `2026-04-${String(day).padStart(2, '0')}`;
+      saveAnchor(db, { accountId: id, date, balance: -1_234_567_890, source });
+    }
+  });
+  await page.reload();
+  await expect(entry).toHaveCount(31);
+  await expectNoSidewaysScroll(page, corrections);
+  await page.setViewportSize({ width: 390, height: 844 });
+  await expectNoSidewaysScroll(page, corrections);
 });
 
 test('an OFX file imported twice adds nothing the second time', async ({

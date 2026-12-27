@@ -651,7 +651,7 @@ describe('correcting the balance', () => {
 
     const { id } = body as BalanceCorrection;
     expect((await detail(accountId)).corrections).toEqual([
-      { id, date: '2026-03-10', balance: 850 },
+      { id, date: '2026-03-10', balance: 850, source: 'manual' },
     ]);
     expect((await call('DELETE', `/${accountId}/corrections/${id}`)).status).toBe(204);
     expect((await detail(accountId)).account.balance).toBe(890);
@@ -701,14 +701,29 @@ describe('correcting the balance', () => {
     expect((await correct(await create(), '1899-12-31', 5)).status).toBe(400);
   });
 
+  it('is listed with the balances from imports, but not with the others', async () => {
+    const id = await create({ openingBalance: 1_000, openingDate: '2026-03-02' });
+    await correct(id, '2026-03-10', 1);
+    saveAnchor(db, { accountId: id, date: '2026-03-11', balance: 2, source: 'import' });
+    saveAnchor(db, { accountId: id, date: '2026-03-12', balance: 3, source: 'sync' });
+    const other = await create({ name: 'Other' });
+    saveAnchor(db, { accountId: other, date: '2026-03-13', balance: 4, source: 'import' });
+    expect((await detail(id)).corrections).toMatchObject([
+      { date: '2026-03-11', balance: 2, source: 'import' },
+      { date: '2026-03-10', balance: 1, source: 'manual' },
+    ]);
+  });
+
   it('removes only the corrections of the owner on that account', async () => {
     const id = await create({ openingBalance: 1_000, openingDate: '2026-03-02' });
-    const opening = db.select().from(anchors).get();
-    expect((await call('DELETE', `/${id}/corrections/${opening?.id}`)).status).toBe(404);
+    saveAnchor(db, { accountId: id, date: '2026-03-10', balance: 700, source: 'import' });
+    for (const known of db.select().from(anchors).all()) {
+      expect((await call('DELETE', `/${id}/corrections/${known.id}`)).status).toBe(404);
+    }
     const other = await create({ name: 'Other' });
     const { body } = await correct(other, yesterday, 5);
     expect((await call('DELETE', `/${id}/corrections/${body.id}`)).status).toBe(404);
-    expect(db.select().from(anchors).all()).toHaveLength(2);
+    expect(db.select().from(anchors).all()).toHaveLength(3);
   });
 });
 
