@@ -46,13 +46,20 @@ export function featureQuery<Answer, Data = Answer, const Key extends FeatureKey
  * after each change: `onSuccess: () => invalidate(queryClient, 'tags')`. Done once those on the page
  * have their new answer, or have failed.
  */
-export function invalidate(
+export const invalidate = (
   client: QueryClient,
+  ...changed: [Feature, ...Feature[]]
+): Promise<void> => invalidateExcept(client, () => false, ...changed);
+
+/** `invalidate` without the queries that show the change already, of which `isUpToDate` is true. */
+export function invalidateExcept(
+  client: QueryClient,
+  isUpToDate: (query: Query) => boolean,
   ...changed: [Feature, ...Feature[]]
 ): Promise<void> {
   const isChanged = (name: unknown) => changed.includes(name as Feature);
-  const isOutOfDate = ({ queryKey: [feature], meta }: Query) =>
-    [feature, ...(meta?.dependsOn ?? [])].some(isChanged);
+  const isOutOfDate = (query: Query) =>
+    [query.queryKey[0], ...(query.meta?.dependsOn ?? [])].some(isChanged) && !isUpToDate(query);
   const isBackground = ({ queryKey: [feature], meta }: Query) =>
     meta?.isBackground === true && !isChanged(feature);
   void client.invalidateQueries({
