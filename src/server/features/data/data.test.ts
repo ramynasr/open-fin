@@ -1,7 +1,10 @@
+import { spawnSync } from 'node:child_process';
+import { randomBytes } from 'node:crypto';
 import {
   chmodSync,
   existsSync,
   linkSync,
+  mkdirSync,
   mkdtempSync,
   readdirSync,
   readFileSync,
@@ -24,6 +27,7 @@ import {
 import { type CheckedBackup, dataVersionHeader } from '../../../shared/data.ts';
 import { newId } from '../../../shared/ids.ts';
 import { addAccount, addTransaction, requester, testApp } from '../../lib/testing.ts';
+import { startServer } from '../../lib/testing-server.ts';
 import { importCalls, statement } from '../imports/testing.ts';
 import { exportedTables } from './export.ts';
 import { nameForReplaced, removeLeftovers } from './files.ts';
@@ -152,7 +156,11 @@ it('lets nobody else on the machine read a copy of the records', async () => {
   const [job = ''] = leftovers();
   const folder = join(`${path}.work`, job);
   expect(modeOf(folder)).toBe('700');
-  expect(readdirSync(folder).map((name) => modeOf(join(folder, name)))).toEqual(['600']);
+  const modes = readdirSync(folder).map((name) => [name, modeOf(join(folder, name))]);
+  expect(modes.sort()).toEqual([
+    ['copy.db', '600'],
+    ['lock', '600'],
+  ]);
   await body?.cancel();
 
   const { id } = await (await upload(await backup())).json();
@@ -174,6 +182,75 @@ it('does not list the records in use as replaced, after a server was cut off bef
   expect(readdirSync(`${path}.replaced`)).toEqual(kept);
   expect(await names()).toEqual([]);
   expect((await app.request('/api/data/backup')).status).toBe(200);
+});
+
+describe('a start of the server', () => {
+  /** Work in a folder of its own, by a process that is then ended as a power cut would. */
+  function cutOff(path: string) {
+    const script = `
+      const { newWorkFolder } = await import(${JSON.stringify(join(import.meta.dirname, 'files.ts'))});
+      const { writeFileSync } = await import('node:fs');
+      writeFileSync(newWorkFolder(${JSON.stringify(path)}) + '/copy.db', 'records');
+      process.kill(process.pid, 'SIGKILL');`;
+    const { signal, stderr } = spawnSync(
+      process.execPath,
+      ['--input-type=module', '--eval', script],
+      { encoding: 'utf8' },
+    );
+    expect(signal, stderr).toBe('SIGKILL');
+  }
+
+  it('deletes the work that was cut off, and none that another copy of the server has under way', async () => {
+    const { app, db, path, call, upload, backup, names, leftovers } = fileApp();
+    addAccount(db, { name: 'Before' });
+    const { id } = await (await upload(await backup())).json();
+    addAccount(db, { name: 'After' });
+    // Too much to be sent before anyone reads it.
+    const value = randomBytes(4_000_000).toString('base64');
+    db.insert(settings).values({ key: 'other', value }).run();
+    const download = await app.request('/api/data/backup');
+    await vi.waitFor(() => expect(leftovers()).toHaveLength(2));
+    const underWay = leftovers().sort();
+    cutOff(path);
+    // As an earlier version left it.
+    mkdirSync(join(`${path}.work`, 'job-older'));
+    writeFileSync(join(`${path}.work`, 'job-older', 'copy.db'), 'records');
+    expect(leftovers()).toHaveLength(4);
+
+    expect((await startServer(path, leftovers)).sort()).toEqual(underWay);
+    const copy = new SqliteDatabase(databaseIn(Buffer.from(await download.arrayBuffer())));
+    expect(copy.prepare('select count(*) from accounts').pluck().get()).toBe(2);
+    copy.close();
+    expect((await call('POST', `/restore/${id}`)).status).toBe(204);
+    expect(await names()).toEqual(['Before']);
+    await vi.waitFor(() => expect(leftovers()).toEqual([]));
+  }, 30_000);
+
+  it('leaves the name of the records in use alone while another copy may be replacing them', async () => {
+    const { path, call, upload, backup } = fileApp();
+    await upload(await backup());
+    mkdirSync(`${path}.replaced`);
+    linkSync(path, nameForReplaced(path));
+    removeLeftovers(path);
+    expect(readdirSync(`${path}.replaced`)).toHaveLength(1);
+    await call('DELETE', '/restore');
+    removeLeftovers(path);
+    expect(readdirSync(`${path}.replaced`)).toEqual([]);
+  });
+
+  it('goes on without deleting anything when the replaced records cannot be read', async () => {
+    const { path, leftovers } = fileApp();
+    cutOff(path);
+    writeFileSync(`${path}.replaced`, 'not a folder');
+    expect(await startServer(path, leftovers)).toHaveLength(1);
+    const spy = vi.spyOn(console, 'error').mockImplementation(() => {});
+    removeLeftovers(path);
+    expect(spy).toHaveBeenCalledOnce();
+    spy.mockRestore();
+    rmSync(`${path}.replaced`);
+    removeLeftovers(path);
+    expect(leftovers()).toEqual([]);
+  }, 30_000);
 });
 
 describe('restoring', () => {

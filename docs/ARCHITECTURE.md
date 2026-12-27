@@ -2131,6 +2131,9 @@ transactions that are not saved yet have none. They are added and deleted at onc
   not from a newer version. An older one is brought up to date there. An attached file has to match its name. The second step waits up to ten
   seconds for other work to end, puts the attached files in place, keeps the current database under `<database>.replaced/` and renames the
   checked one into its place. A server that is cut off at any moment starts with either the old records or the new ones.
+- **Work in progress** has a folder of its own under `<database>.work/`, from `newWorkFolder`, and only `removeFolder`
+  deletes it. The process holds a lock on the file `lock` in it, which ends with the process. So `removeLeftovers`, at
+  the start, deletes what a server that was cut off left there, and nothing that another copy of the app has in use.
 - **No name from an upload is ever used as a path**, and an id in a request is only looked up in a list.
 - **Open pages.** Every answer has the header `Open-Fin-Data`, which changes with a restore. A page that
   sees another value forgets everything it loaded and starts again. A change sent by a page that has not

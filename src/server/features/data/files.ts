@@ -1,14 +1,17 @@
 import {
   chmodSync,
+  existsSync,
   mkdirSync,
   mkdtempSync,
   readdirSync,
+  renameSync,
   rmSync,
   statfsSync,
   statSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
+import SqliteDatabase from 'better-sqlite3';
 import { HTTPException } from 'hono/http-exception';
 import type { ReplacedDatabase } from '../../../shared/data.ts';
 import { newId } from '../../../shared/ids.ts';
@@ -28,24 +31,80 @@ function namesIn(folder: string): string[] {
   }
 }
 
+/** A work folder that is being deleted, which nobody claims any more. */
+const goneEnding = '.gone';
+
+/** The locks of the work folders that this process has in use. */
+const locks = new Map<string, SqliteDatabase.Database>();
+
+/**
+ * Takes a work folder for this process, which has it until `removeFolder`. False when a process has
+ * it already, or when it is gone. SQLite does the locking: the system ends its locks with the process,
+ * also when that is killed.
+ */
+function claim(folder: string): boolean {
+  const file = join(folder, 'lock');
+  let lock: SqliteDatabase.Database | undefined;
+  let isOurs = false;
+  try {
+    lock = new SqliteDatabase(file, { timeout: 0 });
+    chmodSync(file, 0o600);
+    // Nothing is written to it, so it needs no journal beside it.
+    lock.pragma('journal_mode = MEMORY');
+    lock.exec('begin exclusive');
+    isOurs = existsSync(file);
+  } catch (error) {
+    const isTaken = (error as { code?: string }).code === 'SQLITE_BUSY';
+    if (!isTaken && existsSync(folder)) throw error;
+  } finally {
+    if (lock && isOurs) locks.set(folder, lock);
+    else lock?.close();
+  }
+  return isOurs;
+}
+
 /** A new folder of its own for one piece of work, which only this user can read. Delete it afterwards. */
 export function newWorkFolder(databasePath: string): string {
   if (databasePath === ':memory:') return mkdtempSync(join(tmpdir(), 'openfin-'));
   const parent = workFolder(databasePath);
   mkdirSync(parent, { recursive: true });
   chmodSync(parent, 0o700);
-  return mkdtempSync(join(parent, 'job-'));
+  // Another copy of the app that starts just now can take a new folder for one that was left behind.
+  for (let tries = 0; tries < 10; tries += 1) {
+    const folder = mkdtempSync(join(parent, 'job-'));
+    if (claim(folder)) return folder;
+  }
+  throw new Error(`No folder in ${parent} could be locked`);
 }
 
-export const removeFolder = (folder: string) => rmSync(folder, { recursive: true, force: true });
+export function removeFolder(folder: string) {
+  const lock = locks.get(folder);
+  let name = folder;
+  if (lock) {
+    try {
+      // Under another name first, so that nobody can claim it while it is being emptied.
+      renameSync(folder, folder + goneEnding);
+      name += goneEnding;
+    } catch {
+      // Such as when it is gone already.
+    }
+    lock.close();
+    locks.delete(folder);
+  }
+  rmSync(name, { recursive: true, force: true });
+}
 
-/** What a server that was cut off left behind. Only for when the server starts. */
+/**
+ * What a server that was cut off left behind. Only for when the server starts. Another copy of the
+ * app can be at work on the same database, and what that has in use stays.
+ */
 export function removeLeftovers(databasePath: string) {
   if (databasePath === ':memory:') return;
   try {
     const replaced = listReplaced(databasePath);
-    removeFolder(workFolder(databasePath));
-    // Cut off just before the swap, the records in use have a second name among those replaced.
+    // Cut off just before the swap, the records in use have a second name among those replaced. While
+    // another copy is at work, it may be about to swap them, and then needs that name.
+    if (!removeUnusedWork(databasePath)) return;
     const { dev, ino } = statSync(databasePath);
     for (const { file } of replaced) {
       const kept = statSync(file);
@@ -54,6 +113,18 @@ export function removeLeftovers(databasePath: string) {
   } catch (error) {
     console.error('What an earlier run left behind could not be deleted:', error);
   }
+}
+
+/** Deletes the work folders that no process has in use, and says whether those were all. */
+function removeUnusedWork(databasePath: string): boolean {
+  const parent = workFolder(databasePath);
+  let isAll = true;
+  for (const name of namesIn(parent).filter((name) => name.startsWith('job-'))) {
+    const folder = join(parent, name);
+    if (name.endsWith(goneEnding) || claim(folder)) removeFolder(folder);
+    else isAll = false;
+  }
+  return isAll;
 }
 
 /** What may be written beside the database, leaving some for the records themselves. */
