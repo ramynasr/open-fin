@@ -139,7 +139,7 @@ export const turned = <T extends Incoming>(row: T): T => {
 export function noteOtherwise(
   db: Db,
   connectionId: string,
-  { idSource, routes, parsed }: Handover,
+  { idSource, routes, parsed, asAnother }: Handover,
   batchId: string,
 ) {
   const connection = findConnection(db, connectionId);
@@ -151,6 +151,7 @@ export function noteOtherwise(
   const rows = reviewed.flatMap(({ row, proposal }): Incoming[] => {
     const { line, accountId, date, amount, externalId, pending, description: text, key } = row;
     if (proposal !== 'new' || !key || !externalId || date === null || amount === null) return [];
+    if (asAnother.includes(externalId)) return [];
     return [turned({ line, accountId, date, amount, externalId, pending, text, key })];
   });
   const known = loadKnown(db, rows, idSource).stored.filter(({ id }) => !taken.has(id));

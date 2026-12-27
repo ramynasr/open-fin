@@ -389,8 +389,7 @@ function postedLate(
 
 /** The ids that the bank has as pending, and those it has as posted while they are pending here. */
 function presentOf(db: Db, link: Link, connection: Connection, rows: SyncRow[]): string[] {
-  const held = Object.values(stateOf(connection).posted).map(({ row }) => row.externalId);
-  const here = new Set([...pendingOf(db, connection, link, '').flatMap(({ ids }) => ids), ...held]);
+  const here = new Set(pendingOf(db, connection, link, '').flatMap(({ ids }) => ids));
   return rows
     .filter(({ pending, externalId }) => pending || here.has(externalId))
     .map(({ externalId }) => externalId);

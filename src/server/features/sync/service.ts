@@ -349,7 +349,11 @@ const forgetRows = (db: Db, link: Link, isWaitingToo: boolean) => {
       Object.entries(missing).filter(([, { linkId }]) => linkId !== link.id),
     ),
     posted: Object.fromEntries(
-      Object.entries(posted).filter(([, { linkId }]) => linkId !== link.id),
+      Object.entries(posted).filter(
+        // The ids of this host go along, and so does a question about one of its rows.
+        ([, { linkId, row, before }]) =>
+          linkId !== link.id || (before && hostOf(row.externalId) === name),
+      ),
     ),
     waiting: waiting.map(({ runId, accounts }) => ({
       runId,

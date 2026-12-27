@@ -23,14 +23,7 @@ import { saveTombstones } from '../imports/tombstones.ts';
 import { readLinked } from '../transactions/links.ts';
 import { finishHandover, type Handover, nextHandover } from './handover.ts';
 import { syncFailure } from './notices.ts';
-import {
-  addAsAnother,
-  findInOtherCurrency,
-  hasParts,
-  holdPosted,
-  nextPrint,
-  settleRestored,
-} from './posted.ts';
+import { findInOtherCurrency, hasParts, holdPosted, nextPrint, settleRestored } from './posted.ts';
 import { syncDaily } from './run.ts';
 import { asHere, noteOtherwise, noteTurned, signed } from './signs.ts';
 import {
@@ -89,7 +82,7 @@ export async function importWaiting(db: Db, connectionId: string): Promise<void>
 }
 
 async function importOne(db: Db, connectionId: string, handover: Handover) {
-  const { runId, idSource, routes, parsed, known } = handover;
+  const { runId, idSource, routes, parsed, known, eitherSign, asAnother, asked } = handover;
   // An import without any rows would only fill the list of imports, once a day.
   if (parsed.rows.length === known.rows) {
     inOneStep(db, (tx) => {
@@ -100,13 +93,12 @@ async function importOne(db: Db, connectionId: string, handover: Handover) {
     return;
   }
   const batchId = await createFromSource(db, parsed, {
-    ...{ source: 'sync', idSource, eitherSign: handover.eitherSign },
+    ...{ source: 'sync', idSource, eitherSign, asAnother, asked },
     routes: routes.map((route) => ({ ...route, name: null })),
   });
   let own: ReturnType<typeof saveOwn> = { corrected: [], leftOut: 0, notes: [] };
   try {
     noteOtherwise(db, connectionId, handover, batchId);
-    addAsAnother(db, handover, batchId);
     const held = holdPosted(db, connectionId, handover, batchId);
     if (held.deleted + held.otherCurrency > 0) {
       dropPreview(db, batchId);
@@ -149,7 +141,7 @@ function saveOwn(
   reviewed: ReviewedRow[],
 ) {
   // Moved to another currency just now, by another copy of the app: that is a question for the owner.
-  if (findInOtherCurrency(findConnection(tx, connectionId), handover, reviewed).size > 0) {
+  if (findInOtherCurrency(tx, findConnection(tx, connectionId), handover, reviewed).size > 0) {
     fail(409, 'A transaction was moved since.', { code: 'handover_outdated' });
   }
   noteIds(tx, reviewed, handover.idSource);

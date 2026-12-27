@@ -63,6 +63,8 @@ export interface Handover {
   known: { rows: number; live: number };
   /** The ids of rows that come in as other transactions, because the owner said so; see posted.ts. */
   asAnother: string[];
+  /** The transactions that the owner is asked about; see `PreviewState`. */
+  asked: { transactionId: string; externalId: string }[];
   /** What the answer says of pending transactions that are here already. */
   seen: Seen[];
   parsed: {
@@ -204,7 +206,7 @@ const readyLinks = (db: Db, connection: Connection): Map<string, MappedLink> =>
 export function nextHandover(db: Db, connectionId: string): Handover | null {
   const connection = findConnection(db, connectionId);
   const links = readyLinks(db, connection);
-  const { waiting, sentFrom, importedOtherwise } = stateOf(connection);
+  const { waiting, sentFrom, importedOtherwise, posted } = stateOf(connection);
   for (const { runId, accounts } of waiting) {
     const host = accounts[0]?.host ?? connection.name;
     const ready = accounts.flatMap((account) => {
@@ -238,6 +240,9 @@ export function nextHandover(db: Db, connectionId: string): Handover | null {
       idSource,
       known: { rows: known.length, live: known.filter(({ isLive }) => isLive).length },
       asAnother: ready.flatMap(({ asAnother = [] }) => asAnother),
+      asked: Object.entries(posted).flatMap(([transactionId, { row, before }]) =>
+        before ? [{ transactionId, externalId: row.externalId }] : [],
+      ),
       seen: ready.flatMap(({ link, seen, host }) =>
         seen && host === connection.name ? [{ linkId: link.id, ...seen }] : [],
       ),
