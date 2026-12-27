@@ -17,6 +17,7 @@ import { type Currency, formatMoney } from '@/shared/money';
 import { averageOfRow, fullPeriods, type PeriodSpan } from '@/shared/report-table';
 import type { Drill, Figure, Report, ReportGroup } from '@/shared/reports';
 import { hiddenAmount, useAmountsHidden } from '@/web/components/money';
+import { RowGap } from '@/web/components/row-gap';
 import { formatDate } from '@/web/lib/date-text';
 import { type GridPlace, gridMove } from '@/web/lib/grid-keys';
 import { useMediaQuery } from '@/web/lib/use-media-query';
@@ -293,7 +294,7 @@ export function ReportMatrix({ report, section, onDrill }: FigureProps) {
                 drawnTo = end;
                 return (
                   <Fragment key={row.key}>
-                    <Spacer height={gap} />
+                    <RowGap height={gap} />
                     <Row
                       {...shared}
                       row={row}
@@ -304,7 +305,7 @@ export function ReportMatrix({ report, section, onDrill }: FigureProps) {
                   </Fragment>
                 );
               })}
-              <Spacer height={virtualizer.getTotalSize() - drawnTo} />
+              <RowGap height={virtualizer.getTotalSize() - drawnTo} />
             </tbody>
             <tfoot>
               {foot.map((row, index) => (
@@ -517,14 +518,4 @@ function highest(values: readonly (number | null)[], periods: readonly string[])
   return top > 0
     ? `Highest in ${periodLabel(periods[values.indexOf(top)] ?? '')}`
     : 'No high point';
-}
-
-/** Stands in for rows that are not drawn. */
-function Spacer({ height }: { height: number }) {
-  if (height <= 0) return null;
-  return (
-    <tr aria-hidden>
-      <td style={{ height, padding: 0 }} />
-    </tr>
-  );
 }

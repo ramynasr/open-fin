@@ -792,6 +792,87 @@ describe('Heatgrid extras', () => {
     });
   });
 
+  describe('with 2,000 groups', () => {
+    const months = Array.from({ length: 12 }, (_, at) => ({ key: `m${at}`, label: `M${at}` }));
+    const many = Array.from({ length: 2000 }, (_, at) => ({
+      key: `g${at}`,
+      label: `Group ${at}`,
+      values: months.map((_, month) => (at * 7919 + month * 104_729) % 9973),
+    }));
+    // The largest of a period is as wide as the period needs, and stays in the page for that.
+    many[1500] = { key: 'g1500', label: 'Group 1500', values: months.map(() => 1_000_000) };
+    const total = { key: 'total', label: 'All', values: months.map(() => 5) };
+    const format = vi.fn((value: number) => `$${value}`);
+    const props = {
+      label: 'Grid',
+      formatValue: format,
+      periods: months,
+      groups: many,
+      totals: total,
+    };
+    const onSelect = vi.fn();
+    const long = <Heatgrid {...props} onSelect={onSelect} />;
+    const drawn = () => screen.getAllByRole('rowheader').map(({ textContent }) => textContent);
+    const press = (key: string, ctrlKey = false) =>
+      fireEvent.keyDown(document.activeElement as Element, { key, ctrlKey });
+    const focused = () => document.activeElement?.getAttribute('aria-label');
+    beforeEach(() => {
+      vi.spyOn(HTMLElement.prototype, 'offsetHeight', 'get').mockReturnValue(34);
+      format.mockClear();
+    });
+    afterEach(() => {
+      vi.restoreAllMocks();
+    });
+
+    it('draws those in view, the widest and the total, and says how many there are', () => {
+      render(long);
+      expect(drawn().length).toBeLessThan(60);
+      expect(drawn()).toEqual(expect.arrayContaining(['Group 0', 'Group 1500', 'All']));
+      const grid = screen.getByRole('grid');
+      expect(grid.getAttribute('aria-rowcount')).toBe('2002');
+      const row = (name: string) => screen.getByRole('row', { name: new RegExp(`^${name} `) });
+      expect(row('Group 1500').getAttribute('aria-rowindex')).toBe('1502');
+      expect(row('All').getAttribute('aria-rowindex')).toBe('2002');
+      // The rows that are not there leave their room.
+      const heights = [...grid.querySelectorAll<HTMLElement>('tr[aria-hidden] td')].map((cell) =>
+        Number.parseFloat(cell.style.height),
+      );
+      const room = heights.reduce((sum, height) => sum + height, 0);
+      expect(room + (drawn().length - 1) * 34).toBe(2000 * 34);
+    });
+
+    it('draws only the rows that the focus leaves and comes to', () => {
+      render(long);
+      act(() => screen.getByRole('button', { name: 'Group 0, M0: $0' }).focus());
+      format.mockClear();
+      press('ArrowDown');
+      expect(focused()).toBe('Group 1, M0: $7919');
+      expect(format.mock.calls.length).toBeLessThanOrEqual(2 * 12);
+    });
+
+    it('takes the focus to a row that was not drawn yet, and keeps it in the page', () => {
+      render(long);
+      act(() => screen.getByRole('button', { name: 'All, M0: $5' }).focus());
+      expect(drawn()).not.toContain('Group 1999');
+      press('ArrowUp');
+      expect(focused()).toMatch(/^Group 1999, M0: /);
+      for (let step = 0; step < 3; step += 1) press('PageUp');
+      expect(focused()).toMatch(/^Group 1969, M0: /);
+      press('Home', true);
+      press('ArrowRight');
+      expect(focused()).toBe('Group 0, M0: $0');
+      expect(screen.getByRole('grid').querySelectorAll('[tabindex="0"]')).toHaveLength(1);
+    });
+
+    it('has all of them on paper', () => {
+      render(long);
+      fireEvent(window, new Event('beforeprint'));
+      expect(drawn()).toHaveLength(2001);
+      fireEvent(window, new Event('afterprint'));
+      expect(drawn().length).toBeLessThan(60);
+    });
+  });
+
   it('has the same states as the other charts', () => {
     const props = { label: 'Grid', formatValue, periods, groups: [] };
     const view = render(<Heatgrid {...props} emptyText="No spending yet." />);

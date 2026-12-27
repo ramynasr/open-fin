@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useMemo, useState } from 'react';
 import { formatMoney } from '@/shared/money';
 import type { CurrencyReport, Drill } from '@/shared/reports';
 import type { SpendingSection } from '@/shared/spending';
@@ -10,6 +10,7 @@ import { Button } from '@/web/components/ui/button';
 import { toSeries } from '@/web/features/reports/report-chart';
 import { periodLabel } from '@/web/features/reports/report-search';
 import { useChange } from '@/web/features/reports/use-change';
+import type { ChartGroup } from '@/web/lib/chart-groups';
 
 interface SpendingGridProps {
   label: string;
@@ -51,17 +52,16 @@ export function SpendingGrid({
   const change = useChange(currency, isPartly, { marksNew: true });
   const now = new Map(section.groups.map((group) => [group.key, group]));
   const format = (amount: number) => (isHidden ? hiddenAmount : formatMoney(amount, currency));
+  const sumOf = ({ values }: ChartGroup) =>
+    values.reduce<number>((sum, value) => sum + (value ?? 0), 0);
   const extraColumns: HeatgridColumn[] = [
     {
       key: 'sum',
       heading: 'Total',
-      cell: ({ values }) => (
-        <Money
-          amount={values.reduce<number>((sum, value) => sum + (value ?? 0), 0)}
-          currency={currency}
-          className="font-semibold"
-        />
+      cell: (group) => (
+        <Money amount={sumOf(group)} currency={currency} className="font-semibold" />
       ),
+      text: (group) => format(sumOf(group)),
     },
     {
       key: 'trend',
@@ -79,40 +79,50 @@ export function SpendingGrid({
   ];
   const isCompared = comparedWith !== null && section.compared !== null;
   if (isCompared) {
+    const changeOf = ({ key }: ChartGroup) => {
+      const { amount, compared } =
+        key === totalKey
+          ? { amount: section.total.amount, compared: section.compared }
+          : (now.get(key) ?? { amount: 0, compared: 0 });
+      return change(amount, compared);
+    };
     extraColumns.splice(1, 0, {
       key: 'change',
       heading: `On ${comparedWith.charAt(0).toLowerCase()}${comparedWith.slice(1)}`,
-      cell: ({ key }) => {
-        const { amount, compared } =
-          key === totalKey
-            ? { amount: section.total.amount, compared: section.compared }
-            : (now.get(key) ?? { amount: 0, compared: 0 });
-        return (
-          <span className="whitespace-nowrap">
-            <DeltaBadge {...change(amount, compared)} />
-          </span>
-        );
+      cell: (group) => (
+        <span className="whitespace-nowrap">
+          <DeltaBadge {...changeOf(group)} />
+        </span>
+      ),
+      text: (group) => {
+        const { change, formatValue, context = '' } = changeOf(group);
+        return change === null ? 'No comparison' : `${formatValue(Math.abs(change))} ${context}`;
       },
     });
   }
-  const known = new Set(history.groups.map(({ key }) => key));
   // The comparison can be with a time before these periods. Without what was spent only then, the
   // differences would not add up to that of the total.
-  const gone = isCompared ? section.groups.filter(({ key }) => !known.has(key)) : [];
-  const groups = [
-    ...history.groups.map((group) =>
-      toSeries(
-        group,
-        group.periods.map((figure) => figure?.amount ?? null),
+  const gone = useMemo(() => {
+    const known = new Set(history.groups.map(({ key }) => key));
+    return isCompared ? section.groups.filter(({ key }) => !known.has(key)) : [];
+  }, [history.groups, section.groups, isCompared]);
+  const groups = useMemo(
+    () => [
+      ...history.groups.map((group) =>
+        toSeries(
+          group,
+          group.periods.map((figure) => figure?.amount ?? null),
+        ),
       ),
-    ),
-    ...gone.map((group) =>
-      toSeries(
-        group,
-        periods.map(() => null),
+      ...gone.map((group) =>
+        toSeries(
+          group,
+          periods.map(() => null),
+        ),
       ),
-    ),
-  ];
+    ],
+    [history.groups, gone, periods],
+  );
   return (
     <div className="space-y-3">
       <Heatgrid

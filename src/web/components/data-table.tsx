@@ -41,6 +41,7 @@ import {
 } from '@/web/lib/row-selection';
 import { useMediaQuery } from '@/web/lib/use-media-query';
 import { useColumnChooser } from './column-chooser';
+import { RowGap } from './row-gap';
 import { EmptyState, LoadingState } from './states';
 
 export interface DataColumn<T> {
@@ -693,7 +694,7 @@ export function DataTable<T extends object>({
             </thead>
             {/* New rows for each layout: only cards carry the index that measuring them needs. */}
             <tbody key={asCards ? 'cards' : 'rows'} inert={stale}>
-              <Spacer height={virtualItems[0]?.start ?? 0} />
+              <RowGap height={virtualItems[0]?.start ?? 0} />
               {virtualItems.map(({ index }) => {
                 const item = items[index];
                 if (!item) return null;
@@ -806,7 +807,7 @@ export function DataTable<T extends object>({
                   </tr>
                 );
               })}
-              <Spacer height={virtualizer.getTotalSize() - (lastDrawn?.end ?? 0)} />
+              <RowGap height={virtualizer.getTotalSize() - (lastDrawn?.end ?? 0)} />
               {(more === 'loading' || more === 'error') && (
                 <tr>
                   <td colSpan={columnCount} className="h-12 px-3 text-muted-foreground">
@@ -962,16 +963,6 @@ function FooterCell({ className, children }: { className?: string; children?: Re
     >
       {children}
     </td>
-  );
-}
-
-/** Stands in for the rows above or below the ones drawn. */
-function Spacer({ height }: { height: number }) {
-  if (height <= 0) return null;
-  return (
-    <tr aria-hidden>
-      <td style={{ height, padding: 0 }} />
-    </tr>
   );
 }
 
