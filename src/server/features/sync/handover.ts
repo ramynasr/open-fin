@@ -73,51 +73,92 @@ export interface Handover {
   };
 }
 
-/**
- * The transaction that has this id, also a deleted one and one that is gone for good, with all the
- * contents it is known by.
- */
-function findImported(db: Db, id: { accountId: string; source: string; externalId: string }) {
-  const { accountId, source, externalId, transactionId } = transactionExternalIds;
-  const isIt = [eq(accountId, id.accountId), eq(source, id.source), eq(externalId, id.externalId)];
-  const found = db
-    .select({ row: transactions })
-    .from(transactionExternalIds)
-    .innerJoin(transactions, eq(transactions.id, transactionId))
-    .where(and(...isIt))
-    .get()?.row;
-  if (!found) return findGone(db, id);
-  const later = db
-    .select({ print: externalId })
-    .from(transactionExternalIds)
-    .where(and(eq(transactionId, found.id), eq(source, contentSource)))
-    .all();
-  const prints = [found.fingerprint ?? '', ...later.map(({ print }) => print)];
-  return {
-    ...{ isLive: found.deletedAt === null, isPending: found.status === 'pending' },
-    contents: prints.map(keyOf),
-  };
+interface Imported {
+  isLive: boolean;
+  isPending: boolean;
+  /** The contents it is known by. */
+  contents: string[];
 }
 
-/** Several can have had the id, and the import tells which one a row is. */
-function findGone(db: Db, id: { accountId: string; source: string; externalId: string }) {
-  const { accountId, source, externalId, fingerprint } = importTombstones;
-  const isIt = [eq(accountId, id.accountId), eq(source, id.source), eq(externalId, id.externalId)];
+/**
+ * The transactions that have these ids, by id: also deleted ones and those that are gone for good. An
+ * answer can have thousands of rows, so it takes a few queries for all of them.
+ */
+function findImported(
+  db: Db,
+  { accountId, source }: { accountId: string; source: string },
+  ids: string[],
+): Map<string, Imported> {
+  const known = transactionExternalIds;
+  const { id, status, deletedAt, fingerprint } = transactions;
+  const found = db
+    .select({ externalId: known.externalId, id, status, deletedAt, fingerprint })
+    .from(known)
+    .innerJoin(transactions, eq(id, known.transactionId))
+    .where(
+      and(eq(known.accountId, accountId), eq(known.source, source), inIds(known.externalId, ids)),
+    )
+    .all();
+  const isTheirs = inIds(
+    known.transactionId,
+    found.map((row) => row.id),
+  );
+  const later = Map.groupBy(
+    db
+      .select({ transactionId: known.transactionId, print: known.externalId })
+      .from(known)
+      .where(and(isTheirs, eq(known.source, contentSource)))
+      .all(),
+    ({ transactionId }) => transactionId,
+  );
+  const here = new Map(
+    found.map(({ externalId, id, status, deletedAt, fingerprint }): [string, Imported] => {
+      const prints = [fingerprint ?? '', ...(later.get(id) ?? []).map(({ print }) => print)];
+      const contents = prints.map(keyOf);
+      return [
+        externalId,
+        { isLive: deletedAt === null, isPending: status === 'pending', contents },
+      ];
+    }),
+  );
+  const others = ids.filter((id) => !here.has(id));
+  return new Map([...here, ...findGone(db, { accountId, source }, others)]);
+}
+
+/** Several can have had one id, and the import tells which one a row is. */
+function findGone(
+  db: Db,
+  { accountId, source }: { accountId: string; source: string },
+  ids: string[],
+): Map<string, Imported> {
+  const gone = importTombstones;
+  const isIt = [
+    eq(gone.accountId, accountId),
+    eq(gone.source, source),
+    inIds(gone.externalId, ids),
+  ];
   const rows = db
-    .select({ id: removedRow })
-    .from(importTombstones)
+    .select({ externalId: gone.externalId, rowId: removedRow })
+    .from(gone)
     .where(and(...isIt))
     .all();
-  if (rows.length === 0) return;
+  if (rows.length === 0) return new Map();
   const isTheirs = inIds(
     removedRow,
-    rows.map((row) => row.id),
+    rows.map(({ rowId }) => rowId),
   );
-  const prints = db.select({ fingerprint }).from(importTombstones).where(isTheirs).all();
-  return {
-    ...{ isLive: false, isPending: false },
-    contents: prints.flatMap(({ fingerprint }) => (fingerprint ? [keyOf(fingerprint)] : [])),
-  };
+  const prints = Map.groupBy(
+    db.select({ rowId: removedRow, print: gone.fingerprint }).from(gone).where(isTheirs).all(),
+    ({ rowId }) => rowId,
+  );
+  return new Map(
+    [...Map.groupBy(rows, ({ externalId }) => externalId ?? '')].map(([externalId, same]) => {
+      const contents = same
+        .flatMap(({ rowId }) => prints.get(rowId) ?? [])
+        .flatMap(({ print }) => (print ? [keyOf(print)] : []));
+      return [externalId, { isLive: false, isPending: false, contents }];
+    }),
+  );
 }
 
 /**
@@ -127,9 +168,13 @@ function findGone(db: Db, id: { accountId: string; source: string; externalId: s
  * after the import was undone, would come again.
  */
 function knownBeside(db: Db, account: WaitingAccount, accountId: string, source: string) {
-  const contents = new Set(account.rows.map((row) => contentKey({ ...row, accountId })));
-  return (account.stillThere ?? []).flatMap((row) => {
-    const found = findImported(db, { accountId, source, externalId: row.externalId });
+  const { rows, stillThere = [] } = account;
+  if (stillThere.length === 0) return [];
+  const contents = new Set(rows.map((row) => contentKey({ ...row, accountId })));
+  const ids = stillThere.map(({ externalId }) => externalId);
+  const imported = findImported(db, { accountId, source }, ids);
+  return stillThere.flatMap((row) => {
+    const found = imported.get(row.externalId);
     if (!found) return [];
     const { isLive } = found;
     const isPending = row.pending && isLive;

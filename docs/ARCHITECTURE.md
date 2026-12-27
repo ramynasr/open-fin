@@ -869,7 +869,7 @@ app never asks for a bank password and never signs in to a bank by itself.
   them changed: what is pending, and what a new row looks the same as. The import gives one transaction to
   one row, so another purchase at the same shop, or a second equal one of the same day, is not taken for one of
   them. That goes for those that were deleted for good too, by their tombstones, and `noteIds` gives those the
-  id of another host as well.
+  id of another host as well. `findImported` reads all of them at once, as an answer can have thousands.
 - **One that posts with another amount while it is split or linked** keeps its amount and gets the id, but is
   no longer pending (`postBlocked`). Otherwise the next purchase at that shop would be taken for it.
 - **Two ids of one transaction in one answer** are two purchases (`tellApart`). That comes about when an answer
