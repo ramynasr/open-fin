@@ -4,6 +4,8 @@ import {
   expectedRefunds,
   importBatches,
   notificationRules,
+  payees,
+  plannedItems,
   recurringSeries,
   rules,
   savedFilters,
@@ -22,7 +24,7 @@ import {
   createTestDb,
 } from './testing.ts';
 import { updateTransactions } from './transactions.ts';
-import { countByTag, readUsage, usedPayees } from './usage.ts';
+import { countByTag, readUsage, usedPayees, usedRecords } from './usage.ts';
 
 it('counts the records that refer to a category, a payee or a tag', () => {
   const db = createTestDb();
@@ -189,5 +191,127 @@ describe('a payee is used', () => {
     refer[kind](db, by);
     expect(readUsage(db, 'payee', by.payeeId)[kind]).toBe(1);
     expect(usedPayees(db)).toEqual(new Set([by.payeeId]));
+  });
+});
+
+describe('the used records of a kind', () => {
+  /** One record of each kind for each place that can name one, and one that nothing names. */
+  function fill(db: Db) {
+    const accountId = addAccount(db).id;
+    const all = { category: [] as string[], payee: [] as string[], tag: [] as string[] };
+    const next = () => {
+      const name = `R${all.tag.length}`;
+      const own = {
+        categoryId: addCategory(db, name).id,
+        payeeId: addPayee(db, name).id,
+        tagId: addTag(db, name).id,
+      };
+      all.category.push(own.categoryId);
+      all.payee.push(own.payeeId);
+      all.tag.push(own.tagId);
+      return { ...own, name };
+    };
+    const lists = ({ categoryId, payeeId, tagId }: ReturnType<typeof next>) => ({
+      ...{ categoryIds: [categoryId], payeeIds: [payeeId], tagIds: [tagId] },
+    });
+    for (const deletedAt of [null, '2026-03-11T00:00:00Z']) {
+      const { tagId, name: _, ...own } = next();
+      addTransaction(db, { accountId, amount: -1, ...own, tagIds: [tagId], deletedAt });
+      const [part, other] = [next(), next()];
+      const split = addTransaction(db, {
+        ...{ accountId, amount: -3, payeeId: part.payeeId },
+        parts: [
+          { amount: -1, categoryId: part.categoryId, tagIds: [part.tagId] },
+          { amount: -2, categoryId: other.categoryId, tagIds: [other.tagId] },
+        ],
+      });
+      updateTransactions(db, [split.id], { deletedAt }, 'manual');
+    }
+    const series = next();
+    db.insert(recurringSeries)
+      .values({
+        ...{ name: 'S', kind: 'bill', accountId, amount: -1, startDate: '2026-01-01' },
+        ...{ categoryId: series.categoryId, payeeId: series.payeeId, schedule: { every: 'once' } },
+      })
+      .run();
+    const { categoryId, payeeId } = next();
+    db.insert(expectedRefunds)
+      .values({ accountId, categoryId, payeeId, amount: 1, expectedDate: '2026-02-01' })
+      .run();
+    db.insert(plannedItems)
+      .values({ categoryId: next().categoryId, startMonth: '2026-01', target: 100 })
+      .run();
+    db.update(payees).set({ defaultCategoryId: next().categoryId }).run();
+    const [given, asked] = [next(), next()];
+    const actions = { categoryId: given.categoryId, addTagIds: [given.tagId] };
+    db.insert(rules)
+      .values([
+        { name: 'A', conditions: {}, actions: { ...actions, payeeName: given.name.toLowerCase() } },
+        { name: 'B', conditions: { tagIds: [asked.tagId] } as never, actions: {} },
+        { name: 'C', conditions: {}, actions: { payeeName: 'Nobody' } },
+      ])
+      .run();
+    db.insert(savedFilters)
+      .values({ name: 'F', filter: lists(next()) })
+      .run();
+    db.insert(savedReports)
+      .values({ name: 'P', config: { filter: lists(next()) } })
+      .run();
+    db.insert(notificationRules)
+      .values({ kind: 'large_expense', settings: lists(next()) })
+      .run();
+    db.insert(trackers)
+      .values({ name: 'T', kind: 'payee', itemIds: Object.values(lists(next())).flat() })
+      .run();
+    // What an import would change is no use.
+    db.insert(importBatches)
+      .values({ source: 'file', status: 'preview', preview: [lists(next())] })
+      .run();
+    next();
+    return all;
+  }
+
+  it.each(['category', 'payee', 'tag'] as const)('are those that count: %s', (kind) => {
+    const db = createTestDb();
+    const ids = fill(db)[kind];
+    const counted = ids.filter((id) =>
+      Object.values(readUsage(db, kind, id)).some((count) => count > 0),
+    );
+    expect(counted.length).toBeGreaterThan(5);
+    expect(counted.length).toBeLessThan(ids.length - 1);
+    expect(ids.filter((id) => usedRecords(db, kind).has(id))).toEqual(counted);
+    expect(ids.filter((id) => usedRecords(db, kind, ids).has(id))).toEqual(counted);
+    const some = ids.slice(0, 3);
+    expect(some.filter((id) => usedRecords(db, kind, some).has(id))).toEqual(
+      some.filter((id) => counted.includes(id)),
+    );
+  });
+
+  it('know every column that the database keeps for one', () => {
+    const { $client } = createTestDb();
+    const columns = $client
+      .prepare(
+        `select one.name || '.' || own."from" as "column", own."table" as kind
+          from sqlite_master as one join pragma_foreign_key_list(one.name) as own
+          where one.type = 'table' and own."table" in ('categories', 'payees', 'tags')
+          order by kind, 1`,
+      )
+      .all();
+    // A new one goes into `usedRecords` and `readUsage`, or an import is undone although it is in use.
+    expect(columns).toEqual([
+      // What an undo finds out itself: see `removable` in imports/undo.ts.
+      { kind: 'categories', column: 'categories.parent_id' },
+      { kind: 'categories', column: 'expected_refunds.category_id' },
+      { kind: 'categories', column: 'payees.default_category_id' },
+      { kind: 'categories', column: 'planned_items.category_id' },
+      { kind: 'categories', column: 'recurring_series.category_id' },
+      { kind: 'categories', column: 'transactions.category_id' },
+      { kind: 'payees', column: 'expected_refunds.payee_id' },
+      // These go with the payee.
+      { kind: 'payees', column: 'payee_aliases.payee_id' },
+      { kind: 'payees', column: 'recurring_series.payee_id' },
+      { kind: 'payees', column: 'transactions.payee_id' },
+      { kind: 'tags', column: 'transaction_tags.tag_id' },
+    ]);
   });
 });

@@ -24,7 +24,7 @@ import { entriesNaming } from '../../lib/goals.ts';
 import { emit } from '../../lib/hooks.ts';
 import { inIds } from '../../lib/in-ids.ts';
 import { type OwnChanges, updateEach } from '../../lib/transactions.ts';
-import { readUsage } from '../../lib/usage.ts';
+import { usedRecords } from '../../lib/usage.ts';
 import { contentsAttachedTo, deleteUnused } from '../attachments/storage.ts';
 import { linksToLose } from '../recurring/settle.ts';
 import { refundsNaming } from '../refunds/read.ts';
@@ -639,30 +639,27 @@ function readLeftovers(db: Db, removed: string[], { matched }: BatchChanges) {
 
 /**
  * Deletes the payees, categories and tags that the import added and nothing uses now, except those
- * that the owner has worked on since.
+ * that the owner has worked on since. An import can have added thousands, so each step is one query
+ * for all of them.
  */
 function removeUnused(db: Db, created: BatchChanges['created'], createdAt: string) {
-  const remove = (
-    kind: Parameters<typeof readUsage>[1],
-    table: typeof payees | typeof categories | typeof tags,
-    ids: string[],
-  ) => {
-    for (const id of ids) {
-      // After a merge, the list can have the id of a record that the import did not add.
-      const isIt = and(
-        ...[eq(table.id, id), eq(table.createdAt, createdAt), eq(table.updatedAt, createdAt)],
-      );
-      if (Object.values(readUsage(db, kind, id)).some((count) => count > 0)) continue;
-      try {
-        db.delete(table).where(isIt).run();
-      } catch (error) {
-        // The database refuses when a deleted transaction or a sub-category has it. Then it stays.
-        if (!String((error as Error).cause ?? error).includes('FOREIGN KEY')) throw error;
-      }
-    }
+  const unusedOf = (kind: Parameters<typeof usedRecords>[1], ids: string[]) => {
+    if (ids.length === 0) return [];
+    const used = usedRecords(db, kind, ids);
+    return ids.filter((id) => !used.has(id));
   };
+  const remove = (table: typeof payees | typeof categories | typeof tags, ids: string[]) => {
+    if (ids.length === 0) return;
+    // After a merge, the list can have the id of a record that the import did not add.
+    const isAsAdded = and(eq(table.createdAt, createdAt), eq(table.updatedAt, createdAt));
+    db.delete(table)
+      .where(and(inIds(table.id, ids), isAsAdded))
+      .run();
+  };
+
+  const unusedPayees = unusedOf('payee', created.payees);
   // Another payee that was merged into one is work too.
-  const isMerged = inIds(payeeAliases.payeeId, created.payees);
+  const isMerged = inIds(payeeAliases.payeeId, unusedPayees);
   const merged = new Set(
     db
       .select()
@@ -672,19 +669,26 @@ function removeUnused(db: Db, created: BatchChanges['created'], createdAt: strin
       .map(({ payeeId }) => payeeId),
   );
   remove(
-    'payee',
     payees,
-    created.payees.filter((id) => !merged.has(id)),
+    unusedPayees.filter((id) => !merged.has(id)),
   );
+  // After the payees, which can have a usual category.
+  remove(categories, removable(db, unusedOf('category', created.categories), createdAt));
+  remove(tags, unusedOf('tag', created.tags));
+}
+
+/** Of these categories, those under which nothing would be left. */
+function removable(db: Db, ids: string[], createdAt: string): string[] {
+  if (ids.length === 0) return [];
+  const all = db.select().from(categories).all();
+  const byId = new Map(all.map((category) => [category.id, category]));
+  const under = Map.groupBy(all, ({ parentId }) => parentId);
+  const going = new Set<string>();
   // The deepest level was added last.
-  remove('category', categories, created.categories.toReversed());
-  // The database would take a tag away from deleted transactions, which can still come back.
-  const isTagged = inIds(transactionTags.tagId, created.tags);
-  const tagged = db.select().from(transactionTags).where(isTagged).all();
-  const inUse = new Set(tagged.map(({ tagId }) => tagId));
-  remove(
-    'tag',
-    tags,
-    created.tags.filter((id) => !inUse.has(id)),
-  );
+  for (const id of ids.toReversed()) {
+    const category = byId.get(id);
+    const isAsAdded = category?.createdAt === createdAt && category.updatedAt === createdAt;
+    if (isAsAdded && (under.get(id) ?? []).every((child) => going.has(child.id))) going.add(id);
+  }
+  return [...going];
 }

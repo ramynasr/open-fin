@@ -396,9 +396,10 @@ name of a payee has one limit wherever it is made or changed: `payeeNameSchema` 
 
 **Unused payees.** `usedPayees` in `src/server/lib/usage.ts` gives those that anything refers to,
 for `isUsed` in the list of payees. It counts as `readUsage` does, with the transactions in the
-bin (`inBin`), which come back with their payee. A new place that keeps a payee's id has to be in both;
-`usage.test.ts` has one test for each. `POST /api/payees/delete` deletes several, and refuses when
-one of them has a transaction. With `onlyUnused`, which the page sends when it says that nothing
+bin (`inBin`), which come back with their payee. `usedRecords` does the same for categories and tags, in a
+few queries for all of them, and undoing an import asks it which of its records to leave. A new place that
+keeps an id has to be in both it and `readUsage`; `usage.test.ts` compares the two.
+`POST /api/payees/delete` deletes several, and refuses when one of them has a transaction. With `onlyUnused`, which the page sends when it says that nothing
 uses them, it refuses when anything does by now. Otherwise the page sends as `usedIds` the ones it
 showed as still used elsewhere, and it refuses when that goes for any other by now.
 
