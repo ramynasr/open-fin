@@ -1,0 +1,943 @@
+everything | lines, all: 4740 rows, a5839cc6e647f687
+everything | transactions, all: 3939 rows, 6b9b0693724282b1
+everything | lines, reports: 3905 rows, cdb476c940cc36fe
+everything | transactions, reports: 3283 rows, 0b18d9bd98e2bf0a
+everything | lines, plan: 3988 rows, a60b6eaca8d0876f
+everything | transactions, plan: 3317 rows, 1efd0e7ededbb156
+everything | totals, all: 3939, 0 partly, CAD 14808200 -18635700 = -3827500, USD 2712550 -3151800 = -439250
+everything | pages by date asc, all: 3947 rows, 893eaaab54b9243f
+everything | pages by date desc, all: 3947 rows, 7e37ae87c29ac0a5
+everything | totals, review: 1702, 86 partly, CAD 7521000 -7321250 = 199750, USD 1810400 -1403850 = 406550
+everything | pages by date asc, review: 1706 rows, 6e8749adbcf067ce
+everything | pages by date desc, review: 1706 rows, 94448b4ba433dceb
+everything | first pages by date asc: 48 rows, 391c1d8387a06a9a
+everything | first pages by date desc: 48 rows, 9e28830ab27b6735
+everything | first pages by amount asc: 48 rows, 6b48643b08572115
+everything | first pages by amount desc: 48 rows, 7676c30f6b52e946
+everything | first pages by payee asc: 48 rows, 4357b07237068c9c
+everything | first pages by payee desc: 48 rows, 8c65d0d3364f055b
+a month | lines, all: 135 rows, 356dbeb070ef6d76
+a month | transactions, all: 105 rows, 8afa5bfdf6968956
+a month | lines, reports: 106 rows, 194bcb97995058e3
+a month | transactions, reports: 86 rows, bc974344aa786328
+a month | lines, plan: 115 rows, 1f36af98f4ddd668
+a month | transactions, plan: 87 rows, 1355805504172c2b
+a month | totals, all: 105, 0 partly, CAD 189900 -491800 = -301900, USD 2900 -111000 = -108100
+a month | pages by date asc, all: 106 rows, 553d97ce0fcef264
+a month | pages by date desc, all: 106 rows, 338aa68578057b96
+a month | totals, review: 42, 4 partly, CAD 31450 -156050 = -124600, USD 2900 -52400 = -49500
+a month | pages by date asc, review: 43 rows, 6ee5358273d21be6
+a month | pages by date desc, review: 43 rows, 15ab79966304c50c
+a month | first pages by date asc: 48 rows, 04d386cbe6b61ff2
+a month | first pages by date desc: 48 rows, 0174c6fd87e9c4fa
+a month | first pages by amount asc: 48 rows, 5421b8b22740a92f
+a month | first pages by amount desc: 48 rows, f3c5f4642236be14
+a month | first pages by payee asc: 48 rows, 3939956530eaeb73
+a month | first pages by payee desc: 48 rows, 1d5cacc30a3bd44f
+a year | lines, all: 1403 rows, 32feac7841cab381
+a year | transactions, all: 1152 rows, 7ddb483176a20e04
+a year | lines, reports: 1155 rows, 128699a0fa3afcc2
+a year | transactions, reports: 953 rows, ad40b7e2b5c06f65
+a year | lines, plan: 1151 rows, bec4f9640aeddd59
+a year | transactions, plan: 963 rows, be51cf8a56d31426
+a year | totals, all: 1152, 0 partly, CAD 4485800 -5274100 = -788300, USD 994150 -1044200 = -50050
+a year | pages by date asc, all: 1155 rows, fac14fd02d2f32ac
+a year | pages by date desc, all: 1155 rows, f2553ba32e5341a5
+a year | totals, review: 479, 28 partly, CAD 2050800 -2027700 = 23100, USD 562050 -427250 = 134800
+a year | pages by date asc, review: 480 rows, edab6f0de98d2d9d
+a year | pages by date desc, review: 480 rows, a9e9466a290dec7c
+a year | first pages by date asc: 48 rows, 606a264e1225e0ec
+a year | first pages by date desc: 48 rows, 19c20e0ea26ed2a1
+a year | first pages by amount asc: 48 rows, b64859c07f38c0fa
+a year | first pages by amount desc: 48 rows, 7fde16a891d46fbc
+a year | first pages by payee asc: 48 rows, 8922c7415ae2b47f
+a year | first pages by payee desc: 48 rows, ae3983c638ed6b4a
+a day | lines, all: 3 rows, 33e82b200b510d83
+a day | transactions, all: 3 rows, 92ad758e3d1fd896
+a day | lines, reports: 2 rows, 7601a0d9be12b9af
+a day | transactions, reports: 2 rows, 5d57b160ddc0fb6e
+a day | lines, plan: 2 rows, ad7d63f8d84dd5c0
+a day | transactions, plan: 2 rows, 8f445bf23c96e34f
+a day | totals, all: 3, 0 partly, CAD 0 -17400 = -17400
+a day | pages by date asc, all: 4 rows, 95707f729d2f760a
+a day | pages by date desc, all: 4 rows, f348aa83dfce1749
+a day | totals, review: 3, 0 partly, CAD 0 -17400 = -17400
+a day | pages by date asc, review: 4 rows, 95707f729d2f760a
+a day | pages by date desc, review: 4 rows, f348aa83dfce1749
+a day | first pages by date asc: 4 rows, 95707f729d2f760a
+a day | first pages by date desc: 4 rows, f348aa83dfce1749
+a day | first pages by amount asc: 4 rows, 75035e3c49d824c2
+a day | first pages by amount desc: 4 rows, 61bfd98a706fdda9
+a day | first pages by payee asc: 4 rows, a81b8ad022b6ce81
+a day | first pages by payee desc: 4 rows, 29253b41bdf0a357
+from a day | lines, all: 566 rows, 58f97dbab2d0c3ee
+from a day | transactions, all: 481 rows, 4f7424e3c2830575
+from a day | lines, reports: 475 rows, 1280823a325cdf24
+from a day | transactions, reports: 405 rows, 1ea137bf7d4d7429
+from a day | lines, plan: 488 rows, 33414360e9ff15c5
+from a day | transactions, plan: 411 rows, 2f0eb2b193653e0e
+from a day | totals, all: 481, 0 partly, CAD 1561300 -2505550 = -944250, USD 98250 -358950 = -260700
+from a day | pages by date asc, all: 482 rows, 51121b3a82f02c36
+from a day | pages by date desc, all: 482 rows, 62a5b680cb19c01f
+from a day | totals, review: 200, 9 partly, CAD 754350 -885400 = -131050, USD 66500 -170650 = -104150
+from a day | pages by date asc, review: 201 rows, 4fddd7e5a2fc1645
+from a day | pages by date desc, review: 201 rows, 5a70932f0f1bf7b2
+from a day | first pages by date asc: 48 rows, eb512df8e0ef0a2c
+from a day | first pages by date desc: 48 rows, 056d908d3948333b
+from a day | first pages by amount asc: 48 rows, f3337ceb06b73d56
+from a day | first pages by amount desc: 48 rows, ee017a34f82ae94a
+from a day | first pages by payee asc: 48 rows, 03bac8ea8c19918a
+from a day | first pages by payee desc: 48 rows, a15bd781d7fbe808
+up to a day | lines, all: 167 rows, de3eb9b7ac6a4e74
+up to a day | transactions, all: 136 rows, 8888d556b3132577
+up to a day | lines, reports: 144 rows, 96924efcc9c9f197
+up to a day | transactions, reports: 118 rows, 296e6be4a510853b
+up to a day | lines, plan: 152 rows, 3c65936c83156f1a
+up to a day | transactions, plan: 123 rows, 23d6d824b7d0ef1c
+up to a day | totals, all: 136, 0 partly, CAD 446200 -575500 = -129300, USD 7100 -121300 = -114200
+up to a day | pages by date asc, all: 137 rows, 0a2ac9538ef5281a
+up to a day | pages by date desc, all: 137 rows, bdf8f2952c15e101
+up to a day | totals, review: 47, 2 partly, CAD 339850 -176450 = 163400, USD 2100 -31600 = -29500
+up to a day | pages by date asc, review: 48 rows, 47c6646d303b2751
+up to a day | pages by date desc, review: 48 rows, 394813a1e59eac7b
+up to a day | first pages by date asc: 48 rows, 391c1d8387a06a9a
+up to a day | first pages by date desc: 48 rows, 2440ee3218592899
+up to a day | first pages by amount asc: 48 rows, a38e44fbf42a7ccc
+up to a day | first pages by amount desc: 48 rows, 4a5be8deba92459f
+up to a day | first pages by payee asc: 48 rows, 96a2c10bd9c305d2
+up to a day | first pages by payee desc: 48 rows, fbc525ce47a42dea
+no days at all | lines, all: 0 rows, 4f53cda18c2baa0c
+no days at all | transactions, all: 0 rows, 4f53cda18c2baa0c
+no days at all | lines, reports: 0 rows, 4f53cda18c2baa0c
+no days at all | transactions, reports: 0 rows, 4f53cda18c2baa0c
+no days at all | lines, plan: 0 rows, 4f53cda18c2baa0c
+no days at all | transactions, plan: 0 rows, 4f53cda18c2baa0c
+no days at all | totals, all: 0, 0 partly, 
+no days at all | pages by date asc, all: 1 rows, 1d8fc6ceb1f94c63
+no days at all | pages by date desc, all: 1 rows, 1d8fc6ceb1f94c63
+no days at all | totals, review: 0, 0 partly, 
+no days at all | pages by date asc, review: 1 rows, 1d8fc6ceb1f94c63
+no days at all | pages by date desc, review: 1 rows, 1d8fc6ceb1f94c63
+no days at all | first pages by date asc: 1 rows, 1d8fc6ceb1f94c63
+no days at all | first pages by date desc: 1 rows, 1d8fc6ceb1f94c63
+no days at all | first pages by amount asc: 1 rows, 1d8fc6ceb1f94c63
+no days at all | first pages by amount desc: 1 rows, 1d8fc6ceb1f94c63
+no days at all | first pages by payee asc: 1 rows, 1d8fc6ceb1f94c63
+no days at all | first pages by payee desc: 1 rows, 1d8fc6ceb1f94c63
+days without records | lines, all: 0 rows, 4f53cda18c2baa0c
+days without records | transactions, all: 0 rows, 4f53cda18c2baa0c
+days without records | lines, reports: 0 rows, 4f53cda18c2baa0c
+days without records | transactions, reports: 0 rows, 4f53cda18c2baa0c
+days without records | lines, plan: 0 rows, 4f53cda18c2baa0c
+days without records | transactions, plan: 0 rows, 4f53cda18c2baa0c
+days without records | totals, all: 0, 0 partly, 
+days without records | pages by date asc, all: 1 rows, 1d8fc6ceb1f94c63
+days without records | pages by date desc, all: 1 rows, 1d8fc6ceb1f94c63
+days without records | totals, review: 0, 0 partly, 
+days without records | pages by date asc, review: 1 rows, 1d8fc6ceb1f94c63
+days without records | pages by date desc, review: 1 rows, 1d8fc6ceb1f94c63
+days without records | first pages by date asc: 1 rows, 1d8fc6ceb1f94c63
+days without records | first pages by date desc: 1 rows, 1d8fc6ceb1f94c63
+days without records | first pages by amount asc: 1 rows, 1d8fc6ceb1f94c63
+days without records | first pages by amount desc: 1 rows, 1d8fc6ceb1f94c63
+days without records | first pages by payee asc: 1 rows, 1d8fc6ceb1f94c63
+days without records | first pages by payee desc: 1 rows, 1d8fc6ceb1f94c63
+an account | lines, all: 1369 rows, 147bc6905af4d80d
+an account | transactions, all: 1115 rows, 9fce5c517cb36300
+an account | lines, reports: 1303 rows, 915bb6efe00cf7c7
+an account | transactions, reports: 1072 rows, 0bd258803e1d7d4c
+an account | lines, plan: 1326 rows, d70bcf92b3acfac0
+an account | transactions, plan: 1087 rows, 8605ee7b0573629c
+an account | totals, all: 1115, 0 partly, CAD 5000650 -6241350 = -1240700
+an account | pages by date asc, all: 1118 rows, 5998d0253f8b399b
+an account | pages by date desc, all: 1118 rows, 1557184dd4bf6316
+an account | totals, review: 507, 37 partly, CAD 2786450 -2586200 = 200250
+an account | pages by date asc, review: 509 rows, 1cd740bcd147eaca
+an account | pages by date desc, review: 509 rows, 9797f4e0734cc19c
+an account | first pages by date asc: 48 rows, f142e6933262b8c9
+an account | first pages by date desc: 48 rows, f7641120d0a9cc9a
+an account | first pages by amount asc: 48 rows, a88e4a274b8ec27a
+an account | first pages by amount desc: 48 rows, a27f17c46547c451
+an account | first pages by payee asc: 48 rows, ee5c3768e02a03f3
+an account | first pages by payee desc: 48 rows, 17c0072e17c25d38
+a month of an account | lines, all: 43 rows, a9e89bb0100ddc32
+a month of an account | transactions, all: 26 rows, 698b021919fdfa1b
+a month of an account | lines, reports: 35 rows, 9f1ef3b21c8527cb
+a month of an account | transactions, reports: 23 rows, dc65ec84d3465e44
+a month of an account | lines, plan: 41 rows, 7a46483840b9bef5
+a month of an account | transactions, plan: 25 rows, ccca26de6a7fc1b9
+a month of an account | totals, all: 26, 0 partly, CAD 133350 -161550 = -28200
+a month of an account | pages by date asc, all: 27 rows, 87f733e76d76fee1
+a month of an account | pages by date desc, all: 27 rows, 7c5910ad12d67d27
+a month of an account | totals, review: 9, 4 partly, CAD 2550 -34650 = -32100
+a month of an account | pages by date asc, review: 10 rows, 7bba3ce2895450b6
+a month of an account | pages by date desc, review: 10 rows, b2ee215e13bc2550
+a month of an account | first pages by date asc: 30 rows, 1ecc25bea1da231c
+a month of an account | first pages by date desc: 30 rows, 91f88217ff7eee34
+a month of an account | first pages by amount asc: 30 rows, fd4c0018bd9b3f80
+a month of an account | first pages by amount desc: 30 rows, 9ae583da0c6189eb
+a month of an account | first pages by payee asc: 30 rows, 9b489833217ddedd
+a month of an account | first pages by payee desc: 30 rows, d942d26c220a3892
+a year of an account in dollars | lines, all: 228 rows, c098ca0e1edb0e23
+a year of an account in dollars | transactions, all: 175 rows, 9d48a0dcd38365f2
+a year of an account in dollars | lines, reports: 224 rows, 8eb7e905a883732a
+a year of an account in dollars | transactions, reports: 173 rows, 00c2a533728482b3
+a year of an account in dollars | lines, plan: 220 rows, 03d974f92dd33cd6
+a year of an account in dollars | transactions, plan: 168 rows, 232b6b216bf15f33
+a year of an account in dollars | totals, all: 175, 0 partly, USD 994150 -1044200 = -50050
+a year of an account in dollars | pages by date asc, all: 176 rows, e7b4e620dc06dd5e
+a year of an account in dollars | pages by date desc, all: 176 rows, de76ca6921b36093
+a year of an account in dollars | totals, review: 79, 8 partly, USD 562050 -427250 = 134800
+a year of an account in dollars | pages by date asc, review: 80 rows, 4aef99bb788217c9
+a year of an account in dollars | pages by date desc, review: 80 rows, ea9f0d971372c9e1
+a year of an account in dollars | first pages by date asc: 48 rows, 3df3a884d5875cb0
+a year of an account in dollars | first pages by date desc: 48 rows, 87660132ec81797c
+a year of an account in dollars | first pages by amount asc: 48 rows, 2cfe1bfcb4a884e9
+a year of an account in dollars | first pages by amount desc: 48 rows, 86fdf9c44a6a461b
+a year of an account in dollars | first pages by payee asc: 48 rows, a9f1afe61d5488b7
+a year of an account in dollars | first pages by payee desc: 48 rows, 15888d14a1c8ad28
+two accounts | lines, all: 1364 rows, 6f1f10a6435027d1
+two accounts | transactions, all: 1181 rows, 08e67e96c948860b
+two accounts | lines, reports: 1324 rows, 73e6cce45050d014
+two accounts | transactions, reports: 1152 rows, 72e029f9a5e27ed3
+two accounts | lines, plan: 1310 rows, 45fe32ddc0da2036
+two accounts | transactions, plan: 1143 rows, 7c39eb4ed041efc5
+two accounts | totals, all: 1181, 0 partly, CAD 5608950 -6076250 = -467300
+two accounts | pages by date asc, all: 1184 rows, c56b284fde6b0987
+two accounts | pages by date desc, all: 1184 rows, 612b930b34a21c90
+two accounts | totals, review: 476, 18 partly, CAD 2539700 -2346600 = 193100
+two accounts | pages by date asc, review: 477 rows, 19f36a1c9d726803
+two accounts | pages by date desc, review: 477 rows, 5f070d88b4e34ebf
+two accounts | first pages by date asc: 48 rows, 763da5d270b984e1
+two accounts | first pages by date desc: 48 rows, 996c826687ca68e8
+two accounts | first pages by amount asc: 48 rows, 9205877ecc2fffcf
+two accounts | first pages by amount desc: 48 rows, f295a9380438f3fc
+two accounts | first pages by payee asc: 48 rows, 4f7ed97f6ec54bdd
+two accounts | first pages by payee desc: 48 rows, b274e72265b91bb6
+a month of two accounts | lines, all: 36 rows, cb59b8a11cbd53d4
+a month of two accounts | transactions, all: 29 rows, 52f9c9824375d468
+a month of two accounts | lines, reports: 35 rows, d6976103b6624b16
+a month of two accounts | transactions, reports: 28 rows, a67cd932dacd36ae
+a month of two accounts | lines, plan: 36 rows, 2f961b79681283c1
+a month of two accounts | transactions, plan: 29 rows, 52f9c9824375d468
+a month of two accounts | totals, all: 29, 0 partly, CAD 900 -77500 = -76600, USD 2900 -111000 = -108100
+a month of two accounts | pages by date asc, all: 30 rows, 9c0dffd7fa6f6202
+a month of two accounts | pages by date desc, all: 30 rows, 9dc9f21381ac91c6
+a month of two accounts | totals, review: 15, 0 partly, CAD 0 -43800 = -43800, USD 2900 -52400 = -49500
+a month of two accounts | pages by date asc, review: 16 rows, 6e3aead903ab50b2
+a month of two accounts | pages by date desc, review: 16 rows, 894d7bb1b11ccc4c
+a month of two accounts | first pages by date asc: 34 rows, 1ace118ad88d7889
+a month of two accounts | first pages by date desc: 34 rows, 4fc93c82461b48f8
+a month of two accounts | first pages by amount asc: 34 rows, a3f29b6ca440a081
+a month of two accounts | first pages by amount desc: 34 rows, 2887294a3b0ce21f
+a month of two accounts | first pages by payee asc: 34 rows, a5d9019164dd9351
+a month of two accounts | first pages by payee desc: 34 rows, a5ed80b03e1968bf
+an account that is not there | lines, all: 0 rows, 4f53cda18c2baa0c
+an account that is not there | transactions, all: 0 rows, 4f53cda18c2baa0c
+an account that is not there | lines, reports: 0 rows, 4f53cda18c2baa0c
+an account that is not there | transactions, reports: 0 rows, 4f53cda18c2baa0c
+an account that is not there | lines, plan: 0 rows, 4f53cda18c2baa0c
+an account that is not there | transactions, plan: 0 rows, 4f53cda18c2baa0c
+an account that is not there | totals, all: 0, 0 partly, 
+an account that is not there | pages by date asc, all: 1 rows, 1d8fc6ceb1f94c63
+an account that is not there | pages by date desc, all: 1 rows, 1d8fc6ceb1f94c63
+an account that is not there | totals, review: 0, 0 partly, 
+an account that is not there | pages by date asc, review: 1 rows, 1d8fc6ceb1f94c63
+an account that is not there | pages by date desc, review: 1 rows, 1d8fc6ceb1f94c63
+an account that is not there | first pages by date asc: 1 rows, 1d8fc6ceb1f94c63
+an account that is not there | first pages by date desc: 1 rows, 1d8fc6ceb1f94c63
+an account that is not there | first pages by amount asc: 1 rows, 1d8fc6ceb1f94c63
+an account that is not there | first pages by amount desc: 1 rows, 1d8fc6ceb1f94c63
+an account that is not there | first pages by payee asc: 1 rows, 1d8fc6ceb1f94c63
+an account that is not there | first pages by payee desc: 1 rows, 1d8fc6ceb1f94c63
+all but one account | lines, all: 3371 rows, 34e0cf84855368f3
+all but one account | transactions, all: 2824 rows, e8da0bb377d3ad34
+all but one account | lines, reports: 2602 rows, c36934d1e53a36a2
+all but one account | transactions, reports: 2211 rows, 01defd253461b6ae
+all but one account | lines, plan: 2662 rows, 27db8eae44906806
+all but one account | transactions, plan: 2230 rows, a73575ae96b86d92
+all but one account | totals, all: 2824, 0 partly, CAD 9807550 -12394350 = -2586800, USD 2712550 -3151800 = -439250
+all but one account | pages by date asc, all: 2830 rows, 57b1a387b40ee720
+all but one account | pages by date desc, all: 2830 rows, 1816a8b577c0e437
+all but one account | totals, review: 1195, 49 partly, CAD 4734550 -4735050 = -500, USD 1810400 -1403850 = 406550
+all but one account | pages by date asc, review: 1198 rows, cade184d0ea82a13
+all but one account | pages by date desc, review: 1198 rows, 16eba5e2140b4e7f
+all but one account | first pages by date asc: 48 rows, 085f33d2ce7d2103
+all but one account | first pages by date desc: 48 rows, 5b14c1b4893f26d0
+all but one account | first pages by amount asc: 48 rows, b10b1242c3f9d52f
+all but one account | first pages by amount desc: 48 rows, 8f8a3af271534e6f
+all but one account | first pages by payee asc: 48 rows, 305e9322af1d301b
+all but one account | first pages by payee desc: 48 rows, f721a11a757332ca
+a month without an account | lines, all: 92 rows, 5b898e22b08bd9ca
+a month without an account | transactions, all: 79 rows, adb557fc2df783a7
+a month without an account | lines, reports: 71 rows, 8a0cc53fda1e932e
+a month without an account | transactions, reports: 63 rows, 878b554fe422a452
+a month without an account | lines, plan: 74 rows, 9743c7cf7a84a7c7
+a month without an account | transactions, plan: 62 rows, 6b03e6f7160e0817
+a month without an account | totals, all: 79, 0 partly, CAD 56550 -330250 = -273700, USD 2900 -111000 = -108100
+a month without an account | pages by date asc, all: 80 rows, 4db87b3b1cbf5bd8
+a month without an account | pages by date desc, all: 80 rows, 447f8c55034941bb
+a month without an account | totals, review: 33, 0 partly, CAD 28900 -121400 = -92500, USD 2900 -52400 = -49500
+a month without an account | pages by date asc, review: 34 rows, 87342274e05490fb
+a month without an account | pages by date desc, review: 34 rows, 2c3ef4dbe167ae16
+a month without an account | first pages by date asc: 48 rows, f21ab5cd8c52fa6b
+a month without an account | first pages by date desc: 48 rows, 2b9c0ef85e499d3d
+a month without an account | first pages by amount asc: 48 rows, 2fea60368c653031
+a month without an account | first pages by amount desc: 48 rows, e80319fafd3bb2c8
+a month without an account | first pages by payee asc: 48 rows, 718e5474b913ffeb
+a month without an account | first pages by payee desc: 48 rows, 216d1c850f43f5df
+an account in and out | lines, all: 0 rows, 4f53cda18c2baa0c
+an account in and out | transactions, all: 0 rows, 4f53cda18c2baa0c
+an account in and out | lines, reports: 0 rows, 4f53cda18c2baa0c
+an account in and out | transactions, reports: 0 rows, 4f53cda18c2baa0c
+an account in and out | lines, plan: 0 rows, 4f53cda18c2baa0c
+an account in and out | transactions, plan: 0 rows, 4f53cda18c2baa0c
+an account in and out | totals, all: 0, 0 partly, 
+an account in and out | pages by date asc, all: 1 rows, 1d8fc6ceb1f94c63
+an account in and out | pages by date desc, all: 1 rows, 1d8fc6ceb1f94c63
+an account in and out | totals, review: 0, 0 partly, 
+an account in and out | pages by date asc, review: 1 rows, 1d8fc6ceb1f94c63
+an account in and out | pages by date desc, review: 1 rows, 1d8fc6ceb1f94c63
+an account in and out | first pages by date asc: 1 rows, 1d8fc6ceb1f94c63
+an account in and out | first pages by date desc: 1 rows, 1d8fc6ceb1f94c63
+an account in and out | first pages by amount asc: 1 rows, 1d8fc6ceb1f94c63
+an account in and out | first pages by amount desc: 1 rows, 1d8fc6ceb1f94c63
+an account in and out | first pages by payee asc: 1 rows, 1d8fc6ceb1f94c63
+an account in and out | first pages by payee desc: 1 rows, 1d8fc6ceb1f94c63
+an excluded account | lines, all: 1296 rows, 50d70388f7c2da4b
+an excluded account | transactions, all: 1079 rows, 5efeeb17c78e56e0
+an excluded account | lines, reports: 593 rows, 49472f75979ac74a
+an excluded account | transactions, reports: 513 rows, 00528d1da99f1846
+an excluded account | lines, plan: 668 rows, 4e340a8580b8ec5e
+an excluded account | transactions, plan: 545 rows, 7004c36457af63cc
+an excluded account | totals, all: 1079, 0 partly, CAD 4198600 -6318100 = -2119500
+an excluded account | pages by date asc, all: 1082 rows, bf6c556785626c93
+an excluded account | pages by date desc, all: 1082 rows, dd1da692c9b9ace4
+an excluded account | totals, review: 451, 18 partly, CAD 2194850 -2388450 = -193600
+an excluded account | pages by date asc, review: 452 rows, b3c5d1620fe38b6b
+an excluded account | pages by date desc, review: 452 rows, f58863b62a531306
+an excluded account | first pages by date asc: 48 rows, 268d0e79e6cbdb2e
+an excluded account | first pages by date desc: 48 rows, 41b9bceb554c768a
+an excluded account | first pages by amount asc: 48 rows, 4b8e1bf29aa4b45f
+an excluded account | first pages by amount desc: 48 rows, d422bb031d45ce81
+an excluded account | first pages by payee asc: 48 rows, 5e9e17591d23e7ad
+an excluded account | first pages by payee desc: 48 rows, e4e62f7c481527d1
+an empty list | lines, all: 4740 rows, a5839cc6e647f687
+an empty list | transactions, all: 3939 rows, 6b9b0693724282b1
+an empty list | lines, reports: 3905 rows, cdb476c940cc36fe
+an empty list | transactions, reports: 3283 rows, 0b18d9bd98e2bf0a
+an empty list | lines, plan: 3988 rows, a60b6eaca8d0876f
+an empty list | transactions, plan: 3317 rows, 1efd0e7ededbb156
+an empty list | totals, all: 3939, 0 partly, CAD 14808200 -18635700 = -3827500, USD 2712550 -3151800 = -439250
+an empty list | pages by date asc, all: 3947 rows, 893eaaab54b9243f
+an empty list | pages by date desc, all: 3947 rows, 7e37ae87c29ac0a5
+an empty list | totals, review: 1702, 86 partly, CAD 7521000 -7321250 = 199750, USD 1810400 -1403850 = 406550
+an empty list | pages by date asc, review: 1706 rows, 6e8749adbcf067ce
+an empty list | pages by date desc, review: 1706 rows, 94448b4ba433dceb
+an empty list | first pages by date asc: 48 rows, 391c1d8387a06a9a
+an empty list | first pages by date desc: 48 rows, 9e28830ab27b6735
+an empty list | first pages by amount asc: 48 rows, 6b48643b08572115
+an empty list | first pages by amount desc: 48 rows, 7676c30f6b52e946
+an empty list | first pages by payee asc: 48 rows, 4357b07237068c9c
+an empty list | first pages by payee desc: 48 rows, 8c65d0d3364f055b
+a category | lines, all: 2911 rows, 82a05dd76e128975
+a category | transactions, all: 2559 rows, 97e2cecf2fd75fee
+a category | lines, reports: 2368 rows, 704b4ddff7bde95b
+a category | transactions, reports: 2109 rows, f2cad7cce6d2d6c8
+a category | lines, plan: 2436 rows, 05ede1f61b46280a
+a category | transactions, plan: 2141 rows, 6f91cdddfe9a0838
+a category | totals, all: 2559, 279 partly, CAD 1207800 -12127900 = -10920100, USD 287300 -2124350 = -1837050
+a category | pages by date asc, all: 2565 rows, 02d528bf23f1f881
+a category | pages by date desc, all: 2565 rows, e0f51d3bdce4a95f
+a category | totals, review: 806, 85 partly, CAD 330700 -3646700 = -3316000, USD 102950 -806650 = -703700
+a category | pages by date asc, review: 808 rows, 8a899a22359878de
+a category | pages by date desc, review: 808 rows, 3d5584beaea02e17
+a category | first pages by date asc: 48 rows, aa7aad167cb778f3
+a category | first pages by date desc: 48 rows, 4e8b004e43ad0d62
+a category | first pages by amount asc: 48 rows, 778350abbfb8f44a
+a category | first pages by amount desc: 48 rows, d2b1697d9559729b
+a category | first pages by payee asc: 48 rows, 6b2b194b5bc5684b
+a category | first pages by payee desc: 48 rows, 308e6ddecc38cf27
+only the category itself | lines, all: 589 rows, f617625ff1515141
+only the category itself | transactions, all: 572 rows, 5fd6a6837df7a51f
+only the category itself | lines, reports: 488 rows, 9d59031ce5a6056a
+only the category itself | transactions, reports: 474 rows, daab6f77e76d47e9
+only the category itself | lines, plan: 495 rows, aace85edcf4e0a18
+only the category itself | transactions, plan: 478 rows, 69eb6112dc88162f
+only the category itself | totals, all: 572, 138 partly, CAD 119000 -2486350 = -2367350, USD 4900 -446350 = -441450
+only the category itself | pages by date asc, all: 574 rows, 3fbd1317b171703e
+only the category itself | pages by date desc, all: 574 rows, 61d48ba5e650caf0
+only the category itself | totals, review: 185, 41 partly, CAD 14850 -831700 = -816850, USD 3150 -191550 = -188400
+only the category itself | pages by date asc, review: 186 rows, c5483a2e61371a10
+only the category itself | pages by date desc, review: 186 rows, f8e490f6efc79098
+only the category itself | first pages by date asc: 48 rows, 06a63ed704508b29
+only the category itself | first pages by date desc: 48 rows, 38c15debc6715cf9
+only the category itself | first pages by amount asc: 48 rows, 7606b96a9859b957
+only the category itself | first pages by amount desc: 48 rows, b3ee67cd936d1e8e
+only the category itself | first pages by payee asc: 48 rows, 5fae17e93ceeeb10
+only the category itself | first pages by payee desc: 48 rows, 642b8da41aac15f1
+no category | lines, all: 697 rows, c0742ea877aec8f3
+no category | transactions, all: 670 rows, b7ef39cdd6786f62
+no category | lines, reports: 585 rows, 74cf3f52252e836c
+no category | transactions, reports: 563 rows, d7c14b18f1798018
+no category | lines, plan: 604 rows, 39a4acf22c2b2c21
+no category | transactions, plan: 580 rows, 95227d1155bafbf5
+no category | totals, all: 670, 130 partly, CAD 4255950 -2610250 = 1645700, USD 1229250 -445800 = 783450
+no category | pages by date asc, all: 672 rows, 02ac100d40c3997a
+no category | pages by date desc, all: 672 rows, df80777ac21102bb
+no category | totals, review: 670, 130 partly, CAD 4255950 -2610250 = 1645700, USD 1229250 -445800 = 783450
+no category | pages by date asc, review: 672 rows, 02ac100d40c3997a
+no category | pages by date desc, review: 672 rows, df80777ac21102bb
+no category | first pages by date asc: 48 rows, 24ce1835c4e04ee3
+no category | first pages by date desc: 48 rows, d2b8f165bf887edb
+no category | first pages by amount asc: 48 rows, ed1f42b526129f16
+no category | first pages by amount desc: 48 rows, 3832ea90ba0c83ab
+no category | first pages by payee asc: 48 rows, a49418b37a123543
+no category | first pages by payee desc: 48 rows, f3ad3619d8147e86
+a category of an account in a year | lines, all: 147 rows, 0321f094423d79c1
+a category of an account in a year | transactions, all: 135 rows, 7492a265f538b058
+a category of an account in a year | lines, reports: 134 rows, 3f6424f510e43913
+a category of an account in a year | transactions, reports: 126 rows, e4ad2c0e47991e1d
+a category of an account in a year | lines, plan: 142 rows, 571d33ecc4a675df
+a category of an account in a year | transactions, plan: 131 rows, 8d336d743ebc33a9
+a category of an account in a year | totals, all: 135, 16 partly, CAD 233700 -687200 = -453500
+a category of an account in a year | pages by date asc, all: 136 rows, 55f039fa17aad3de
+a category of an account in a year | pages by date desc, all: 136 rows, 381458ecf03316d7
+a category of an account in a year | totals, review: 88, 11 partly, CAD 230250 -405050 = -174800
+a category of an account in a year | pages by date asc, review: 89 rows, 0ab10389b00001d6
+a category of an account in a year | pages by date desc, review: 89 rows, 8972d5980e4db4fd
+a category of an account in a year | first pages by date asc: 48 rows, 669e4ce4c54f1995
+a category of an account in a year | first pages by date desc: 48 rows, 01f78d0c37d5388a
+a category of an account in a year | first pages by amount asc: 48 rows, 65bfcc9b7e13d208
+a category of an account in a year | first pages by amount desc: 48 rows, 7be71b1c4bceef7f
+a category of an account in a year | first pages by payee asc: 48 rows, 88802780a44fef38
+a category of an account in a year | first pages by payee desc: 48 rows, c51238fcfb027b9f
+all but a category | lines, all: 1829 rows, e6947644000b07c4
+all but a category | transactions, all: 1659 rows, 1baa8effc776d0f3
+all but a category | lines, reports: 1537 rows, d1cd31ea0c9870e4
+all but a category | transactions, reports: 1397 rows, 06e2cd64cab102f3
+all but a category | lines, plan: 1552 rows, 48bf41b5bdc21760
+all but a category | transactions, plan: 1415 rows, e9d9d796b4381855
+all but a category | totals, all: 1659, 279 partly, CAD 13600400 -6507800 = 7092600, USD 2425250 -1027450 = 1397800
+all but a category | pages by date asc, all: 1663 rows, 0b74a3ed2d93316f
+all but a category | pages by date desc, all: 1663 rows, 4256bebfd4ece5d5
+all but a category | totals, review: 981, 171 partly, CAD 7190300 -3674550 = 3515750, USD 1707450 -597200 = 1110250
+all but a category | pages by date asc, review: 983 rows, a79db6b5d9436dbd
+all but a category | pages by date desc, review: 983 rows, 8991bf793d221e89
+all but a category | first pages by date asc: 48 rows, 8812b1dee6863867
+all but a category | first pages by date desc: 48 rows, 7a4688be94031daf
+all but a category | first pages by amount asc: 48 rows, 0f98e53f9ebb49c9
+all but a category | first pages by amount desc: 48 rows, 8983eee141dd9954
+all but a category | first pages by payee asc: 48 rows, 51e120e3dd5195cf
+all but a category | first pages by payee desc: 48 rows, 7da2816c62ffd885
+a category but not one under it | lines, all: 2322 rows, dffc9a72f6f0cc20
+a category but not one under it | transactions, all: 2074 rows, 85f9ba623596d3f7
+a category but not one under it | lines, reports: 1888 rows, 6b3a6a6aea474aee
+a category but not one under it | transactions, reports: 1709 rows, 945bc2a3a3406866
+a category but not one under it | lines, plan: 1950 rows, e77a480c72b3606e
+a category but not one under it | transactions, plan: 1743 rows, 71cd176bcf0af04a
+a category but not one under it | totals, all: 2074, 280 partly, CAD 952500 -9656800 = -8704300, USD 279950 -1748950 = -1469000
+a category but not one under it | pages by date asc, all: 2079 rows, 0ed0a11022a6b27d
+a category but not one under it | pages by date desc, all: 2079 rows, 87bc67b28fddec41
+a category but not one under it | totals, review: 631, 84 partly, CAD 321200 -2789850 = -2468650, USD 99650 -652600 = -552950
+a category but not one under it | pages by date asc, review: 633 rows, 5e1169f080d24dff
+a category but not one under it | pages by date desc, review: 633 rows, 301e32dd3f5c49a4
+a category but not one under it | first pages by date asc: 48 rows, d9a0a6e2c2044c56
+a category but not one under it | first pages by date desc: 48 rows, 04b6309a9ccd1269
+a category but not one under it | first pages by amount asc: 48 rows, ffd1c1e56669641e
+a category but not one under it | first pages by amount desc: 48 rows, c6b3fa5dfa1ccfd4
+a category but not one under it | first pages by payee asc: 48 rows, 6c6d65e37d849861
+a category but not one under it | first pages by payee desc: 48 rows, e6aa5bc950e1cf86
+a tag | lines, all: 281 rows, e787a9bbabb2de3e
+a tag | transactions, all: 245 rows, fa6138d2029df6f4
+a tag | lines, reports: 234 rows, 9950842ced9b854a
+a tag | transactions, reports: 204 rows, 6e5c8c4d63547389
+a tag | lines, plan: 228 rows, 10f5f5fd5e34c2ee
+a tag | transactions, plan: 200 rows, fbf2afe4694b2374
+a tag | totals, all: 245, 92 partly, CAD 570000 -850450 = -280450, USD 167200 -192900 = -25700
+a tag | pages by date asc, all: 246 rows, 99ede5dbe25dd770
+a tag | pages by date desc, all: 246 rows, d6ad118c0f605393
+a tag | totals, review: 97, 35 partly, CAD 395450 -340500 = 54950, USD 66400 -93850 = -27450
+a tag | pages by date asc, review: 98 rows, d017326ddb5f2fc1
+a tag | pages by date desc, review: 98 rows, d4cd5c43c7c3c261
+a tag | first pages by date asc: 48 rows, c20c2fa8d08e125d
+a tag | first pages by date desc: 48 rows, 14ec138542f5142f
+a tag | first pages by amount asc: 48 rows, b32e41c9a3472fe0
+a tag | first pages by amount desc: 48 rows, a42558b74531d9a5
+a tag | first pages by payee asc: 48 rows, d2ad26b622763af8
+a tag | first pages by payee desc: 48 rows, 1bf8716789a4ae32
+a tag or none, in a month | lines, all: 131 rows, 38684276e1d1ad41
+a tag or none, in a month | transactions, all: 104 rows, b0c48da4b7846ace
+a tag or none, in a month | lines, reports: 103 rows, 104049df51293f82
+a tag or none, in a month | transactions, reports: 85 rows, 2b52a97a0a71d16a
+a tag or none, in a month | lines, plan: 111 rows, 3de43a6f3fa3a840
+a tag or none, in a month | transactions, plan: 86 rows, 35d56ecb870e6a97
+a tag or none, in a month | totals, all: 104, 3 partly, CAD 188000 -481400 = -293400, USD 2900 -111000 = -108100
+a tag or none, in a month | pages by date asc, all: 105 rows, e5d8bcb601c10610
+a tag or none, in a month | pages by date desc, all: 105 rows, ce85d78cb53fe740
+a tag or none, in a month | totals, review: 42, 5 partly, CAD 29550 -156050 = -126500, USD 2900 -52400 = -49500
+a tag or none, in a month | pages by date asc, review: 43 rows, 95f54291d45c9b29
+a tag or none, in a month | pages by date desc, review: 43 rows, 66580d8a4e182ada
+a tag or none, in a month | first pages by date asc: 48 rows, bdac4013d58a6bea
+a tag or none, in a month | first pages by date desc: 48 rows, 0174c6fd87e9c4fa
+a tag or none, in a month | first pages by amount asc: 48 rows, 1beca3471c596e42
+a tag or none, in a month | first pages by amount desc: 48 rows, f328ead898850b38
+a tag or none, in a month | first pages by payee asc: 48 rows, d8c04829fcb3c9ca
+a tag or none, in a month | first pages by payee desc: 48 rows, cda6038e9d2c5264
+all but a tag | lines, all: 4459 rows, 91ea68e90f3b41f8
+all but a tag | transactions, all: 3786 rows, d33731585ea053b6
+all but a tag | lines, reports: 3671 rows, 46e7c732254d18a5
+all but a tag | transactions, reports: 3155 rows, c2beb36cb41f191c
+all but a tag | lines, plan: 3760 rows, c36bcc060d71f381
+all but a tag | transactions, plan: 3193 rows, dafdb4cad726679d
+all but a tag | totals, all: 3786, 92 partly, CAD 14238200 -17785250 = -3547050, USD 2545350 -2958900 = -413550
+all but a tag | pages by date asc, all: 3794 rows, 875245a91048d2fb
+all but a tag | pages by date desc, all: 3794 rows, cd0cdc22808fb1cc
+all but a tag | totals, review: 1630, 98 partly, CAD 7125550 -6980750 = 144800, USD 1744000 -1310000 = 434000
+all but a tag | pages by date asc, review: 1634 rows, 7175c62585d47d47
+all but a tag | pages by date desc, review: 1634 rows, b221f073f99caa19
+all but a tag | first pages by date asc: 48 rows, 04089d3814b511cf
+all but a tag | first pages by date desc: 48 rows, b8e27b4ac11c88bc
+all but a tag | first pages by amount asc: 48 rows, 2f0ee615c6a1230d
+all but a tag | first pages by amount desc: 48 rows, 14a1e7d4bfab5f90
+all but a tag | first pages by payee asc: 48 rows, 104b00b41dd7ff8f
+all but a tag | first pages by payee desc: 48 rows, 5e5415a9007cf866
+a payee | lines, all: 127 rows, fe3445ea7bbcf682
+a payee | transactions, all: 90 rows, 989699d973b9f9dd
+a payee | lines, reports: 89 rows, 254030b1caeb1713
+a payee | transactions, reports: 71 rows, 95d629c11f1b3a3b
+a payee | lines, plan: 109 rows, 083c9d502db5d8ce
+a payee | transactions, plan: 77 rows, 3da5bff4d4e02852
+a payee | totals, all: 90, 0 partly, CAD 88550 -433200 = -344650, USD 0 -57800 = -57800
+a payee | pages by date asc, all: 91 rows, 2e1e38aadcffa72d
+a payee | pages by date desc, all: 91 rows, d20b6669e40b124f
+a payee | totals, review: 39, 4 partly, CAD 32850 -206200 = -173350, USD 0 -35400 = -35400
+a payee | pages by date asc, review: 40 rows, 4281064ec66e46f2
+a payee | pages by date desc, review: 40 rows, 045cd0dfc911ccc4
+a payee | first pages by date asc: 48 rows, 4b79f607a7f503fb
+a payee | first pages by date desc: 48 rows, 3ff2127cb455bea5
+a payee | first pages by amount asc: 48 rows, 5bf899393eddb62a
+a payee | first pages by amount desc: 48 rows, 2fd625e2214314f8
+a payee | first pages by payee asc: 48 rows, fc455d21faa40d83
+a payee | first pages by payee desc: 48 rows, 34c0dea0b474c8ad
+a payee or none, of an account | lines, all: 82 rows, 4da903b2eade02db
+a payee or none, of an account | transactions, all: 65 rows, 530cdc37936e34f6
+a payee or none, of an account | lines, reports: 78 rows, 3e8e3da3f08d7c9b
+a payee or none, of an account | transactions, reports: 65 rows, ad89c11e8f64c119
+a payee or none, of an account | lines, plan: 80 rows, 4be1760ca712eb16
+a payee or none, of an account | transactions, plan: 64 rows, 014d59b6b621d6d9
+a payee or none, of an account | totals, all: 65, 0 partly, CAD 105900 -411800 = -305900
+a payee or none, of an account | pages by date asc, all: 66 rows, 59417b0d37ee3b32
+a payee or none, of an account | pages by date desc, all: 66 rows, 689a5aa4b7b53420
+a payee or none, of an account | totals, review: 26, 1 partly, CAD 8750 -169800 = -161050
+a payee or none, of an account | pages by date asc, review: 27 rows, 678612f5ca3ba69e
+a payee or none, of an account | pages by date desc, review: 27 rows, 2df3aa025b2dcbe5
+a payee or none, of an account | first pages by date asc: 48 rows, 1f7932d8905d8289
+a payee or none, of an account | first pages by date desc: 48 rows, 472738d77bc641d2
+a payee or none, of an account | first pages by amount asc: 48 rows, ff3129277f138351
+a payee or none, of an account | first pages by amount desc: 48 rows, 6912639bdc096ba2
+a payee or none, of an account | first pages by payee asc: 48 rows, 4a8560cdedc18273
+a payee or none, of an account | first pages by payee desc: 48 rows, b9b737fc709a8d18
+all but some payees | lines, all: 4496 rows, b3fe17a545ce529e
+all but some payees | transactions, all: 3750 rows, bada15f4b85d16e0
+all but some payees | lines, reports: 3727 rows, 33f72e5887590c43
+all but some payees | transactions, reports: 3135 rows, df507fa266c9f672
+all but some payees | lines, plan: 3772 rows, ea92fce67e25acdc
+all but some payees | transactions, plan: 3150 rows, 0a911d44ee47354c
+all but some payees | totals, all: 3750, 0 partly, CAD 14047650 -17799000 = -3751350, USD 2708650 -2985100 = -276450
+all but some payees | pages by date asc, all: 3758 rows, b11bb434a750164c
+all but some payees | pages by date desc, all: 3758 rows, 486feeb3941fa4da
+all but some payees | totals, review: 1624, 82 partly, CAD 7200400 -6950500 = 249900, USD 1806500 -1328750 = 477750
+all but some payees | pages by date asc, review: 1628 rows, 24c3944cc409fd63
+all but some payees | pages by date desc, review: 1628 rows, 3aca6e5804ef89fe
+all but some payees | first pages by date asc: 48 rows, 0fcf81efaa3ebeee
+all but some payees | first pages by date desc: 48 rows, 4527962e9b8fd677
+all but some payees | first pages by amount asc: 48 rows, ea4b52f33875aeac
+all but some payees | first pages by amount desc: 48 rows, 7cb796973be122f0
+all but some payees | first pages by payee asc: 48 rows, 4357b07237068c9c
+all but some payees | first pages by payee desc: 48 rows, 8c65d0d3364f055b
+text in a payee | lines, all: 230 rows, 536ac1e720b394a0
+text in a payee | transactions, all: 197 rows, 1db000b6f697be9d
+text in a payee | lines, reports: 200 rows, 7508b2505ea9ad91
+text in a payee | transactions, reports: 170 rows, 1605801a2556fa3a
+text in a payee | lines, plan: 201 rows, e4f5610d8ebfab23
+text in a payee | transactions, plan: 169 rows, 13d8ccc6dbe46167
+text in a payee | totals, all: 197, 0 partly, CAD 263350 -947350 = -684000, USD 183650 -187050 = -3400
+text in a payee | pages by date asc, all: 198 rows, 295432b9e0268ae5
+text in a payee | pages by date desc, all: 198 rows, ab86531009b23f38
+text in a payee | totals, review: 87, 0 partly, CAD 23050 -421350 = -398300, USD 83400 -91200 = -7800
+text in a payee | pages by date asc, review: 88 rows, 9464039f7915333f
+text in a payee | pages by date desc, review: 88 rows, e7d2874cde147a6d
+text in a payee | first pages by date asc: 48 rows, 1c22b93a3e80a2bb
+text in a payee | first pages by date desc: 48 rows, c731cead084977c3
+text in a payee | first pages by amount asc: 48 rows, 08bbbca655b00682
+text in a payee | first pages by amount desc: 48 rows, b276c15b8489087a
+text in a payee | first pages by payee asc: 48 rows, 029399599fe5435b
+text in a payee | first pages by payee desc: 48 rows, 245694e8f6cfaf0b
+text in the notes, of an account | lines, all: 64 rows, 4cfda48bc1d00c1b
+text in the notes, of an account | transactions, all: 50 rows, b4b1f85abfbabcba
+text in the notes, of an account | lines, reports: 53 rows, bdcbf9a30ee05492
+text in the notes, of an account | transactions, reports: 43 rows, e6d4393b1916ef89
+text in the notes, of an account | lines, plan: 59 rows, a8e7bfc37d356370
+text in the notes, of an account | transactions, plan: 47 rows, bd4f641259bbf0cc
+text in the notes, of an account | totals, all: 50, 10 partly, CAD 485150 -215600 = 269550
+text in the notes, of an account | pages by date asc, all: 51 rows, 3dd5da3f043c28c3
+text in the notes, of an account | pages by date desc, all: 51 rows, b4cdec0d9b07e70d
+text in the notes, of an account | totals, review: 18, 2 partly, CAD 228850 -76250 = 152600
+text in the notes, of an account | pages by date asc, review: 19 rows, 4ddd129d3efc182f
+text in the notes, of an account | pages by date desc, review: 19 rows, 6f9ee975a925be3d
+text in the notes, of an account | first pages by date asc: 48 rows, 9bbe7078727db590
+text in the notes, of an account | first pages by date desc: 48 rows, dfb3ca85167943c1
+text in the notes, of an account | first pages by amount asc: 48 rows, 8319b3026cf7a0ac
+text in the notes, of an account | first pages by amount desc: 48 rows, 0e166e00d985b9d0
+text in the notes, of an account | first pages by payee asc: 48 rows, aa5ff5b224f85e0a
+text in the notes, of an account | first pages by payee desc: 48 rows, b5e22ca1c22a8bc6
+sizes of amount | lines, all: 1167 rows, aa3ad2fd069e3504
+sizes of amount | transactions, all: 1103 rows, be8eaa8a3cc7c8da
+sizes of amount | lines, reports: 959 rows, 8e3ac85cf41aa4c2
+sizes of amount | transactions, reports: 904 rows, 46345cad51eaae01
+sizes of amount | lines, plan: 985 rows, 2393c3122ad0f9c4
+sizes of amount | transactions, plan: 935 rows, 0ca8dc4125bf41c7
+sizes of amount | totals, all: 1103, 189 partly, CAD 159300 -3133200 = -2973900, USD 10900 -608800 = -597900
+sizes of amount | pages by date asc, all: 1106 rows, 6cb7a4bc4a01ae13
+sizes of amount | pages by date desc, all: 1106 rows, 1e8a49fd12f2cacc
+sizes of amount | totals, review: 485, 89 partly, CAD 44300 -1323650 = -1279350, USD 7900 -316900 = -309000
+sizes of amount | pages by date asc, review: 486 rows, 7e7997cb12f9eb0e
+sizes of amount | pages by date desc, review: 486 rows, 2317cc711ea3a88f
+sizes of amount | first pages by date asc: 48 rows, b77898a5c0aa9899
+sizes of amount | first pages by date desc: 48 rows, 21a7b1b7201cb89d
+sizes of amount | first pages by amount asc: 48 rows, 1de4603c0afed135
+sizes of amount | first pages by amount desc: 48 rows, 7e7fb0703970c6e8
+sizes of amount | first pages by payee asc: 48 rows, 83711fe0e377d0ff
+sizes of amount | first pages by payee desc: 48 rows, f71230f147925f36
+any size, in a month | lines, all: 135 rows, 356dbeb070ef6d76
+any size, in a month | transactions, all: 105 rows, 8afa5bfdf6968956
+any size, in a month | lines, reports: 106 rows, 194bcb97995058e3
+any size, in a month | transactions, reports: 86 rows, bc974344aa786328
+any size, in a month | lines, plan: 115 rows, 1f36af98f4ddd668
+any size, in a month | transactions, plan: 87 rows, 1355805504172c2b
+any size, in a month | totals, all: 105, 0 partly, CAD 189900 -491800 = -301900, USD 2900 -111000 = -108100
+any size, in a month | pages by date asc, all: 106 rows, 553d97ce0fcef264
+any size, in a month | pages by date desc, all: 106 rows, 338aa68578057b96
+any size, in a month | totals, review: 42, 4 partly, CAD 31450 -156050 = -124600, USD 2900 -52400 = -49500
+any size, in a month | pages by date asc, review: 43 rows, 6ee5358273d21be6
+any size, in a month | pages by date desc, review: 43 rows, 15ab79966304c50c
+any size, in a month | first pages by date asc: 48 rows, 04d386cbe6b61ff2
+any size, in a month | first pages by date desc: 48 rows, 0174c6fd87e9c4fa
+any size, in a month | first pages by amount asc: 48 rows, 5421b8b22740a92f
+any size, in a month | first pages by amount desc: 48 rows, f3c5f4642236be14
+any size, in a month | first pages by payee asc: 48 rows, 3939956530eaeb73
+any size, in a month | first pages by payee desc: 48 rows, 1d5cacc30a3bd44f
+money in | lines, all: 756 rows, 8ca7d44124ef6bb1
+money in | transactions, all: 645 rows, c275109b9fbc034c
+money in | lines, reports: 630 rows, bef5a30dd88dcfd4
+money in | transactions, reports: 545 rows, 942d05548e18550e
+money in | lines, plan: 659 rows, 09298a26b7db16c3
+money in | transactions, plan: 562 rows, 1ce28206671f2d6c
+money in | totals, all: 645, 291 partly, CAD 14808200 0 = 14808200, USD 2712550 0 = 2712550
+money in | pages by date asc, all: 647 rows, a4b52f00e8167fe0
+money in | pages by date desc, all: 647 rows, 175292b13e7a2bd3
+money in | totals, review: 293, 121 partly, CAD 7521000 0 = 7521000, USD 1810400 0 = 1810400
+money in | pages by date asc, review: 294 rows, 7dc31d7291fc907e
+money in | pages by date desc, review: 294 rows, 9a22ced6e9fa73d0
+money in | first pages by date asc: 48 rows, e62ce1cf486bb3cc
+money in | first pages by date desc: 48 rows, 7e26525f1bfa3c6b
+money in | first pages by amount asc: 48 rows, 729f84c6dae64a9f
+money in | first pages by amount desc: 48 rows, f63ea25e4f93eae6
+money in | first pages by payee asc: 48 rows, 39140f53c9330613
+money in | first pages by payee desc: 48 rows, 668b8c2b207e3e68
+money out of an account | lines, all: 532 rows, 2f3d7181cf99eb39
+money out of an account | transactions, all: 494 rows, 2a9f2fa10896bcef
+money out of an account | lines, reports: 521 rows, 056d8fb6bf46f48f
+money out of an account | transactions, reports: 485 rows, 6637f50c2dc266e8
+money out of an account | lines, plan: 513 rows, 8ef1e853b24269cc
+money out of an account | transactions, plan: 477 rows, 8480d8fbb146ca30
+money out of an account | totals, all: 494, 28 partly, CAD 0 -3047950 = -3047950
+money out of an account | pages by date asc, all: 495 rows, f661f086c7cb85ef
+money out of an account | pages by date desc, all: 495 rows, 9b248ff16af1b77e
+money out of an account | totals, review: 194, 14 partly, CAD 0 -1165750 = -1165750
+money out of an account | pages by date asc, review: 195 rows, a7401536a2e00788
+money out of an account | pages by date desc, review: 195 rows, cae69d5c36d43149
+money out of an account | first pages by date asc: 48 rows, ba7a73c5c3033174
+money out of an account | first pages by date desc: 48 rows, 9735a932e5fb631f
+money out of an account | first pages by amount asc: 48 rows, 08d31ddf459e40c1
+money out of an account | first pages by amount desc: 48 rows, 95553658c48616b2
+money out of an account | first pages by payee asc: 48 rows, 33fe2319ff523422
+money out of an account | first pages by payee desc: 48 rows, 8ac6dd047ee46986
+pending | lines, all: 85 rows, fce6830f101fef93
+pending | transactions, all: 71 rows, ae32541ec37552e8
+pending | lines, reports: 76 rows, 41116dbd45e7e5fd
+pending | transactions, reports: 62 rows, 33edb5537c38c4ee
+pending | lines, plan: 68 rows, ccc3a1bfe9d6d5f8
+pending | transactions, plan: 56 rows, 17570a6e3ac1dd69
+pending | totals, all: 71, 0 partly, CAD 282800 -359600 = -76800, USD 21000 -65000 = -44000
+pending | pages by date asc, all: 72 rows, 961ca572f9bdebab
+pending | pages by date desc, all: 72 rows, cc6fd96719c5fde3
+pending | totals, review: 29, 2 partly, CAD 164550 -99650 = 64900, USD 21000 -25700 = -4700
+pending | pages by date asc, review: 30 rows, d36b35b1307ce659
+pending | pages by date desc, review: 30 rows, 57cd649e98d8da5d
+pending | first pages by date asc: 48 rows, f5086ec024795f6a
+pending | first pages by date desc: 48 rows, 9e28830ab27b6735
+pending | first pages by amount asc: 48 rows, 9938a1cbd2f465b8
+pending | first pages by amount desc: 48 rows, c7bbaa7f0388ee6d
+pending | first pages by payee asc: 48 rows, 33997ca10d350515
+pending | first pages by payee desc: 48 rows, 468e957c24c09cff
+pending in an account | lines, all: 31 rows, 272b37a5bb7bf5ad
+pending in an account | transactions, all: 20 rows, 3951cbbdd158637c
+pending in an account | lines, reports: 30 rows, fbedf5e9669ba1da
+pending in an account | transactions, reports: 19 rows, f0127ef1e64d2c3f
+pending in an account | lines, plan: 30 rows, e42da6037fab3726
+pending in an account | transactions, plan: 19 rows, 68cb5c32b5a93e35
+pending in an account | totals, all: 20, 0 partly, CAD 75800 -115600 = -39800
+pending in an account | pages by date asc, all: 21 rows, 47c4a5a5228c8cd7
+pending in an account | pages by date desc, all: 21 rows, 18c859b9c0f93701
+pending in an account | totals, review: 12, 2 partly, CAD 66850 -49350 = 17500
+pending in an account | pages by date asc, review: 13 rows, d298724d2340716e
+pending in an account | pages by date desc, review: 13 rows, ffaaf7f7e0f2f96b
+pending in an account | first pages by date asc: 23 rows, 60c260d812dc896c
+pending in an account | first pages by date desc: 23 rows, def40abb9bef306c
+pending in an account | first pages by amount asc: 23 rows, b38938b92917f564
+pending in an account | first pages by amount desc: 23 rows, d52993a0bcbc6eed
+pending in an account | first pages by payee asc: 23 rows, 1eb2dd08863497c1
+pending in an account | first pages by payee desc: 23 rows, d9b13625761bd786
+cleared in a month | lines, all: 129 rows, 542543cfed51b477
+cleared in a month | transactions, all: 102 rows, 7d5b589a55622118
+cleared in a month | lines, reports: 101 rows, b61cb38223c94e5c
+cleared in a month | transactions, reports: 84 rows, 4a174a05a4c119af
+cleared in a month | lines, plan: 110 rows, 55bfc7eaebed7e48
+cleared in a month | transactions, plan: 85 rows, 6217910277b5e675
+cleared in a month | totals, all: 102, 0 partly, CAD 188150 -478750 = -290600, USD 2900 -111000 = -108100
+cleared in a month | pages by date asc, all: 103 rows, af49f35fbf0c6f75
+cleared in a month | pages by date desc, all: 103 rows, 2f9c1212fec625e4
+cleared in a month | totals, review: 41, 3 partly, CAD 29700 -156050 = -126350, USD 2900 -52400 = -49500
+cleared in a month | pages by date asc, review: 42 rows, b5f872c6c3cfca95
+cleared in a month | pages by date desc, review: 42 rows, 9954a0152ae0fbd3
+cleared in a month | first pages by date asc: 48 rows, 04d386cbe6b61ff2
+cleared in a month | first pages by date desc: 48 rows, 6af2ed007e85f8d2
+cleared in a month | first pages by amount asc: 48 rows, dbf4a86bdf4b7ee1
+cleared in a month | first pages by amount desc: 48 rows, 8079fb8625ab32ef
+cleared in a month | first pages by payee asc: 48 rows, b85384fc6582e802
+cleared in a month | first pages by payee desc: 48 rows, 1d5cacc30a3bd44f
+not reviewed | lines, all: 1486 rows, 7eafa90059408c35
+not reviewed | transactions, all: 1244 rows, 9be923f05c26d1d7
+not reviewed | lines, reports: 1220 rows, 8ed4e49bc701e6ed
+not reviewed | transactions, reports: 1028 rows, 0ebcbbc7ec8858c0
+not reviewed | lines, plan: 1255 rows, 061fdacabf9dc5c5
+not reviewed | transactions, plan: 1054 rows, 53f28a2fb919667f
+not reviewed | totals, all: 1244, 0 partly, CAD 4596000 -5583750 = -987750, USD 927200 -1089100 = -161900
+not reviewed | pages by date asc, all: 1247 rows, 1c0848173b16eccd
+not reviewed | pages by date desc, all: 1247 rows, c5f9df2ca08b3cf2
+not reviewed | totals, review: 1244, 0 partly, CAD 4596000 -5583750 = -987750, USD 927200 -1089100 = -161900
+not reviewed | pages by date asc, review: 1247 rows, 1c0848173b16eccd
+not reviewed | pages by date desc, review: 1247 rows, c5f9df2ca08b3cf2
+not reviewed | first pages by date asc: 48 rows, 343cb78e2625ec09
+not reviewed | first pages by date desc: 48 rows, 720297bff83ed47d
+not reviewed | first pages by amount asc: 48 rows, a7bfa95b276742e6
+not reviewed | first pages by amount desc: 48 rows, 02bd8f3fec0acd0e
+not reviewed | first pages by payee asc: 48 rows, 4f87baa2b72f21d3
+not reviewed | first pages by payee desc: 48 rows, 15c03fad3555d622
+reviewed, of an account in a month | lines, all: 40 rows, 08488aa8cad2c4f3
+reviewed, of an account in a month | transactions, all: 23 rows, 991ccb0ab785b2ed
+reviewed, of an account in a month | lines, reports: 32 rows, 66de9d63fc500028
+reviewed, of an account in a month | transactions, reports: 20 rows, 929eb2c932f1dd17
+reviewed, of an account in a month | lines, plan: 38 rows, da1c5418be6f5bec
+reviewed, of an account in a month | transactions, plan: 22 rows, 04e6fba51afa3a2d
+reviewed, of an account in a month | totals, all: 23, 0 partly, CAD 133350 -142050 = -8700
+reviewed, of an account in a month | pages by date asc, all: 24 rows, f0a5a07f3d42f15e
+reviewed, of an account in a month | pages by date desc, all: 24 rows, 6b9d20eb5a8075b0
+reviewed, of an account in a month | totals, review: 6, 4 partly, CAD 2550 -15150 = -12600
+reviewed, of an account in a month | pages by date asc, review: 7 rows, 1d3856cc8380792e
+reviewed, of an account in a month | pages by date desc, review: 7 rows, c808ecbc8b85c5e1
+reviewed, of an account in a month | first pages by date asc: 27 rows, bd12fede9c429ab4
+reviewed, of an account in a month | first pages by date desc: 27 rows, dcc5dfbb3e15f528
+reviewed, of an account in a month | first pages by amount asc: 27 rows, d169d356965ee677
+reviewed, of an account in a month | first pages by amount desc: 27 rows, 746375cfd89f3153
+reviewed, of an account in a month | first pages by payee asc: 27 rows, 9b24afb21b3094ca
+reviewed, of an account in a month | first pages by payee desc: 27 rows, 24780f3a20fac86d
+flagged | lines, all: 130 rows, ab0895305a164eef
+flagged | transactions, all: 109 rows, ae70b9b90c227456
+flagged | lines, reports: 105 rows, de13d86a0ac12e07
+flagged | transactions, reports: 91 rows, 0de83a6a543862bc
+flagged | lines, plan: 110 rows, fe8fbcf1e01cffc6
+flagged | transactions, plan: 93 rows, 452044ae6799a9f3
+flagged | totals, all: 109, 0 partly, CAD 20250 -510100 = -489850, USD 25950 -94350 = -68400
+flagged | pages by date asc, all: 110 rows, f853ad222012f874
+flagged | pages by date desc, all: 110 rows, fdee65bfa282f8f2
+flagged | totals, review: 43, 2 partly, CAD 2250 -201300 = -199050, USD 0 -29000 = -29000
+flagged | pages by date asc, review: 44 rows, d2a8f0d737e248f6
+flagged | pages by date desc, review: 44 rows, 747430a0266644ef
+flagged | first pages by date asc: 48 rows, 9eda3eabe34fe77f
+flagged | first pages by date desc: 48 rows, bd1bac1d14a904f7
+flagged | first pages by amount asc: 48 rows, 9f3ea3ea347c0322
+flagged | first pages by amount desc: 48 rows, 4fa6e7374588c19f
+flagged | first pages by payee asc: 48 rows, 04c01658c408bd76
+flagged | first pages by payee desc: 48 rows, e9269b61288a09aa
+no flag, in a month | lines, all: 130 rows, af8f5a254d9b3824
+no flag, in a month | transactions, all: 102 rows, 755119711b5d07c9
+no flag, in a month | lines, reports: 101 rows, e281842d0ff64c86
+no flag, in a month | transactions, reports: 83 rows, 3ce7636052138ded
+no flag, in a month | lines, plan: 112 rows, f2cbe7a73f9486ba
+no flag, in a month | transactions, plan: 85 rows, 589afb2bc677ffe5
+no flag, in a month | totals, all: 102, 0 partly, CAD 189550 -484700 = -295150, USD 2900 -106000 = -103100
+no flag, in a month | pages by date asc, all: 103 rows, 4c0952f915d87e18
+no flag, in a month | pages by date desc, all: 103 rows, fb1647b85fe3572a
+no flag, in a month | totals, review: 40, 3 partly, CAD 31100 -153750 = -122650, USD 2900 -47400 = -44500
+no flag, in a month | pages by date asc, review: 41 rows, f2d673c09eca08fc
+no flag, in a month | pages by date desc, review: 41 rows, 3a20ea4573a8f3e3
+no flag, in a month | first pages by date asc: 48 rows, 237a9d9fc79b3b88
+no flag, in a month | first pages by date desc: 48 rows, 2a03b7195d33eaf9
+no flag, in a month | first pages by amount asc: 48 rows, 5421b8b22740a92f
+no flag, in a month | first pages by amount desc: 48 rows, 6879e12be3d33423
+no flag, in a month | first pages by payee asc: 48 rows, 3939956530eaeb73
+no flag, in a month | first pages by payee desc: 48 rows, ac3e70f14c5072b2
+with files | lines, all: 140 rows, 5afa5ad34b509ff5
+with files | transactions, all: 113 rows, 5da6ea6d539dea90
+with files | lines, reports: 108 rows, b4376c7b671e6574
+with files | transactions, reports: 88 rows, df57f14e43484f93
+with files | lines, plan: 120 rows, 422a2767457f2f7c
+with files | transactions, plan: 97 rows, 5474fe86c2f1a9e8
+with files | totals, all: 113, 0 partly, CAD 229500 -516100 = -286600, USD 3750 -107550 = -103800
+with files | pages by date asc, all: 114 rows, 47ff15282c9b7731
+with files | pages by date desc, all: 114 rows, 75adc2866bb920e0
+with files | totals, review: 54, 3 partly, CAD 141550 -222500 = -80950, USD 3750 -41700 = -37950
+with files | pages by date asc, review: 55 rows, 936ee18040e4cd20
+with files | pages by date desc, review: 55 rows, b7da8e7ffc4890e8
+with files | first pages by date asc: 48 rows, 3b374be9a6527748
+with files | first pages by date desc: 48 rows, 93f2aec033641ab7
+with files | first pages by amount asc: 48 rows, 0be57788b300df5b
+with files | first pages by amount desc: 48 rows, 4c3519ecd2ede34a
+with files | first pages by payee asc: 48 rows, aca8c32e32752a0d
+with files | first pages by payee desc: 48 rows, 108a28c1a8c89102
+without files, in a month | lines, all: 129 rows, dc294e4b4104b666
+without files, in a month | transactions, all: 101 rows, b63f301330eae63a
+without files, in a month | lines, reports: 102 rows, fb5179f9a983dd3c
+without files, in a month | transactions, reports: 84 rows, bc89f22cc6c2eea1
+without files, in a month | lines, plan: 110 rows, a8742f25753f312a
+without files, in a month | transactions, plan: 84 rows, 1aa7dfcaed915a85
+without files, in a month | totals, all: 101, 0 partly, CAD 189000 -465900 = -276900, USD 2900 -111000 = -108100
+without files, in a month | pages by date asc, all: 102 rows, 96def8d004630b20
+without files, in a month | pages by date desc, all: 102 rows, 082db2469dcab9b2
+without files, in a month | totals, review: 40, 4 partly, CAD 31450 -137350 = -105900, USD 2900 -52400 = -49500
+without files, in a month | pages by date asc, review: 41 rows, 41a6d69fde07cd6f
+without files, in a month | pages by date desc, review: 41 rows, 7612bab81cca44f3
+without files, in a month | first pages by date asc: 48 rows, f2aa558ef7e88356
+without files, in a month | first pages by date desc: 48 rows, 758283493b6d148d
+without files, in a month | first pages by amount asc: 48 rows, 68b6761a4b987831
+without files, in a month | first pages by amount desc: 48 rows, af0aef6b4b1261f3
+without files, in a month | first pages by payee asc: 48 rows, 2fa1d74a339d7060
+without files, in a month | first pages by payee desc: 48 rows, 4f0774d1126fe99e
+transfers | lines, all: 394 rows, ab8bd534da54ef05
+transfers | transactions, all: 368 rows, ca508f5cf2c447b2
+transfers | lines, reports: 339 rows, 21e3cfcd9fca6c85
+transfers | transactions, reports: 319 rows, 09e15dd63de63626
+transfers | lines, plan: 329 rows, d3e846ecc73e961c
+transfers | transactions, plan: 313 rows, 409612731ea00be1
+transfers | totals, all: 368, 135 partly, CAD 1467650 -1326650 = 141000, USD 88350 -156400 = -68050
+transfers | pages by date asc, all: 369 rows, fb784005ae8e22d0
+transfers | pages by date desc, all: 369 rows, 6abc2e7483d4d378
+transfers | totals, review: 121, 39 partly, CAD 426600 -286200 = 140400, USD 82750 -69100 = 13650
+transfers | pages by date asc, review: 122 rows, f19e38f4a5c71bb9
+transfers | pages by date desc, review: 122 rows, 0b80253b277ca0d1
+transfers | first pages by date asc: 48 rows, 35ff3c66b25c7234
+transfers | first pages by date desc: 48 rows, c28683e5ec13608d
+transfers | first pages by amount asc: 48 rows, 21c93626d6e25f77
+transfers | first pages by amount desc: 48 rows, a56973564cf58948
+transfers | first pages by payee asc: 48 rows, 6e1db17a07ac13d2
+transfers | first pages by payee desc: 48 rows, 6253025513b61408
+income and spending of a year | lines, all: 1279 rows, 9372affe70d3a45f
+income and spending of a year | transactions, all: 1091 rows, 6fe51eceb4504d60
+income and spending of a year | lines, reports: 1046 rows, 7a47a83376f2bf02
+income and spending of a year | transactions, reports: 894 rows, d3be61ef3e14ed4f
+income and spending of a year | lines, plan: 1053 rows, 1419b71589f51bc6
+income and spending of a year | transactions, plan: 905 rows, 6a7367f5e3c74e43
+income and spending of a year | totals, all: 1091, 49 partly, CAD 4086550 -4963450 = -876900, USD 979900 -956600 = 23300
+income and spending of a year | pages by date asc, all: 1094 rows, 5be8f4c853cac83e
+income and spending of a year | pages by date desc, all: 1094 rows, d6561b397e31817c
+income and spending of a year | totals, review: 458, 44 partly, CAD 1837950 -1913200 = -75250, USD 548300 -384800 = 163500
+income and spending of a year | pages by date asc, review: 459 rows, 0985e10d84527c49
+income and spending of a year | pages by date desc, review: 459 rows, 0f9df54f1a400b0b
+income and spending of a year | first pages by date asc: 48 rows, 0899b8429dbcc5a1
+income and spending of a year | first pages by date desc: 48 rows, bcfcb3a92b0cf05f
+income and spending of a year | first pages by amount asc: 48 rows, 51348cc0dae08d9f
+income and spending of a year | first pages by amount desc: 48 rows, 970c9975177b779e
+income and spending of a year | first pages by payee asc: 48 rows, a96e370f88493697
+income and spending of a year | first pages by payee desc: 48 rows, 5f341db8277214a7
+what counts as spending | lines, all: 3507 rows, 754391af47f8f7db
+what counts as spending | transactions, all: 2973 rows, e5b2f28c75959a9d
+what counts as spending | lines, reports: 3507 rows, 754391af47f8f7db
+what counts as spending | transactions, reports: 2973 rows, e5b2f28c75959a9d
+what counts as spending | lines, plan: 3590 rows, f436f53a80a3b0e8
+what counts as spending | transactions, plan: 3010 rows, 5932de59b9a82e19
+what counts as spending | totals, all: 2973, 98 partly, CAD 1060000 -14954700 = -13894700, USD 326750 -3035550 = -2708800
+what counts as spending | pages by date asc, all: 2979 rows, d18362bd198a4268
+what counts as spending | pages by date desc, all: 2979 rows, 3805a09a823bec46
+what counts as spending | totals, review: 1252, 86 partly, CAD 240500 -5897550 = -5657050, USD 104550 -1347600 = -1243050
+what counts as spending | pages by date asc, review: 1255 rows, 2c198c20262b29c4
+what counts as spending | pages by date desc, review: 1255 rows, bcece4205d180abb
+what counts as spending | first pages by date asc: 48 rows, 885b1ff628eb649a
+what counts as spending | first pages by date desc: 48 rows, c6c62798f92032b2
+what counts as spending | first pages by amount asc: 48 rows, 7efb8ff579725608
+what counts as spending | first pages by amount desc: 48 rows, 7e331712c55c9aba
+what counts as spending | first pages by payee asc: 48 rows, a0f28b68d165e02f
+what counts as spending | first pages by payee desc: 48 rows, 753611c3fd1309b9
+what counts as income in a year | lines, all: 110 rows, 51616fd4f3a20d9a
+what counts as income in a year | transactions, all: 108 rows, ffdfdaa5e6486c3e
+what counts as income in a year | lines, reports: 110 rows, 51616fd4f3a20d9a
+what counts as income in a year | transactions, reports: 108 rows, ffdfdaa5e6486c3e
+what counts as income in a year | lines, plan: 114 rows, 721f32f782e11d64
+what counts as income in a year | transactions, plan: 112 rows, 323817781dadac38
+what counts as income in a year | totals, all: 108, 21 partly, CAD 3323700 0 = 3323700, USD 824250 0 = 824250
+what counts as income in a year | pages by date asc, all: 109 rows, ba1d02be0f50db3b
+what counts as income in a year | pages by date desc, all: 109 rows, 465b5e6496173984
+what counts as income in a year | totals, review: 49, 11 partly, CAD 1509350 0 = 1509350, USD 479750 0 = 479750
+what counts as income in a year | pages by date asc, review: 50 rows, 2a0a1d8c2100b27a
+what counts as income in a year | pages by date desc, review: 50 rows, 43b73b5763c0c8f5
+what counts as income in a year | first pages by date asc: 48 rows, 3a0809f729af55bd
+what counts as income in a year | first pages by date desc: 48 rows, 1ff29129d54f76ff
+what counts as income in a year | first pages by amount asc: 48 rows, 71bc038d7d3e187e
+what counts as income in a year | first pages by amount desc: 48 rows, 2d93611cfde86023
+what counts as income in a year | first pages by payee asc: 48 rows, 88d24131b30ce2f9
+what counts as income in a year | first pages by payee desc: 48 rows, 8b35b577a121bf48
+left out of the reports | lines, all: 835 rows, fe6d9d0e62720b7b
+left out of the reports | transactions, all: 684 rows, e14dab1e0f966884
+left out of the reports | lines, reports: 0 rows, 4f53cda18c2baa0c
+left out of the reports | transactions, reports: 0 rows, 4f53cda18c2baa0c
+left out of the reports | lines, plan: 796 rows, dfad93d4908a14c7
+left out of the reports | transactions, plan: 654 rows, a629118fb29aa743
+left out of the reports | totals, all: 684, 28 partly, CAD 2405300 -3681000 = -1275700, USD 4200 -116250 = -112050
+left out of the reports | pages by date asc, all: 686 rows, adedc349b4391526
+left out of the reports | pages by date desc, all: 686 rows, 58adba65caeebcd8
+left out of the reports | totals, review: 290, 21 partly, CAD 1158000 -1423700 = -265700, USD 1850 -56250 = -54400
+left out of the reports | pages by date asc, review: 291 rows, 9fa3063065fe77cf
+left out of the reports | pages by date desc, review: 291 rows, 228b079d39f1ea3e
+left out of the reports | first pages by date asc: 48 rows, 98748d71544bcb98
+left out of the reports | first pages by date desc: 48 rows, e7ac2734998b0a27
+left out of the reports | first pages by amount asc: 48 rows, 150fbfcf18d8b8bb
+left out of the reports | first pages by amount desc: 48 rows, 0ebcda620d286309
+left out of the reports | first pages by payee asc: 48 rows, d0d27f507a8495b1
+left out of the reports | first pages by payee desc: 48 rows, b8fe27aa03d5a992
+in the reports, of an account | lines, all: 1303 rows, 915bb6efe00cf7c7
+in the reports, of an account | transactions, all: 1072 rows, 0bd258803e1d7d4c
+in the reports, of an account | lines, reports: 1303 rows, 915bb6efe00cf7c7
+in the reports, of an account | transactions, reports: 1072 rows, 0bd258803e1d7d4c
+in the reports, of an account | lines, plan: 1262 rows, 56b1336311dcf0ee
+in the reports, of an account | transactions, plan: 1045 rows, cc3ba729a35aeeec
+in the reports, of an account | totals, all: 1072, 8 partly, CAD 4855300 -5999700 = -1144400
+in the reports, of an account | pages by date asc, all: 1075 rows, d7b57e5b534e5898
+in the reports, of an account | pages by date desc, all: 1075 rows, edd2590da05cb87d
+in the reports, of an account | totals, review: 482, 34 partly, CAD 2764950 -2462650 = 302300
+in the reports, of an account | pages by date asc, review: 483 rows, f422371573c1bcd3
+in the reports, of an account | pages by date desc, review: 483 rows, 9aeb75d2b0ba8261
+in the reports, of an account | first pages by date asc: 48 rows, 91a894a3649e49ef
+in the reports, of an account | first pages by date desc: 48 rows, dfb754c1a3add253
+in the reports, of an account | first pages by amount asc: 48 rows, 9405b49f3f12100b
+in the reports, of an account | first pages by amount desc: 48 rows, 081bc39e707b6b02
+in the reports, of an account | first pages by payee asc: 48 rows, ee5c3768e02a03f3
+in the reports, of an account | first pages by payee desc: 48 rows, 1f5022497958c8ed
+105 ids | lines: 105 rows, d865e66d5c6e7add
+105 ids | transactions: 105 rows, 7ea2592f467341fc
+1 ids | lines: 1 rows, db125cb3aa8dd0e3
+1 ids | transactions: 1 rows, 77c99c6ec8981d21
+0 ids | lines: 0 rows, 4f53cda18c2baa0c
+0 ids | transactions: 0 rows, 4f53cda18c2baa0c
+recent: 1 rows, 5838a677a69cc66a
