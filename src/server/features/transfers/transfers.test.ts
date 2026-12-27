@@ -313,11 +313,20 @@ describe('taking back a link', () => {
     );
     expect(error).toEqual({
       code: 'link_gone',
-      message: 'That link is no longer there, so there is nothing to undo',
+      message: 'That link is no longer there, so it cannot be undone',
     });
     expect([await read(out), await read(into)]).toEqual(before);
     await call('POST', 'transfers/undo', again, 204);
     expect(pairs()).toEqual([]);
+  });
+
+  it('refuses an undo that does not say which link it is about', async () => {
+    const [out, into] = [add(everyday, -500, { categoryId: food }), add(savings, 500)];
+    const { transferId: _, ...undo } = await link(out, into);
+    const before = [await read(out), await read(into)];
+    await call('POST', 'transfers/undo', undo, 400);
+    expect([await read(out), await read(into)]).toEqual(before);
+    expect(pairs()).toEqual([{ out, in: into }]);
   });
 
   it('brings back a refusal, and leaves a category alone that was changed since', async () => {

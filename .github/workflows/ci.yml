@@ -31,6 +31,9 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - uses: ./.github/actions/setup
+      # The clock stands at noon of today's date when the tests begin, so that no date changes under them.
+      # The configs read it (`e2e/clock.ts`); see `OPENFIN_TEST_DATE` in docs/ARCHITECTURE.md.
+      - run: echo "OPENFIN_TEST_DATE=$(TZ=America/Toronto date +%F)" >> "$GITHUB_ENV"
       - run: pnpm test
 
   e2e:
@@ -45,6 +48,8 @@ jobs:
       - uses: actions/checkout@v7
       - uses: ./.github/actions/setup
       - run: pnpm exec playwright install --with-deps chromium
+      # As in the job above.
+      - run: echo "OPENFIN_TEST_DATE=$(TZ=America/Toronto date +%F)" >> "$GITHUB_ENV"
       - run: pnpm e2e --project=${{ matrix.project }} --shard=${{ matrix.shard }}/2
       - uses: actions/upload-artifact@v7
         if: failure()

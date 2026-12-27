@@ -158,7 +158,7 @@ export function undoLink(db: Db, { transferId, lines, isRejected }: TransferUndo
       .returning()
       .get();
     if (!gone) {
-      fail(409, 'That link is no longer there, so there is nothing to undo', { code: 'link_gone' });
+      fail(409, 'That link is no longer there, so it cannot be undone', { code: 'link_gone' });
     }
     if (isRejected)
       rejectPair(tx, { outLineId: gone.outTransactionId, inLineId: gone.inTransactionId });

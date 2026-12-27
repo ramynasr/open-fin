@@ -1,5 +1,5 @@
 import type { Page } from '@playwright/test';
-import { addDays, periodOf, today } from '../src/shared/dates';
+import { addDays, daysInRange, periodOf, today } from '../src/shared/dates';
 import type { Refund, RefundCredit, RefundList } from '../src/shared/refunds';
 import { expect, test } from './test';
 
@@ -88,7 +88,15 @@ test('a refund is entered, found again in the calendar, and linked by the owner'
   await page.getByRole('link', { name: 'Expected refunds' }).click();
   const list = page.getByRole('grid', { name: 'Expected refunds' });
   await expect(list).toContainText('Copper Parsnip Electronics');
-  await expect(list).toContainText('8 days late');
+  // Seeded as 8 days late, which is one more once midnight has passed.
+  const { refunds } = (await (
+    await page.request.get(`${freshApp.url}/api/refunds`)
+  ).json()) as RefundList;
+  const late = refunds.find(({ payeeName }) => payeeName === 'Copper Parsnip Electronics');
+  if (!late) throw new Error('The demo data has no refund that is late');
+  const daysLate = daysInRange({ from: late.expectedDate, to: today() }) - 1;
+  expect([8, 9]).toContain(daysLate);
+  await expect(list).toContainText(`${daysLate} days late`);
 
   await page.getByRole('button', { name: 'Add refund' }).click();
   const form = page.getByRole('dialog', { name: 'Add a refund' });

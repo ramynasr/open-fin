@@ -2,6 +2,7 @@ import type { Page } from '@playwright/test';
 import { closeDatabase, openDatabase } from '../src/db/client';
 import { addAccount, addPayee, addTransaction } from '../src/server/lib/testing';
 import { addressOf, appPages, settle, uploadStatement } from './pages';
+import { quiet } from './quiet';
 import { expect, test } from './test';
 
 const isPhone = (page: Page) => (page.viewportSize()?.width ?? 0) < 640;
@@ -109,7 +110,7 @@ test('panels and forms keep hidden amounts to themselves', async ({ page, freshA
   await page.request.patch(`${freshApp.url}/api/data/preferences`, { data: { hideAmounts: true } });
   const opened = async (what: string) => {
     await expect(page.getByRole('dialog')).toBeVisible();
-    await page.waitForLoadState('networkidle');
+    await quiet(page);
     expect(await amountsOn(page), what).toEqual([]);
   };
 

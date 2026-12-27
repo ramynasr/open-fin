@@ -1,7 +1,7 @@
-import { eq } from 'drizzle-orm';
+import { and, eq, isNull, lte, sql } from 'drizzle-orm';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Db } from '../../db/client.ts';
-import { attachments, transactions } from '../../db/schema/index.ts';
+import { accounts, attachments, transactions } from '../../db/schema/index.ts';
 import { saveAnchor, setOpeningBalance } from './anchors.ts';
 import {
   accountBalance,
@@ -29,6 +29,7 @@ import {
   addTransaction,
   createTestDb,
 } from './testing.ts';
+import { fillLedger } from './testing-ledger.ts';
 import { setParts, updateTransactions } from './transactions.ts';
 
 let db: Db;
@@ -248,6 +249,56 @@ describe('the day the records begin', () => {
     const shared = addAccount(db, { name: 'Shared', excludeFromReports: true }).id;
     spend(-1, { date: '2024-01-01', accountId: shared });
     expect([recordsBegin(db, 'plan'), recordsBegin(db)]).toEqual(['2024-01-01', '2023-01-01']);
+  });
+
+  it('is the least of all that count, in every scope and whatever is left out', () => {
+    const db = createTestDb();
+    fillLedger(db, 3000);
+    /** The way that reads everything. */
+    const plain = (scope: LedgerFilter['scope']) => {
+      const { excludeFromPlan, excludeFromReports } = accounts;
+      const isLeftOut = scope === 'plan' ? excludeFromPlan : excludeFromReports;
+      return db
+        .select({ day: sql<string | null>`min(${transactions.date})` })
+        .from(transactions)
+        .innerJoin(accounts, eq(accounts.id, transactions.accountId))
+        .where(
+          and(
+            isNull(transactions.parentId),
+            isNull(transactions.deletedAt),
+            scope === 'all' ? undefined : eq(isLeftOut, false),
+          ),
+        )
+        .get()?.day;
+    };
+    const scopes = ['all', 'reports', 'plan'] as const;
+    const days = () => scopes.map((scope) => recordsBegin(db, scope));
+
+    const all = db.select().from(accounts).all();
+    const seen = { apart: 0, none: 0 };
+    // The records are of 2023-01-01 to 2026-06-30.
+    for (const until of ['2022-12-31', '2023-01-02', '2024-07-01', '2026-06-20', '2026-06-30']) {
+      // Only the whole ones, so that the parts of a split stay behind.
+      const isGone = and(lte(transactions.date, until), isNull(transactions.parentId));
+      db.update(transactions).set({ deletedAt: '2026-07-01' }).where(isGone).run();
+      for (let round = 0; round < 2 ** all.length; round += 1) {
+        for (const [nth, { id }] of all.entries()) {
+          const excludeFromReports = Boolean(round & (1 << nth));
+          const excludeFromPlan = Boolean((round * 5) & (1 << nth));
+          const values = { excludeFromReports, excludeFromPlan };
+          db.update(accounts).set(values).where(eq(accounts.id, id)).run();
+        }
+        const found = days();
+        expect(found).toEqual(scopes.map(plain));
+        if (new Set(found).size === 3) seen.apart += 1;
+        if (found.includes(null)) seen.none += 1;
+      }
+    }
+    expect(days()).toEqual([null, null, null]);
+    expect(seen.apart).toBeGreaterThan(10);
+    expect(seen.none).toBeGreaterThan(64);
+    db.delete(transactions).run();
+    expect(days()).toEqual([null, null, null]);
   });
 });
 

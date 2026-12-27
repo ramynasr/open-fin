@@ -251,6 +251,33 @@ describe('a start of the server', () => {
     removeLeftovers(path);
     expect(leftovers()).toEqual([]);
   }, 30_000);
+
+  it('passes over work that cannot be looked at, and deletes the rest', async () => {
+    const { path, call, upload, backup, leftovers } = fileApp();
+    await upload(await backup());
+    const [underWay = ''] = leftovers();
+    // On both sides of the others by name. A folder cannot be locked.
+    const unreadable = ['job-', 'job-zzzzzzz'];
+    for (const name of unreadable) {
+      mkdirSync(join(`${path}.work`, name, 'lock'), { recursive: true });
+    }
+    mkdirSync(`${path}.replaced`);
+    linkSync(path, nameForReplaced(path));
+    cutOff(path);
+    const kept = [underWay, ...unreadable].sort();
+    expect((await startServer(path, leftovers)).sort()).toEqual(kept);
+
+    await call('DELETE', '/restore');
+    cutOff(path);
+    const spy = vi.spyOn(console, 'error').mockImplementation(() => {});
+    removeLeftovers(path);
+    const told = spy.mock.calls.map(([text]) => text).sort();
+    spy.mockRestore();
+    expect(told).toEqual(unreadable.map((name) => expect.stringContaining(`/${name} `)));
+    expect(leftovers().sort()).toEqual(unreadable);
+    // One that cannot be looked at may be the work of another copy, which may need this name.
+    expect(readdirSync(`${path}.replaced`)).toHaveLength(1);
+  }, 30_000);
 });
 
 describe('restoring', () => {
