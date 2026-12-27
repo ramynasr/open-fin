@@ -6,7 +6,7 @@ import type { RuleOffer } from '@/shared/rule-offer';
 import type { RuleConditions, RuleItem } from '@/shared/rules';
 import type { TransactionRow } from '@/shared/transactions';
 import { Toaster } from '@/web/components/ui/sonner';
-import { letMessagesGo, renderWithReference, testId } from '@/web/lib/testing';
+import { letMessagesGo, renderWithReference, testId, withRestore } from '@/web/lib/testing';
 import { openPage, press, refusal } from '../records/testing';
 import { partlyFound, testRow } from '../transactions/testing';
 import { offerRule } from './offer';
@@ -215,6 +215,17 @@ describe('the offer of a rule', () => {
     press('Always');
     await screen.findByText('Your rules do that already');
     expect(sent).toEqual([]);
+  });
+
+  it('adds nothing to the records that a restore brings before it is accepted', async () => {
+    await offer(testRow(100), [onText]);
+    await screen.findByText(like);
+    const server = await withRestore();
+    server.restore();
+    press('Always');
+    await screen.findByText(/^Other records were restored/);
+    expect(screen.queryByRole('button', { name: 'Try again' })).toBeNull();
+    expect(server.changed).toEqual([]);
   });
 
   it('can be tried again', async () => {

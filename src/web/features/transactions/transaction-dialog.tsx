@@ -31,6 +31,7 @@ import { Button } from '@/web/components/ui/button';
 import { Switch } from '@/web/components/ui/switch';
 import { Textarea } from '@/web/components/ui/textarea';
 import { ApiError } from '@/web/lib/api';
+import { recordsNow } from '@/web/lib/data-version';
 import { useDefaultCurrency } from '@/web/lib/preferences';
 import { useReference } from '@/web/lib/reference';
 import { today } from '@/web/lib/today';
@@ -305,6 +306,8 @@ export function TransactionDialog({
     const another = addsAnother.current;
     event.preventDefault();
     if (isBusy) return;
+    // Looking for the other sides can take until others are restored, for which this is not meant.
+    const records = recordsNow();
     const accounts = reference?.accounts ?? [];
     const pressed = JSON.stringify(getValues());
     const shown = shownLines(client, sidesOf(getValues()), accounts);
@@ -349,13 +352,16 @@ export function TransactionDialog({
         return;
       }
       if (Object.keys(json).length === 0) return onOpenChange(false);
-      save.mutate(json, {
-        onSuccess: () => {
-          if (!another) return onOpenChange(false);
-          toast.success('The transaction is added');
-          startAgain();
+      save.mutate(
+        { json, records },
+        {
+          onSuccess: () => {
+            if (!another) return onOpenChange(false);
+            toast.success('The transaction is added');
+            startAgain();
+          },
         },
-      });
+      );
     })(event);
   }
 

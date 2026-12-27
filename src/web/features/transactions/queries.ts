@@ -22,7 +22,8 @@ import {
   type TransactionRow,
   type TransactionUpdate,
 } from '@/shared/transactions';
-import { ApiError, api, send, sendForFile } from '@/web/lib/api';
+import { ApiError, api, isForReplaced, send, sendForFile } from '@/web/lib/api';
+import type { Records } from '@/web/lib/data-version';
 import { featureQuery, invalidate, invalidateExcept } from '@/web/lib/invalidation';
 import { today } from '@/web/lib/today';
 import { useOfferRule } from '../rules/offer';
@@ -131,6 +132,12 @@ function updateRows(client: QueryClient, update: (rows: TransactionRow[]) => Tra
   );
 }
 
+interface Save {
+  json: TransactionCreate | TransactionUpdate;
+  /** Those it is about, when something was looked up for it before. */
+  records?: Records;
+}
+
 /**
  * Adds a transaction, or changes the one with this id. `onError` also runs when the form has gone
  * meanwhile.
@@ -139,11 +146,11 @@ export function useSaveTransaction(id: string | undefined, onError: (error: Erro
   const client = useQueryClient();
   const offerRule = useOfferRule();
   return useMutation({
-    mutationFn: (json: TransactionCreate | TransactionUpdate) =>
+    mutationFn: ({ json, records }: Save) =>
       id
-        ? send(api.transactions[':id'].$patch({ param: { id }, json }))
-        : send(api.transactions.$post({ json: json as TransactionCreate })),
-    onSuccess: (saved, json) => {
+        ? send(api.transactions[':id'].$patch({ param: { id }, json }, records))
+        : send(api.transactions.$post({ json: json as TransactionCreate }, records)),
+    onSuccess: (saved, { json }) => {
       noteUnfinished(client);
       if (id) noteEdit(client, json);
       else noteOutdated(client, () => true);
@@ -311,7 +318,7 @@ export const undoTime = 10_000;
 
 /**
  * Undoes a deletion or a change. `restore` gives what the owner should know about it, if anything.
- * When it fails it can be tried again, without a way through the bin.
+ * When it fails it can be tried again, without a way through the bin, unless other records are there.
  */
 async function undo(client: QueryClient, restore: () => Promise<string | false | undefined>) {
   try {
@@ -320,7 +327,9 @@ async function undo(client: QueryClient, restore: () => Promise<string | false |
   } catch (error) {
     toast.error((error as Error).message, {
       duration: undoTime,
-      action: { label: 'Try again', onClick: () => void undo(client, restore) },
+      action: isForReplaced(error)
+        ? undefined
+        : { label: 'Try again', onClick: () => void undo(client, restore) },
     });
   }
   await refresh(client);

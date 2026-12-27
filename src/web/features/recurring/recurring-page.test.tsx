@@ -6,7 +6,7 @@ import { addDays, today } from '@/shared/dates';
 import type { DetectedSeries, Occurrence, RecurringList, Series } from '@/shared/recurring';
 import { App } from '@/web/app';
 import { formatDate } from '@/web/lib/date-text';
-import { browserAhead, letMessagesGo, testId, testReference } from '@/web/lib/testing';
+import { browserAhead, letMessagesGo, testId, testReference, withRestore } from '@/web/lib/testing';
 import { createAppRouter } from '@/web/router';
 import { refusal, type SentRequest, stubServer } from '../accounts/testing';
 import { testRow } from '../transactions/testing';
@@ -199,6 +199,28 @@ describe('one date', () => {
     await press('Mark Rent as paid, May 2, 2026');
     const dialog = await screen.findByRole('dialog', { name: 'Mark Rent as paid' });
     expect(within(dialog).getByLabelText<HTMLInputElement>('Date').value).toBe('2026-04-30');
+  });
+
+  it('deletes nothing in the records that a restore brings while it is undone', async () => {
+    const [late] = everyOccurrence();
+    const linked = { transferId: testId(900), lines: [], isRejected: false };
+    const undo = { addedIds: [testId(302)], linked };
+    let restore = () => {};
+    const { changes } = open('/recurring', {}, ({ path }) => {
+      if (path.endsWith('/pay')) return { ...late, status: 'paid', transaction: null, undo };
+      if (path === '/api/transfers/undo') restore();
+      return null;
+    });
+    await ready();
+    const server = await withRestore();
+    restore = server.restore;
+    await press('Mark Rent as paid, Mar 6, 2026');
+    const dialog = await screen.findByRole('dialog', { name: 'Mark Rent as paid' });
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Mark as paid' }));
+    await press('Undo');
+    await screen.findByText(/^Other records were restored/);
+    expect(changes().map(({ path }) => path.split('/').at(-1))).toEqual(['pay', 'undo']);
+    expect(server.changed).toEqual([]);
   });
 
   it('is marked as paid on the day it was due, and that can be undone', async () => {

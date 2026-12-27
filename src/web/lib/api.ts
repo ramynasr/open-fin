@@ -3,6 +3,7 @@ import { type ClientResponse, hc } from 'hono/client';
 import type { SuccessStatusCode } from 'hono/utils/http-status';
 import { z } from 'zod';
 import type { AppType } from '@/server/app';
+import { dataReplaced } from '@/shared/data';
 import { fetchData, mayBeOld } from './data-version';
 
 /** Typed client for every endpoint. Send requests with `send(api.health.$get())`. */
@@ -28,6 +29,10 @@ export class ApiError extends Error {
     this.details = details;
   }
 }
+
+/** Whether it was meant for records that others took the place of, so that it must not be sent again. */
+export const isForReplaced = (error: unknown): boolean =>
+  error instanceof ApiError && error.code === dataReplaced.code;
 
 // biome-ignore lint/suspicious/noExplicitAny: stands for the answer of any endpoint
 type AnyResponse = ClientResponse<any, any, any>;

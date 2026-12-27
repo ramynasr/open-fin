@@ -2,7 +2,7 @@ import { cleanup, fireEvent, screen, waitFor } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
 import { type Attachment, maxAttachmentBytes } from '@/shared/attachments';
 import { Toaster } from '@/web/components/ui/sonner';
-import { renderWithReference, testId } from '@/web/lib/testing';
+import { renderWithReference, testId, withRestore } from '@/web/lib/testing';
 import { AttachmentsField } from './attachments-field';
 
 afterEach(() => {
@@ -86,4 +86,19 @@ it('deletes a file only after asking, and leaves the focus on the page', async (
   await waitFor(() =>
     expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Attach files…' })),
   );
+});
+
+it('attaches no file to the records that a restore brings in the meantime', async () => {
+  let restore = () => {};
+  open([], (name) => {
+    if (name === 'b.png') restore();
+    return null;
+  });
+  const server = await withRestore();
+  restore = server.restore;
+  choose(...['a.png', 'b.png', 'c.png', 'd.png'].map((name) => new File(['x'], name)));
+  const refused = (await screen.findByRole('alert')).textContent;
+  expect(server.changed).toEqual([]);
+  // The second went to the records of before, which are gone.
+  expect(refused).toMatch(/^b\.png: Other records.*c\.png: Other records.*d\.png: Other records/);
 });

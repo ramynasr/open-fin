@@ -3,6 +3,7 @@ import { toast } from 'sonner';
 import type { Feature } from '@/shared/features';
 import type { KindUpdate } from '@/shared/notifications';
 import { ApiError, api, send } from '@/web/lib/api';
+import { recordsNow } from '@/web/lib/data-version';
 import { featureQuery, invalidate } from '@/web/lib/invalidation';
 import { useOnePress } from '@/web/lib/use-one-press';
 
@@ -81,7 +82,8 @@ export const useMarkAllRead = () =>
   useChange(async (seen: string[]) => {
     const [newest] = seen;
     if (newest === undefined) return;
-    const mark = (upTo: string) => send(api.notifications.read.$post({ json: { upTo } }));
+    const records = recordsNow();
+    const mark = (upTo: string) => send(api.notifications.read.$post({ json: { upTo } }, records));
     try {
       await mark(newest);
     } catch (error) {

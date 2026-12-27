@@ -6,13 +6,16 @@ import {
 } from '@tanstack/react-query';
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import type { ReactNode } from 'react';
-import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import { changesHeader } from '@/shared/data';
+import { toast } from 'sonner';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { changesHeader, dataVersionHeader } from '@/shared/data';
 import { todayHeader } from '@/shared/dates';
+import { Toaster } from '@/web/components/ui/sonner';
 import { accessQuery } from '@/web/features/access/api';
 import { replacedQuery } from '@/web/features/data/queries';
 import { api, createQueryClient, send } from './api';
-import { fetchData, useReplacements } from './data-version';
+import { fetchData, recordsNow, useReplacements } from './data-version';
+import { letMessagesGo } from './testing';
 import { learnToday } from './today';
 
 /** A server whose records are at `state`, and what it was asked for. */
@@ -22,6 +25,12 @@ const server = {
   asked: [] as string[],
   /** What the records in an answer wait for, once its headers are on their way. */
   body: Promise.resolve(),
+  /** Which set of records it has. A server that does not say so refuses nothing. */
+  records: null as string | null,
+  /** What an answer waits for that is about to be sent. */
+  gate: Promise.resolve(),
+  /** For which records each change was meant. */
+  meant: [] as (string | null)[],
 };
 let run = 0;
 
@@ -33,9 +42,22 @@ beforeEach(() => {
     day: '2026-04-30',
     asked: [],
     body: Promise.resolve(),
+    records: null,
+    gate: Promise.resolve(),
+    meant: [],
   });
   vi.stubGlobal('fetch', async (input: string, init?: RequestInit) => {
     const { pathname } = new URL(input, 'http://localhost');
+    const { records, gate } = server;
+    const ownRecords: Record<string, string> = records ? { [dataVersionHeader]: records } : {};
+    if (init?.method === 'POST') {
+      const meant = new Headers(init.headers).get(dataVersionHeader);
+      server.meant.push(meant);
+      if (records && meant && meant !== records) {
+        const error = { code: 'data_replaced', message: 'Refused by the server' };
+        return Response.json({ error }, { status: 409, headers: ownRecords });
+      }
+    }
     let said = server.state;
     if (init?.method === 'POST') {
       server.state += '+';
@@ -46,10 +68,12 @@ beforeEach(() => {
       'content-type': 'application/json',
       [changesHeader]: said,
       [todayHeader]: server.day,
+      ...ownRecords,
     };
     const { state, body } = server;
     // An answer is never there at once.
     await new Promise((resolve) => setTimeout(resolve));
+    await gate;
     const later = new ReadableStream<Uint8Array>({
       async start(controller) {
         await body;
@@ -66,6 +90,8 @@ afterEach(() => {
   vi.useRealTimers();
   vi.unstubAllGlobals();
 });
+
+letMessagesGo();
 
 const shown = () => server.asked.filter((path) => path === '/api/health').length;
 
@@ -297,4 +323,108 @@ it('asks each time for what is not one of the records', async () => {
     '/api/access/session',
     '/api/data/replaced',
   ]);
+});
+
+describe('when other records take the place of those shown', () => {
+  /** A page that shows the records `one`, beside the messages. */
+  async function openOne() {
+    server.records = `${run}.one`;
+    // Those of the test before are still known.
+    await fetchData('/api/health');
+    const { client } = await open(
+      <>
+        <Page />
+        <Toaster />
+      </>,
+    );
+    server.meant = [];
+    return client;
+  }
+  async function replace() {
+    server.records = `${run}.two`;
+    await comeBack();
+    await screen.findByText(/were just restored/);
+  }
+  const post = (init?: RequestInit) => fetchData('/api/tags', { method: 'POST', ...init });
+
+  it('sends the rest of an operation for the records it began with', async () => {
+    await openOne();
+    const records = recordsNow();
+    expect((await post(records)).ok).toBe(true);
+    await replace();
+    expect((await post(records)).status).toBe(409);
+    expect((await post()).ok, 'what begins now is meant for those that are there').toBe(true);
+    expect(server.meant).toEqual([`${run}.one`, `${run}.one`, `${run}.two`]);
+  });
+
+  it('takes an answer from the records of before for a refusal', async () => {
+    await openOne();
+    const gate = Promise.withResolvers<void>();
+    server.gate = gate.promise;
+    const [change, look] = [post(), fetchData('/api/health')];
+    server.gate = Promise.resolve();
+    await replace();
+    gate.resolve();
+    for (const late of await Promise.all([change, look])) {
+      expect(late.status).toBe(409);
+      expect(await late.json()).toMatchObject({ error: { code: 'data_replaced' } });
+    }
+  });
+
+  it('does not let an operation go on that looks something up in the new ones', async () => {
+    await openOne();
+    const records = recordsNow();
+    server.records = `${run}.two`;
+    await act(async () => {
+      expect((await fetchData('/api/health', records)).status).toBe(409);
+    });
+  });
+
+  it('takes the answer that brings them', async () => {
+    await openOne();
+    const gate = Promise.withResolvers<void>();
+    server.gate = gate.promise;
+    // Nothing is refused that was asked before, and answered by the new ones.
+    server.records = `${run}.two`;
+    const first = fetchData('/api/health');
+    await act(async () => {
+      gate.resolve();
+      expect((await first).ok).toBe(true);
+    });
+    expect(await screen.findByText(/were just restored/)).toBeTruthy();
+  });
+
+  it('sends no change that still waits for one before it', async () => {
+    const client = await openOne();
+    const change = () => {
+      const scope = { id: 'edits' };
+      const mutationFn = () => post().then(() => {});
+      void client.getMutationCache().build(client, { scope, mutationFn }).execute(undefined);
+    };
+    await act(async () => {
+      change();
+      change();
+      // The first is answered by the new ones.
+      server.records = `${run}.two`;
+    });
+    await screen.findByText(/were just restored/);
+    await act(() => new Promise((resolve) => setTimeout(resolve, 20)));
+    expect(server.meant).toEqual([`${run}.one`]);
+  });
+
+  it('removes the messages with a button, and leaves the others', async () => {
+    await openOne();
+    const onClick = vi.fn();
+    act(() => {
+      toast('Rent is deleted', { action: { label: 'Undo', onClick } });
+      toast('Pay is not saved');
+    });
+    const undo = await screen.findByRole('button', { name: 'Undo' });
+    await replace();
+    await waitFor(() => expect(screen.queryByRole('button', { name: 'Undo' })).toBeNull());
+    fireEvent.click(undo);
+    expect(onClick).not.toHaveBeenCalled();
+    await waitFor(() => expect(screen.queryByText('Rent is deleted')).toBeNull());
+    expect(screen.getByText('Pay is not saved')).toBeTruthy();
+  });
 });

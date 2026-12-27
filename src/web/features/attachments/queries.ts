@@ -2,7 +2,7 @@ import { useMutation, useQueryClient } from '@tanstack/react-query';
 import type { ClientResponse } from 'hono/client';
 import { type Attachment, attachmentUploadType, maxAttachmentBytes } from '@/shared/attachments';
 import { ApiError, api, send } from '@/web/lib/api';
-import { fetchData } from '@/web/lib/data-version';
+import { fetchData, type Records, recordsNow } from '@/web/lib/data-version';
 import { featureQuery, invalidate } from '@/web/lib/invalidation';
 
 export const attachmentsQuery = (transactionId: string) =>
@@ -12,7 +12,7 @@ export const attachmentsQuery = (transactionId: string) =>
     queryFn: () => send(api.attachments.$get({ query: { transaction: transactionId } })),
   });
 
-function upload(transactionId: string, file: File): Promise<Attachment> {
+function upload(transactionId: string, file: File, { headers }: Records): Promise<Attachment> {
   // The server would refuse it too, but only after all of it was sent.
   if (file.size > maxAttachmentBytes) {
     throw new ApiError(413, 'too_large', 'This file is too large. Files can have 20 MB.');
@@ -21,7 +21,7 @@ function upload(transactionId: string, file: File): Promise<Attachment> {
   // The typed client only sends JSON and forms.
   const request = fetchData(`/api/attachments?${query}`, {
     method: 'POST',
-    headers: { 'content-type': attachmentUploadType },
+    headers: { ...headers, 'content-type': attachmentUploadType },
     body: file,
   });
   return send(request as Promise<ClientResponse<Attachment, 201, 'json'>>);
@@ -32,10 +32,11 @@ export function useAttach(transactionId: string, onRefused: (refused: string[]) 
   const client = useQueryClient();
   return useMutation({
     async mutationFn(files: File[]) {
+      const records = recordsNow();
       const refused: string[] = [];
       for (const file of files) {
         try {
-          await upload(transactionId, file);
+          await upload(transactionId, file, records);
         } catch (error) {
           refused.push(`${file.name}: ${(error as Error).message}`);
         }

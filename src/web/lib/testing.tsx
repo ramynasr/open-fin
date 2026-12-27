@@ -2,8 +2,10 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { fireEvent, render } from '@testing-library/react';
 import { type ReactNode, useState } from 'react';
 import { afterAll, onTestFinished, vi } from 'vitest';
+import { dataVersionHeader } from '@/shared/data';
 import type { LedgerLine } from '@/shared/ledger';
 import type { AccountRef, CategoryRef, Reference } from '@/shared/reference';
+import { fetchData } from './data-version';
 import { referenceQueryOptions } from './reference';
 import { learnToday } from './today';
 
@@ -43,6 +45,47 @@ export function browserAhead() {
  */
 export const letMessagesGo = () =>
   afterAll(() => new Promise((resolve) => setTimeout(resolve, 300)));
+
+let sets = 0;
+/**
+ * Has the stubbed server refuse a change that is meant for other records than it has, as the real one
+ * does. Call it once the page is there. `restore` puts others in place, and `changed` has what was
+ * changed in those.
+ */
+export async function withRestore() {
+  const answer = fetch;
+  sets += 1;
+  let records = `records ${sets}`;
+  let isRestored = false;
+  const changed: string[] = [];
+  vi.stubGlobal('fetch', async (input: string, init: RequestInit = {}) => {
+    const { method = 'GET' } = init;
+    const { pathname } = new URL(input, 'http://localhost');
+    const meant = new Headers(init.headers).get(dataVersionHeader);
+    const say = (response: Response) => {
+      response.headers.set(dataVersionHeader, records);
+      return response;
+    };
+    if (pathname === '/api/health') return say(Response.json({}));
+    if (method !== 'GET') {
+      if (meant && meant !== records) {
+        const error = { code: 'data_replaced', message: 'Other records were restored' };
+        return say(Response.json({ error }, { status: 409 }));
+      }
+      if (isRestored) changed.push(`${method} ${pathname}`);
+    }
+    return say(await answer(input, init));
+  });
+  // So that the page knows which it shows.
+  await fetchData('/api/health');
+  return {
+    changed,
+    restore() {
+      isRestored = true;
+      records = `${records}, restored`;
+    },
+  };
+}
 
 /** An id that is easy to recognise when a test fails. */
 export const testId = (number: number) =>

@@ -12,7 +12,7 @@ import type {
 import { App } from '@/web/app';
 import { PrivacyProvider } from '@/web/components/money';
 import { invalidate } from '@/web/lib/invalidation';
-import { testId } from '@/web/lib/testing';
+import { testId, withRestore } from '@/web/lib/testing';
 import { createAppRouter } from '@/web/router';
 import { openPage as openAnyPage, press, refusal, serveLongList } from '../records/testing';
 import { noticesQuery, unreadQuery } from './queries';
@@ -202,6 +202,22 @@ describe('the list of notifications', () => {
     expect(await screen.findByText('Not now')).toBeTruthy();
     expect(changes).toHaveLength(2);
     expect(screen.getByText('1 unread')).toBeTruthy();
+  });
+
+  it('marks nothing in the records that a restore brings meanwhile', async () => {
+    const { answer, items } = serve([notice(3), notice(2)]);
+    let restore = () => {};
+    openPage('/notifications', (request) => {
+      if (request.method === 'POST') restore();
+      return answer(request);
+    });
+    await link(3);
+    const server = await withRestore();
+    restore = server.restore;
+    items.shift();
+    press('Mark all as read');
+    await screen.findByText(/^Other records were restored/);
+    expect(server.changed).toEqual([]);
   });
 
   it('follows no link that leads out of the app', async () => {

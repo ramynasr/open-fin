@@ -19,6 +19,7 @@ import type {
   SeriesUpdate,
 } from '@/shared/recurring';
 import { api, send } from '@/web/lib/api';
+import { recordsNow } from '@/web/lib/data-version';
 import { featureQuery, invalidate } from '@/web/lib/invalidation';
 import { useIsHere } from '@/web/lib/use-is-here';
 
@@ -152,9 +153,11 @@ export function usePay({ id, name }: Occurrence) {
     mutationFn: (json: OccurrencePayment) => send(one.pay.$post({ param: { id }, json })),
     onSuccess({ transaction, undo: { addedIds, linked } }) {
       offerUndo(client, `${name} is marked as paid`, async () => {
-        if (linked) await send(api.transfers.undo.$post({ json: linked }));
+        const records = recordsNow();
+        if (linked) await send(api.transfers.undo.$post({ json: linked }, records));
         const ids = [...(transaction ? [transaction.id] : []), ...addedIds];
-        await send(api.transactions.bulk.delete.$post({ json: { target: { kind: 'rows', ids } } }));
+        const json = { target: { kind: 'rows' as const, ids } };
+        await send(api.transactions.bulk.delete.$post({ json }, records));
       });
       void refresh(client);
     },

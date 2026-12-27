@@ -3,6 +3,12 @@ import { currencySchema, defaultCurrency } from './money.ts';
 
 /** On every answer, and on every change a page sends: which set of records it is about. */
 export const dataVersionHeader = 'Open-Fin-Data';
+/** What a change is refused with that is meant for the records from before a restore. */
+export const dataReplaced = {
+  status: 409,
+  code: 'data_replaced',
+  message: 'Other records were restored since this page was opened. Nothing was changed.',
+} as const;
 
 /**
  * On every answer but those that need no sign-in: up to which change of the records it is, as a word
