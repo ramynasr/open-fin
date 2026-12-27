@@ -61,6 +61,8 @@ export interface Handover {
    * ids, and so gives those to no other row.
    */
   known: { rows: number; live: number };
+  /** The ids of rows that come in as other transactions, because the owner said so; see posted.ts. */
+  asAnother: string[];
   /** What the answer says of pending transactions that are here already. */
   seen: Seen[];
   parsed: {
@@ -235,6 +237,7 @@ export function nextHandover(db: Db, connectionId: string): Handover | null {
       // One run asks one host only.
       idSource,
       known: { rows: known.length, live: known.filter(({ isLive }) => isLive).length },
+      asAnother: ready.flatMap(({ asAnother = [] }) => asAnother),
       seen: ready.flatMap(({ link, seen, host }) =>
         seen && host === connection.name ? [{ linkId: link.id, ...seen }] : [],
       ),

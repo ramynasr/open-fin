@@ -150,7 +150,8 @@ function remove(db: Db, connectionId: string, ids: string[]): string[] {
   const forgotten = db.delete(known).where(isTheirs).returning({ id: known.externalId }).all();
   const isForgotten = new Set(forgotten.map(({ id }) => id));
   // Nor is it known to a sync, which would leave it out as long as it is pending as before.
-  changeState(db, connectionId, ({ handedOver }) => ({
+  changeState(db, connectionId, ({ handedOver, posted }) => ({
+    posted: Object.fromEntries(Object.entries(posted).filter(([id]) => !ids.includes(id))),
     handedOver: Object.fromEntries(
       Object.entries(handedOver).map(([linkId, rows]) => [
         linkId,
@@ -170,7 +171,7 @@ function remove(db: Db, connectionId: string, ids: string[]): string[] {
 export function noteVanished(db: Db, connectionId: string, seen: Seen[], day: string) {
   return inOneStep(db, (tx) => {
     const connection = findConnection(tx, connectionId);
-    const { missing: before } = stateOf(connection);
+    const { missing: before, posted } = stateOf(connection);
     const missing = { ...before };
     const gone: Transaction[] = [];
     let asked = 0;
@@ -184,7 +185,9 @@ export function noteVanished(db: Db, connectionId: string, seen: Seen[], day: st
       );
       for (const { row, ids } of pending) {
         const known = missing[row.id];
-        if (ids.some((id) => there.has(id))) delete missing[row.id];
+        // The owner is asked about a row that the bank has for it, under another id.
+        const held = posted[row.id]?.row.externalId;
+        if ((held && there.has(held)) || ids.some((id) => there.has(id))) delete missing[row.id];
         else if (!known) missing[row.id] = { linkId, since: day, is: 'missing' };
         else if (known.is === 'missing' && day > known.since) {
           // An earlier host may have had it of an account that nothing leads to any more.

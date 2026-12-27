@@ -184,12 +184,16 @@ export const useSettleVanished = (id: string) =>
     { remove: 'Transaction removed', keep: 'Transaction kept' },
   );
 
+const settlePosted = (id: string) => (json: PostedUpdate) =>
+  send(api.sync.links[':id'].posted.$post({ param: { id }, json }));
+
 /** Says what becomes of one that posted after it was deleted. */
 export const useSettlePosted = (id: string) =>
-  useSettle(
-    (json: PostedUpdate) => send(api.sync.links[':id'].posted.$post({ param: { id }, json })),
-    { add: 'Transaction added', leave: 'It stays deleted' },
-  );
+  useSettle(settlePosted(id), { add: 'Transaction added', leave: 'It stays deleted' });
+
+/** Says what becomes of a row for a transaction that is in another currency now. */
+export const useSettleOtherCurrency = (id: string) =>
+  useSettle(settlePosted(id), { add: 'Transaction added', leave: 'Left out' });
 
 export function useUpdateLink(id: string) {
   const client = useQueryClient();

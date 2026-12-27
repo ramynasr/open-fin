@@ -167,7 +167,7 @@ function viewLink(db: Db, link: Link, connection: Connection): SyncLink {
     invertAmounts: invertsAmounts(connection, id, connection.name) ?? null,
     importedOtherwise: readOtherwise(db, connection, id),
     undoneImports: readUndone(db, connection, link),
-    posted: readPosted(db, connection, id),
+    ...readPosted(db, connection, id),
   };
 }
 
