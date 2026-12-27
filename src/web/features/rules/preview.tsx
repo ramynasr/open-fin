@@ -10,6 +10,7 @@ import {
 import { Money } from '@/web/components/money';
 import { ErrorState, LoadingState } from '@/web/components/states';
 import { formatDate } from '@/web/lib/date-text';
+import { categoryText } from '../reports/lines-panel';
 import { type Lookup, useLookup } from '../transactions/lookup';
 import { countTransactions, previewQuery, rulesQuery, slowRule } from './queries';
 import { Toggle } from './toggle';
@@ -185,9 +186,12 @@ function Sample({
   const { tags = {}, ...fields } = by;
   const deciders = [...new Set([...Object.values(fields), ...Object.values(tags)])];
   const names = nameOf ? deciders.flatMap((id) => nameOf(id) ?? []) : [];
-  const before = lookup.categories.get(sample.categoryId ?? '')?.name ?? 'Uncategorised';
+  const categoryNames = new Map(
+    Array.from(lookup.categories.values(), ({ id, name }) => [id, name]),
+  );
+  const before = categoryText(categoryNames, sample.categoryId);
   const texts = describeActions(changes, lookup).map((text) =>
-    text.startsWith('Category: ') && changes.categoryId
+    before && text.startsWith('Category: ') && changes.categoryId
       ? `Category: ${before} → ${text.slice('Category: '.length)}`
       : text,
   );

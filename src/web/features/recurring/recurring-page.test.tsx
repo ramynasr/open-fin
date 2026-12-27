@@ -624,6 +624,17 @@ describe('one series', () => {
     ]);
   });
 
+  it.each([
+    { of: 'one with a name', categoryId: testId(11), text: 'Groceries' },
+    { of: 'none', categoryId: null, text: 'Uncategorised' },
+    { of: 'one whose name is not known', categoryId: testId(19), text: '' },
+  ])('shows its category: $of', async ({ categoryId, text }) => {
+    open(path, { series: [testSeries(200, { categoryId })] });
+    await ready();
+    const shown = () => screen.getByText('Category').nextElementSibling?.textContent;
+    await waitFor(() => expect(shown()).toBe(text));
+  });
+
   it('says that nothing is due because its account is closed', async () => {
     const closed = testSeries(200, { problem: 'account_closed', overdueCount: 1, yearly: 0 });
     const [late] = everyOccurrence();
