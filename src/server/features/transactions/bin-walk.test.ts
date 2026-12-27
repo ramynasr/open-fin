@@ -2,6 +2,7 @@ import { expect, it } from 'vitest';
 import { transactions } from '../../../db/schema/index.ts';
 import { randomFor } from '../../../db/seed/index.ts';
 import type { UndoPlan } from '../../../shared/imports.ts';
+import { quick } from '../../lib/test-mode.ts';
 import { addAccount, requester, testApp } from '../../lib/testing.ts';
 import { importCalls, statement } from '../imports/testing.ts';
 
@@ -288,12 +289,14 @@ it('brings back nothing that is gone for good, and has nothing twice, in any ord
   timeout: 120_000,
 }, async () => {
   const steps: string[] = [];
-  for (let index = 0; index < 16; index++) {
+  const histories = quick ? openings.length : 16;
+  for (let index = 0; index < histories; index++) {
     steps.push(...(await walk(`bin-${index}`, openings[index % openings.length] ?? [])));
   }
   // Otherwise the walks would show nothing.
   for (const step of ['purge', 'undo', 'keep', 'restore', 'move', 'export', 'own']) {
     const count = steps.filter((one) => one.startsWith(step)).length;
-    expect(count, step).toBeGreaterThan(step === 'keep' ? 3 : 8);
+    const minimum = step === 'keep' ? 3 : 8;
+    expect(count, step).toBeGreaterThan(quick ? 0 : minimum);
   }
 });

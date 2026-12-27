@@ -2,6 +2,7 @@ import { afterEach, expect, it, vi } from 'vitest';
 import { addDays } from '../../../shared/dates.ts';
 import { occurrencesBetween, type Schedule } from '../../../shared/recurrence.ts';
 import type { Occurrence, Series } from '../../../shared/recurring.ts';
+import { quick, seeds } from '../../lib/test-mode.ts';
 import { addAccount, requester, testApp } from '../../lib/testing.ts';
 import { daysApart } from './matching.ts';
 import { keepUp } from './series.ts';
@@ -82,83 +83,80 @@ async function world(schedule: Schedule, startDate: string) {
   };
 }
 
-it.each(Array.from({ length: walks }, (_, walk) => walk))(
-  'repeats as if open: %i',
-  async (walk) => {
-    const random = randomFrom(walk);
-    const pick = <T>(items: readonly T[]) => items[random(items.length)] as T;
-    vi.useFakeTimers({ toFake: ['Date'] });
-    let today = pick(['2026-03-10', '2027-01-31', '2028-02-20', '2026-12-25']);
+it.each(seeds(walks))('repeats as if open: %i', async (walk) => {
+  const random = randomFrom(walk);
+  const pick = <T>(items: readonly T[]) => items[random(items.length)] as T;
+  vi.useFakeTimers({ toFake: ['Date'] });
+  let today = pick(['2026-03-10', '2027-01-31', '2028-02-20', '2026-12-25']);
+  goTo(today);
+  const first = [pick(repeating), addDays(today, random(60) - 40)] as const;
+  const closed = await world(...first);
+  const model = await world(...first);
+  const both = [closed, model];
+  const log = [`${today} create ${JSON.stringify(first)}`];
+  const go = (days: number) => {
+    today = addDays(today, days);
     goTo(today);
-    const first = [pick(repeating), addDays(today, random(60) - 40)] as const;
-    const closed = await world(...first);
-    const model = await world(...first);
-    const both = [closed, model];
-    const log = [`${today} create ${JSON.stringify(first)}`];
-    const go = (days: number) => {
-      today = addDays(today, days);
-      goTo(today);
-      for (const { db } of both) keepUp(db, today);
-    };
+    for (const { db } of both) keepUp(db, today);
+  };
 
-    for (let round = 0; round < rounds; round++) {
-      // Something of its own, while the account is open.
-      const own = (await closed.read()).filter(({ status }) => status === 'open').slice(0, 9);
-      const { scheduledDate = '' } = pick(own) ?? {};
-      const [path, change] = pick([
-        ['/pay', { date: today, amount: -1000 }],
-        ['/dismiss', undefined],
-        ['', { notes: 'x' }],
-        ['', { amount: -500 }],
-      ] as const);
-      for (const each of both) await each.act(scheduledDate, path, change);
-      log.push(`${today} ${path || JSON.stringify(change)} ${scheduledDate}`);
+  for (let round = 0; round < rounds; round++) {
+    // Something of its own, while the account is open.
+    const own = (await closed.read()).filter(({ status }) => status === 'open').slice(0, 9);
+    const { scheduledDate = '' } = pick(own) ?? {};
+    const [path, change] = pick([
+      ['/pay', { date: today, amount: -1000 }],
+      ['/dismiss', undefined],
+      ['', { notes: 'x' }],
+      ['', { amount: -500 }],
+    ] as const);
+    for (const each of both) await each.act(scheduledDate, path, change);
+    log.push(`${today} ${path || JSON.stringify(change)} ${scheduledDate}`);
 
-      // Mostly just before something falls due, and on again soon after it.
-      const next = (await closed.read()).find(
-        (each) => each.dueDate > today && each.status === 'open',
-      );
-      const ahead = daysApart(next?.dueDate ?? today, today);
-      go(random(4) ? Math.max(0, ahead - random(3)) : random(20));
-      for (const each of both) await each.setClosed(true);
-      log.push(`${today} close`);
-      go(random(4) ? 1 + random(6) : random(50));
+    // Mostly just before something falls due, and on again soon after it.
+    const next = (await closed.read()).find(
+      (each) => each.dueDate > today && each.status === 'open',
+    );
+    const ahead = daysApart(next?.dueDate ?? today, today);
+    go(random(4) ? Math.max(0, ahead - random(3)) : random(20));
+    for (const each of both) await each.setClosed(true);
+    log.push(`${today} close`);
+    go(random(4) ? 1 + random(6) : random(50));
 
-      const changes = [
-        { schedule: pick(repeating) },
-        { startDate: addDays(today, random(60) - 30) },
-        { amount: -1000 * (2 + random(9)) },
-      ]
-        .filter(() => random(4))
-        .sort(() => random(3) - 1);
-      const isMove = random(2) === 1;
-      const place = random(2) ? changes.length : random(changes.length + 1);
-      const isTogether = isMove && random(2) === 1;
-      log.push(`${today} ${isMove ? 'move' : 'reopen'} at ${place} of ${JSON.stringify(changes)}`);
-      log.push(isTogether ? 'in one save' : 'one by one');
-      if (isTogether) {
-        const all = Object.assign({}, ...changes);
-        await closed.edit({ ...all, accountId: closed.other() });
-        await model.edit({ accountId: model.other() });
-        if (changes.length > 0) await model.edit(all);
-      } else {
-        const open = (each: typeof closed) =>
-          isMove ? each.edit({ accountId: each.other() }) : each.setClosed(false);
-        await open(model);
-        for (const [index, change] of changes.entries()) {
-          if (index === place) await open(closed);
-          await closed.edit(change);
-          await model.edit(change);
-        }
-        if (place === changes.length) await open(closed);
+    const changes = [
+      { schedule: pick(repeating) },
+      { startDate: addDays(today, random(60) - 30) },
+      { amount: -1000 * (2 + random(9)) },
+    ]
+      .filter(() => random(4))
+      .sort(() => random(3) - 1);
+    const isMove = random(2) === 1;
+    const place = random(2) ? changes.length : random(changes.length + 1);
+    const isTogether = isMove && random(2) === 1;
+    log.push(`${today} ${isMove ? 'move' : 'reopen'} at ${place} of ${JSON.stringify(changes)}`);
+    log.push(isTogether ? 'in one save' : 'one by one');
+    if (isTogether) {
+      const all = Object.assign({}, ...changes);
+      await closed.edit({ ...all, accountId: closed.other() });
+      await model.edit({ accountId: model.other() });
+      if (changes.length > 0) await model.edit(all);
+    } else {
+      const open = (each: typeof closed) =>
+        isMove ? each.edit({ accountId: each.other() }) : each.setClosed(false);
+      await open(model);
+      for (const [index, change] of changes.entries()) {
+        if (index === place) await open(closed);
+        await closed.edit(change);
+        await model.edit(change);
       }
-      if (isMove) for (const each of both) await each.moved();
-      expect(await closed.seen(), log.join('\n')).toEqual(await model.seen());
-      go(random(20));
-      expect(await closed.seen(), log.join('\n')).toEqual(await model.seen());
+      if (place === changes.length) await open(closed);
     }
-  },
-);
+    if (isMove) for (const each of both) await each.moved();
+    expect(await closed.seen(), log.join('\n')).toEqual(await model.seen());
+    go(random(20));
+    expect(await closed.seen(), log.join('\n')).toEqual(await model.seen());
+  }
+});
 
 const orders = [
   ['schedule', 'startDate', 'accountId'],
@@ -168,7 +166,7 @@ const orders = [
   ['schedule startDate accountId'],
 ];
 const cases = orders.flatMap((order) =>
-  [-10, -3, 0, 4, 30].flatMap((days) =>
+  (quick ? [-3, 0, 4] : [-10, -3, 0, 4, 30]).flatMap((days) =>
     ([{ every: 'once' }, ...repeating] as Schedule[]).map((schedule) => ({
       ...{ order, days, schedule },
     })),

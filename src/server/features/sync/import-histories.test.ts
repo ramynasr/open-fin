@@ -3,6 +3,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { transactions } from '../../../db/schema/index.ts';
 import { randomFor } from '../../../db/seed/index.ts';
 import type { SyncConnection, SyncOverview, WaitingRows } from '../../../shared/sync.ts';
+import { seeds } from '../../lib/test-mode.ts';
 import { addAccount, requester, testApp } from '../../lib/testing.ts';
 import { configureSync } from './setup.ts';
 import { simplefin } from './simplefin.ts';
@@ -59,11 +60,7 @@ const kinds = [
  * memory, and with answers that lack some or all. The owner agrees now and then. In the end the account
  * has each row that was ever sent, once, as the bank has it.
  */
-it.each(
-  kinds.flatMap(({ count, ...kind }) =>
-    Array.from({ length: count }, (_, seed) => ({ ...kind, seed })),
-  ),
-)(
+it.each(kinds.flatMap(({ count, ...kind }) => seeds(count).map((seed) => ({ ...kind, seed }))))(
   '$name: history $seed ends in the accounts as the bank has it',
   async ({ seed, amounts, hostCount, pend, syncs }) => {
     const random = randomFor(`imported ${seed}`);

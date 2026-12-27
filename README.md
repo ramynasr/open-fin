@@ -151,7 +151,10 @@ Read [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) first. Before the first `pnp
 | `pnpm typecheck` | TypeScript, after writing the route tree |
 | `pnpm lint` | Biome; `pnpm format` repairs what it can |
 | `pnpm db:check` | The committed migrations match the schema |
-| `pnpm test` | Unit and API tests; `pnpm test goals` runs only the files with that in their name |
+| `pnpm test:quick` | Vitest tests affected by changes on this branch, with smaller generated samples. Pass a filename or feature such as `pnpm test:quick goals` to select tests yourself. |
+| `pnpm test:full` | All Vitest tests, then the production build and both Playwright projects |
+| `pnpm test:stress` | One worker running large datasets, complete generated histories and a bounded in-memory API load test |
+| `pnpm test` | All Vitest tests at full size. `pnpm test goals` selects matching files. |
 | `pnpm build` | The web app for production |
 | `pnpm e2e` | Builds the app and runs browser tests. `pnpm e2e goals.spec` runs one file |
 
@@ -162,7 +165,7 @@ two Vitest workers and one Playwright worker. See [Testing and gates](docs/ARCHI
 Run all six checks with one build:
 
 ```
-pnpm typecheck && pnpm lint && pnpm db:check && pnpm test && pnpm e2e
+pnpm typecheck && pnpm lint && pnpm db:check && pnpm test:full
 ```
 
 **Stable versions.** The full gates run on `main` after every few merges, not for each one, so the latest commit

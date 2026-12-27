@@ -25,6 +25,7 @@ import type { ImportProfile, UndoPlan } from '../../../shared/imports.ts';
 import { saveAnchor } from '../../lib/anchors.ts';
 import { goalsInPlan } from '../../lib/goals.ts';
 import { accountBalance } from '../../lib/ledger.ts';
+import { quick } from '../../lib/test-mode.ts';
 import {
   addAccount,
   addCategory,
@@ -818,7 +819,8 @@ describe('deleted rows', () => {
 
   it('are remembered as many as they are, and forgotten again', { timeout: 180_000 }, async () => {
     const line = (index: number) => `2026-03-02,ROW ${index} X,-${index + 1}.00\n`;
-    const file = `Date,Description,Amount\n${Array.from({ length: 6000 }, (_, i) => line(i)).join('')}`;
+    const count = quick ? 60 : 6000;
+    const file = `Date,Description,Amount\n${Array.from({ length: count }, (_, i) => line(i)).join('')}`;
     const { id } = await importFile(file);
     updateTransactions(
       db,
@@ -831,10 +833,10 @@ describe('deleted rows', () => {
     if (next.blockers.length > 0) await confirm(next.id);
     const everything = { action: 'add' as const, rows: { proposal: 'deleted', except: [] } };
     await decide(next.id, everything);
-    expect((await commit(next.id)).counts).toMatchObject({ added: 6000 });
+    expect((await commit(next.id)).counts).toMatchObject({ added: count });
     expect(db.select().from(importTombstones).all()).toEqual([]);
     await undo(next.id);
-    expect(db.select().from(importTombstones).all()).toHaveLength(6000);
+    expect(db.select().from(importTombstones).all()).toHaveLength(count);
   });
 
   it('are forgotten with their account', async () => {

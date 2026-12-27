@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { CsvMapping } from '../../../shared/imports.ts';
+import { quick } from '../../lib/test-mode.ts';
 import { followBalance, parseCsv, readTable } from './csv.ts';
 import { detectCsv } from './detect.ts';
 import { examine, findDoubts, type Kinds } from './examine.ts';
@@ -152,8 +153,9 @@ describe('a sign is proven by the balance of an account that holds money', () =>
 
   it('and never a wrong one, whichever balance is printed beside which row', () => {
     const { int, pick } = createRandom('balances');
+    const cases = quick ? 3000 : 60_000;
     let [wrong, proven] = [0, 0];
-    for (let i = 0; i < 60_000; i++) {
+    for (let i = 0; i < cases; i++) {
       const sizes = pick([[5], [5, 10], [5, 10, 20], [5, 7, 12, 19, 33]]);
       const isLost = pick([false, false, true]);
       let [day, now] = [1, 100];
@@ -195,7 +197,7 @@ describe('a sign is proven by the balance of an account that holds money', () =>
       if (checked.length > 0) proven++;
     }
     expect(wrong).toBe(0);
-    expect(proven).toBeGreaterThan(1000);
+    expect(proven).toBeGreaterThan(cases / 60);
   });
 
   it('with whichever of several balances goes with the amounts', () => {
@@ -996,9 +998,12 @@ describe('a balance is never the amount without a question about that', () => {
 describe('thousands of files in all the ways banks write them', () => {
   it('are never read wrongly without a question', { timeout: 120_000 }, () => {
     const random = createRandom('files');
-    let [provable, asked, wrong, refused] = [0, 0, 0, 0];
+    let [files, provable, asked, wrong, refused] = [0, 0, 0, 0, 0];
     for (let i = 0; i < 6000; i++) {
       const written = writeFile(random);
+      // Provable signs are rare. Keep all of them for the question rate, even in Quick.
+      if (quick && i >= 600 && !written.isProvable) continue;
+      files++;
       let judged: ReturnType<typeof judge>;
       try {
         judged = judge(written);
@@ -1026,16 +1031,17 @@ describe('thousands of files in all the ways banks write them', () => {
       if (judged.asked.some((question) => question.startsWith('sign'))) asked++;
     }
     // The files are hard enough to get wrong, and a sign that is proven is seldom a question.
-    expect(wrong).toBeGreaterThan(1500);
-    expect(refused).toBeLessThan(300);
+    expect(wrong).toBeGreaterThan(files / 4);
+    expect(refused).toBeLessThan(files / 20);
     expect(provable).toBeGreaterThan(25);
     expect(asked / provable).toBeLessThan(0.25);
   });
 
   it('nor with a mapping that somebody changed', { timeout: 120_000 }, () => {
     const random = createRandom('mappings');
+    const files = quick ? 60 : 600;
     let count = 0;
-    for (let i = 0; i < 600; i++) {
+    for (let i = 0; i < files; i++) {
       const written = writeFile(random);
       if (written.twists.has('stray quote')) continue;
       for (const [name, change] of Object.entries(changeMapping(random, written))) {
@@ -1045,7 +1051,7 @@ describe('thousands of files in all the ways banks write them', () => {
         count++;
       }
     }
-    expect(count).toBeGreaterThan(4000);
+    expect(count).toBeGreaterThan((files * 20) / 3);
   });
 });
 

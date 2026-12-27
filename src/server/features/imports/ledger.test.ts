@@ -17,6 +17,7 @@ import {
 import { randomFor } from '../../../db/seed/index.ts';
 import type { ImportAction, ImportRow, UndoPlan } from '../../../shared/imports.ts';
 import { saveAnchor } from '../../lib/anchors.ts';
+import { quick, seeds } from '../../lib/test-mode.ts';
 import { addAccount, addCategory, addPayee, addTag, testApp } from '../../lib/testing.ts';
 import { createTransaction, setParts, updateTransactions } from '../../lib/transactions.ts';
 import { createRule } from '../rules/service.ts';
@@ -192,12 +193,12 @@ async function tryLedger(seed: string) {
 
 it('is as it was once all imports are undone, in any order', { timeout: 180_000 }, async () => {
   let [imports, changed] = [0, 0];
-  for (let index = 0; index < 30; index++) {
+  for (const index of seeds(30)) {
     const result = await tryLedger(`ledger-${index}`);
     imports += result.imports;
     changed += Number(result.changed);
   }
   // Otherwise the ledgers would show nothing.
-  expect(imports).toBeGreaterThan(60);
-  expect(changed).toBeGreaterThan(25);
+  expect(imports).toBeGreaterThan(quick ? 0 : 60);
+  expect(changed).toBeGreaterThan(quick ? 0 : 25);
 });

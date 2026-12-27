@@ -15,6 +15,7 @@ import type {
 } from '../../../shared/transactions.ts';
 import { registerListener } from '../../lib/hooks.ts';
 import { ledgerLines } from '../../lib/ledger.ts';
+import { quick } from '../../lib/test-mode.ts';
 import {
   addAccount,
   addCategory,
@@ -805,8 +806,11 @@ describe('deleting', () => {
   });
 });
 
-it('changes 40,000 rows at once, and only those', { timeout: 180_000 }, async () => {
-  const count = 40_000;
+const bulkCount = quick ? 1100 : 40_000;
+it(`changes ${bulkCount.toLocaleString('en-US')} rows at once, and only those`, {
+  timeout: 180_000,
+}, async () => {
+  const count = bulkCount;
   // Keep the same rows and tags, but read the category tree only once per batch.
   const batch = 1000;
   db.transaction((tx) => {
