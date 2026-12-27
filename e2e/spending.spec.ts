@@ -611,11 +611,15 @@ test('a long grid looks the same with only its rows in view drawn', async ({ pag
   expect(await rows.count()).toBeLessThan(120);
   const partly = await look();
 
+  const stop = grid.locator('[tabindex="0"]');
+  await stop.focus();
   await page.evaluate(() => window.dispatchEvent(new Event('beforeprint')));
   expect(await rows.count()).toBeGreaterThan(count);
   expect(await look()).toEqual(partly);
+  await expect(stop).toBeFocused();
   await page.evaluate(() => window.dispatchEvent(new Event('afterprint')));
   await expect.poll(() => rows.count()).toBeLessThan(120);
+  await expect(stop).toBeFocused();
 
   await grid.evaluate((table) => {
     const { top, height } = table.getBoundingClientRect();
@@ -634,7 +638,7 @@ test('a long grid looks the same with only its rows in view drawn', async ({ pag
   expect([await page.evaluate(() => window.scrollY), await middle()]).toEqual([from, at]);
   expect(await look()).toEqual(partly);
 
-  await grid.locator('[tabindex="0"]').focus();
+  await stop.focus();
   await page.keyboard.press('Control+End');
   await expect(rows.last().locator('td').last()).toBeFocused();
   await expect(rows.last()).toBeInViewport();

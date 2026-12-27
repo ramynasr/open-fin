@@ -1,4 +1,4 @@
-import { useMutation, useQueryClient } from '@tanstack/react-query';
+import { keepPreviousData, useMutation, useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
 import type { Tracker, TrackerCreate, TrackerUpdate } from '@/shared/trackers';
 import { api, send } from '@/web/lib/api';
@@ -29,6 +29,8 @@ export const trackerQuery = (on: string, id: string) =>
     queryKey: ['trackers', 'detail', id, on],
     dependsOn,
     queryFn: () => send(api.trackers[':id'].$get({ param: { id } })),
+    // When another day begins, the page stays, with the form that may be open on it.
+    placeholderData: keepPreviousData,
   });
 
 /** Adds a tracker, or changes the one with this id. */

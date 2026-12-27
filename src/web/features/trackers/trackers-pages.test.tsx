@@ -1,6 +1,14 @@
 import { createMemoryHistory } from '@tanstack/react-router';
-import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
-import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import {
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+  act as step,
+  waitFor,
+  within,
+} from '@testing-library/react';
+import { afterEach, beforeEach, expect, it, onTestFinished, vi } from 'vitest';
 import { currentSpan } from '@/shared/comparison';
 import { filterQuery } from '@/shared/filters';
 import type { LedgerLine } from '@/shared/ledger';
@@ -15,6 +23,7 @@ import {
 import { App } from '@/web/app';
 import { PrivacyProvider } from '@/web/components/money';
 import { testId, testReference } from '@/web/lib/testing';
+import { learnToday } from '@/web/lib/today';
 import { createAppRouter } from '@/web/router';
 import { stubServer } from '../accounts/testing';
 import { act, choose, press, refusal } from '../records/testing';
@@ -577,6 +586,54 @@ it('leaves the owner where they went while it was being deleted', async () => {
   // Long enough for a page to change.
   await new Promise((resolve) => setTimeout(resolve, 300));
   expect(path()).toBe(other);
+});
+
+it('says when the names could not load, and asks again for what failed', async () => {
+  const sent = serve([stored(50)]);
+  const plain = globalThis.fetch;
+  let isDown = true;
+  vi.stubGlobal('fetch', async (input: string, init?: RequestInit) =>
+    isDown && input.startsWith('/api/reference')
+      ? refusal(400, 'down', 'The names could not be read')
+      : plain(input, init),
+  );
+  open(detail);
+  expect((await screen.findByRole('alert')).textContent).toContain('The tracker could not load');
+  const asked = () => sent.filter(({ path }) => path === `/api${detail}`).length;
+  expect(asked()).toBe(1);
+  isDown = false;
+  press('Try again');
+  await heading('Food and car');
+  expect(screen.queryByRole('alert')).toBeNull();
+  expect(asked(), 'the tracker had not failed').toBe(1);
+});
+
+it('keeps what was typed in its form when another day begins', async () => {
+  learnToday(on);
+  onTestFinished(() => learnToday(null));
+  const sent = serve([stored(50)]);
+  open(detail);
+  await heading('Food and car');
+  press('Edit');
+  await screen.findByRole('dialog', { name: 'Edit Food and car' });
+  fill('Name', 'Food, car and more');
+  const plain = globalThis.fetch;
+  const slow = Promise.withResolvers<void>();
+  vi.stubGlobal('fetch', async (input: string, init?: RequestInit) => {
+    if (input.startsWith(`/api${detail}`)) await slow.promise;
+    return plain(input, init);
+  });
+  const typed = field<HTMLInputElement>('Name');
+  const asked = () => sent.filter(({ path }) => path === `/api${detail}`).length;
+  step(() => learnToday('2026-05-18'));
+  expect(typed.isConnected).toBe(true);
+  const figures = () => screen.getByText('What it is made of').closest('[aria-busy]');
+  expect(figures()?.getAttribute('aria-busy'), 'those of the day before').toBe('true');
+  slow.resolve();
+  await waitFor(() => expect(asked()).toBe(2));
+  await waitFor(() => expect(figures()?.getAttribute('aria-busy')).toBe('false'));
+  expect(field('Name')).toBe(typed);
+  expect(typed.value).toBe('Food, car and more');
 });
 
 it('says so when there is no such tracker, or none at all', async () => {

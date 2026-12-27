@@ -1096,6 +1096,26 @@ describe('a run', () => {
     expect(await screen.findByText('2 keep what you set by hand.')).toBeTruthy();
   });
 
+  it('says which category it replaces, and calls only none uncategorised', async () => {
+    const [sample] = preview().samples as [RulePreview['samples'][number]];
+    const samples = [testId(11), null, testId(19)].map((categoryId, index) => ({
+      ...{ ...sample, categoryId, transactionId: testId(100 + index) },
+      changes: { categoryId: testId(14) },
+    }));
+    await open({ 'POST /api/rules/preview': preview({ samples }) });
+    await screen.findByText('Bread');
+    press('Run all rules…');
+    const found = await screen.findByRole('list', { name: 'Some of the matches' });
+    const texts = within(found)
+      .getAllByText(/^Category: /)
+      .map(({ textContent }) => textContent?.replace(/ ?\(by.*/, ''));
+    expect(texts).toEqual([
+      'Category: Groceries → Fuel',
+      'Category: Uncategorised → Fuel',
+      'Category: Fuel',
+    ]);
+  });
+
   it('says that its preview is out of date, and shows the new one when asked', async () => {
     let tries = 0;
     const { changes } = await open({

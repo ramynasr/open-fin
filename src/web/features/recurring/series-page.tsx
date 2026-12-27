@@ -13,6 +13,7 @@ import { formatDate } from '@/web/lib/date-text';
 import { useReference } from '@/web/lib/reference';
 import { useToday } from '@/web/lib/today';
 import { focusPage, useKeptFocus } from '../accounts/use-kept-focus';
+import { categoryText } from '../reports/lines-panel';
 import { useRecurringDialogs } from './dialogs';
 import { kindLabels, matchLabels } from './labels';
 import { OccurrenceTable } from './occurrence-table';
@@ -170,6 +171,7 @@ export function SeriesPage({ seriesId }: { seriesId: string }) {
 function Facts({ series }: { series: Series }) {
   const accounts = useReference().data?.accounts;
   const categories = useReference().data?.categories;
+  const categoryNames = new Map(categories?.map(({ id, name }) => [id, name]));
   const accountName = (id: string | null) => accounts?.find((each) => each.id === id)?.name;
   const { kind, amount, currency, yearly, next, ended, startDate, endDate } = series;
   const facts: [label: string, value: ReactNode][] = [
@@ -193,7 +195,7 @@ function Facts({ series }: { series: Series }) {
       'Account',
       [accountName(series.accountId), accountName(series.toAccountId)].filter(Boolean).join(' to '),
     ],
-    ['Category', categories?.find(({ id }) => id === series.categoryId)?.name ?? 'Uncategorised'],
+    ['Category', categoryText(categoryNames, series.categoryId)],
     ['Matches', matchLabels[series.matchMode]],
     ['First date', seriesDate(startDate)],
     [

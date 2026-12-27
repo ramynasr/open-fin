@@ -1468,7 +1468,8 @@ invented data in all its states.
   give `stale`: the rows and the header box are then `inert`, and the headings stay in use.
 - A list with pages gives `more={moreRows(list)}`, from `src/web/lib/more-rows.ts`. The next page waits while the
   list refreshes (`isFetching`, not `isFetchingNextPage`): asking for it would stop the refresh and leave the rows
-  above as they were. A button for more is disabled for that long too.
+  above as they were. A button for more is disabled for that long too. Only the earlier imports work it out
+  themselves (`imports-page.tsx`), because they say that more could not load after any failed request.
 - Category and tag icons are stored under their lucide name. `src/web/lib/category-icons.ts` lists
   the ones the app can draw, which must include every icon of the default category tree.
 - Say what was done with `toast` of sonner. `Messages` in `app.tsx` shows it at the bottom of the

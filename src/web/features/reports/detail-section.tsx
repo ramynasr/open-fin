@@ -255,7 +255,9 @@ export function LargestLines({ lines, currency, reference }: LargestLinesProps) 
           <div className="min-w-0">
             <div className="truncate">{payeeOf(line)}</div>
             <div className="truncate text-xs text-muted-foreground">
-              {formatDate(line.date)}, {categoryText(names, line.categoryId)}
+              {[formatDate(line.date), categoryText(names, line.categoryId)]
+                .filter(Boolean)
+                .join(', ')}
             </div>
           </div>
           <Money amount={line.amount} currency={currency} tone="direction" />

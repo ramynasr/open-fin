@@ -871,6 +871,20 @@ describe('Heatgrid extras', () => {
       fireEvent(window, new Event('afterprint'));
       expect(drawn().length).toBeLessThan(60);
     });
+
+    it('keeps the focus on its cell while it is printed and after that', () => {
+      render(long);
+      act(() => screen.getByRole('button', { name: 'Group 0, M0: $0' }).focus());
+      press('ArrowDown');
+      const cell = document.activeElement;
+      expect(focused()).toBe('Group 1, M0: $7919');
+      fireEvent(window, new Event('beforeprint'));
+      expect(drawn()).toHaveLength(2001);
+      expect(document.activeElement).toBe(cell);
+      fireEvent(window, new Event('afterprint'));
+      expect(drawn().length).toBeLessThan(60);
+      expect(document.activeElement).toBe(cell);
+    });
   });
 
   it('has the same states as the other charts', () => {

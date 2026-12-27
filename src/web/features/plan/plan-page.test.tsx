@@ -622,6 +622,16 @@ it('calls only what has no category uncategorised', async () => {
   expect(groups?.textContent?.match(/Uncategorised/g)).toHaveLength(1);
 });
 
+it('calls a category whose name is not known "A category", where a button needs a name', async () => {
+  const unknown = testId(19);
+  const path = { rootCategoryId: unknown, categoryPath: [unknown] };
+  const lines = [line(101, '2026-05-02', -3_000, unknown, path)];
+  open(answerFor({ lines, items: [], categoryPaths: new Map([[unknown, [unknown]]]) }));
+  const other = await region('Other spending');
+  expect(within(other).getByRole('button', { name: /^A category/ })).toBeTruthy();
+  expect(other.textContent).not.toContain('Uncategorised');
+});
+
 it('asks for more lines only once the ones above are up to date', async () => {
   const list = serveLongList((id) => planLine(line(id, '2026-05-03', -100, car)), {
     total: { currency: 'CAD', amount: 20_100, count: 201 },
