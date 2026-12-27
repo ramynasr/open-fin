@@ -155,6 +155,8 @@ test('selected rows are exported, and all that match but one', async ({ page, fr
     const text = readFileSync(await download.path(), 'utf8');
     expect(text.startsWith('\uFEFFDate,Payee,')).toBe(true);
     await expect(page.getByText(/^Exported to transactions-/).first()).toBeVisible();
+    // Opened again while it still fades out, it would miss a key pressed at once. Nobody is that quick.
+    await expect(page.getByRole('menu')).toHaveCount(0);
     const { data } = Papa.parse<Record<string, string>>(text.slice(1).trimEnd(), { header: true });
     return [...new Set(data.map((row) => row['Split ID'] || row.ID))];
   };
