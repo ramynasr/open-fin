@@ -12,7 +12,7 @@ import {
 } from 'node:fs';
 import { join } from 'node:path';
 import { gunzipSync, gzipSync } from 'node:zlib';
-import { eq } from 'drizzle-orm';
+import { eq, like } from 'drizzle-orm';
 import { describe, expect, it, vi } from 'vitest';
 import { closeDatabase, type Database, openDatabase } from '../../../db/client.ts';
 import { attachments, importBatches, transactions } from '../../../db/schema/index.ts';
@@ -377,6 +377,36 @@ describe('cleaning up', () => {
     expect(spy).toHaveBeenCalledOnce();
     spy.mockRestore();
     expect(stored()).toEqual([contentOf(png())]);
+  });
+
+  it('deletes nothing while the folder of replaced records cannot be read', async () => {
+    const { live, path, attach, backup, list, restore, stored, files } = setup();
+    await attach(png('receipt'));
+    await attach(png('put aside'));
+    await restore(await backup());
+    // Only the replaced records need this one, and it was put aside long ago.
+    await live.use((db) =>
+      db.delete(attachments).where(like(attachments.storageKey, `${contentOf(png('put aside'))}%`)),
+    );
+    const aside = `${contentOf(png('put aside'))}.unused`;
+    renameSync(join(`${path}.files`, contentOf(png('put aside'))), join(`${path}.files`, aside));
+    age(join(`${path}.files`, aside), 31);
+    const before = stored();
+
+    renameSync(`${path}.replaced`, `${path}.elsewhere`);
+    writeFileSync(`${path}.replaced`, 'not a folder');
+    const spy = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const [{ id }] = await list();
+    expect((await files('DELETE', `/${id}`)).status).toBe(204);
+    await live.use(cleanUp);
+    expect(spy).toHaveBeenCalledTimes(2);
+    spy.mockRestore();
+    expect(stored()).toEqual(before);
+
+    rmSync(`${path}.replaced`);
+    renameSync(`${path}.elsewhere`, `${path}.replaced`);
+    await live.use(cleanUp);
+    expect(stored()).toEqual([contentOf(png('receipt')), contentOf(png('put aside'))].sort());
   });
 
   it('leaves alone what is not one of its files', async () => {
