@@ -1814,12 +1814,15 @@ A series is a schedule with an amount, a payee and an account. An occurrence is 
   dates and has the `problem` `schedule_unreadable`. Every other series goes on, and it can still be ended,
   deleted or given another schedule. A start or end date that cannot be read has the same effect. A new
   schedule alone does not repair it; send the date as well.
-- **A transfer** that repeats needs two accounts in the same currency (422 `other_currency`). Marking one as
-  paid also links the side that arrives (`other-side.ts`): one that is there already, at most five days
-  away, or else a new one. It is linked with `rule`, which counts for none of the owner's rules, and a
-  refusal leaves the payment alone. What it adds is announced in `newIds`, like any entry by hand. In a
-  closed account nothing is added. The answer says in `undo` what to take back besides the payment.
-  Matching links no other side, which is left to the suggestions.
+- **A transfer** that repeats needs two accounts in the same currency (422 `other_currency`).
+- **Marking a transfer as paid** also links the side that arrives (`other-side.ts`): the nearest that is
+  there already, at most five days away, or else a new one. What the owner turned down, waits for as a
+  refund or gave another category than one for transfers is not that side, however many of those are
+  nearer. It is linked with `rule`, which counts for none of the owner's rules, and a refusal leaves the
+  payment alone. What it adds is announced in `newIds`, like any entry by hand. The answer says in `undo`
+  what to take back besides the payment. Only the side that leaves is recorded when the other account is
+  closed, or has another currency by now. The same goes for a payment that matching finds or the owner
+  links: that links no other side, which is left to the suggestions.
 - **A credit that is an expected refund** pays nothing here: matching passes it by, and linking it is a 409
   `already_linked`.
 - **Matching** is `settle(db)`, in the phase `match` of `transactions.changed` and `daily`. It looks at
@@ -1891,8 +1894,9 @@ and the web app never works one out.
   any more. That includes what was overdue before the closing: it stays open in the lists, but is no
   money to come. The dates still to come count again once the account is open. When the accounts no
   longer have the same currency, only the side that the amount belongs to counts: what arrives is not
-  known. Once a transfer is marked as paid ahead, only the side that was recorded counts until the other
-  is entered, because marking creates no other. The page says so.
+  known. Once a transfer is paid ahead, its transactions count and no longer what was expected. Mostly
+  those are both sides; see "Marking a transfer as paid" under "Recurring" for when only one is
+  recorded. That one then counts alone until the other is entered.
 - **A known balance** for a day to come is an event with the source `balance` when it differs from what
   leads up to it. The owner cannot give one (`future_date`), but a bank can report one ahead of its day.
   So each day is what the accounts pages will show, plus what is only expected: an amount expected by
@@ -1926,8 +1930,8 @@ another one with 422 (`unusual_year`): a mistyped year would ask for thousands o
   Dismissed occurrences do not count, nor does what moves between two of the chosen accounts and cancels
   out there. Between currencies nothing cancels out, so there both sides count. Days outside the month have
   totals of their own and are not in those of the month.
-- **A repeating transfer that is marked as paid** counts on the side that was recorded until the other is
-  entered. The page says so.
+- **A repeating transfer that is paid** counts through its transactions. When only one side is recorded,
+  that one counts alone until the other is entered; see "Marking a transfer as paid" under "Recurring".
 - **A closed account** has nothing due from the day it was closed (`accountClosed`), on either side of a
   transfer. What fell due before stays on its day and counts until it is linked or dismissed, unlike in a
   projection.

@@ -156,10 +156,12 @@ it('leaves alone what is linked to something else', async () => {
   expect(links()).toHaveLength(2);
 });
 
-it('pays only the side it leaves when the other account is closed', async () => {
+it.each([
+  ['is closed', () => ({ closedAt: new Date().toISOString() })],
+  ['has another currency by now', () => ({ currency: 'USD' as const })],
+])('pays only the side it leaves when the other account %s', async (_, changes) => {
   const paid = await pay(() => {
-    const closedAt = new Date().toISOString();
-    db.update(accounts).set({ closedAt }).where(eq(accounts.id, savings)).run();
+    db.update(accounts).set(changes()).where(eq(accounts.id, savings)).run();
   });
   expect(paid.undo).toEqual({ addedIds: [], linked: null });
   expect(lines(accountId)).toHaveLength(1);
