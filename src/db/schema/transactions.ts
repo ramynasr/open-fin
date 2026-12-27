@@ -23,9 +23,9 @@ import { tags } from './tags.ts';
  * One movement on one account. A split keeps this row as the parent, with the bank's amount, and
  * adds one row per part with `parentId` set. The parts add up to the parent. A part has its own
  * amount, category, notes, tags and exclusions; account, date, payee, status, reviewed and flag
- * are the parent's, and `ledgerLines` reads them from there. A trigger in the first migration copies
- * the parent's account and date to its parts, so that deleting an account never takes the parts of
- * a split that has moved to another one.
+ * are the parent's. Triggers in the first migration copy the parent's account and date to its parts,
+ * so that deleting an account never takes the parts of a split that has moved to another one, and
+ * `ledgerLines` finds both by an index. It reads the others from the parent.
  *
  * Write through src/server/lib/transactions.ts, which keeps the rules that the columns cannot.
  */

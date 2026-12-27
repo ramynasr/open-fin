@@ -36,11 +36,12 @@ import { inIds } from './in-ids.ts';
 export * from '../../shared/ledger.ts';
 
 const parent = alias(transactions, 'parent');
-/** What a part of a split takes from its parent, even when the parent has none. */
+/**
+ * What a part of a split takes from its parent, even when the parent has none. Not for the account and
+ * the date: triggers keep those on the parts too, and only the columns themselves can use an index.
+ */
 const shared = <
   K extends
-    | 'accountId'
-    | 'date'
     | 'payeeId'
     | 'status'
     | 'reviewed'
@@ -53,8 +54,7 @@ const shared = <
   sql<
     (typeof transactions.$inferSelect)[K]
   >`case when ${parent.id} is null then ${transactions[key]} else ${parent[key]} end`;
-const accountId = shared('accountId');
-const date = shared('date');
+const { accountId, date } = transactions;
 const payeeId = shared('payeeId');
 const status = shared('status');
 const reviewed = shared('reviewed');
@@ -119,7 +119,9 @@ export function ledgerLines(db: Db, filter: LedgerFilter): LedgerLine[] {
     .innerJoin(accounts, eq(accounts.id, accountId))
     .leftJoin(payees, eq(payees.id, payeeId))
     .where(and(isLine, ...conditions(filter, tree)))
-    .orderBy(asc(date), asc(transactions.id));
+    // With the `+` only the filter picks an index. For the order alone, SQLite would look up every row
+    // through the one on the date, which takes longer than to read them all and sort what matches.
+    .orderBy(sql`+${date}`, asc(transactions.id));
 
   // `all()` works out again for each value how to read it, and takes far longer than SQLite does.
   return query.values().map((values): LedgerLine => {
@@ -178,7 +180,7 @@ function conditions(filter: LedgerFilter, tree: CategoryTree): (SQL | undefined)
   const size = sql`abs(${transactions.amount})`;
   const isIn = (name: RecordList, records: RecordFilter): SQL | undefined => {
     const matches: Record<RecordList, (SQL | false | undefined)[]> = {
-      accounts: [anyOf(accounts.id, records.accountIds)],
+      accounts: [anyOf(accountId, records.accountIds)],
       categories: [
         anyOf(transactions.categoryId, withDescendants(tree, records.categoryIds)),
         anyOf(transactions.categoryId, records.ownCategoryIds),
@@ -206,7 +208,8 @@ function conditions(filter: LedgerFilter, tree: CategoryTree): (SQL | undefined)
 
   return [
     scope === 'plan' ? inPlan : scope === 'reports' ? inReports : undefined,
-    transactionIds && or(inIds(transactions.id, transactionIds), inIds(parent.id, transactionIds)),
+    transactionIds &&
+      or(inIds(transactions.id, transactionIds), inIds(transactions.parentId, transactionIds)),
     text
       ? or(
           ...[payees.name, transactions.notes, parent.notes, originalDescription].map(
@@ -259,8 +262,12 @@ function isCountedAs(
   );
 }
 
-const anyOf = (value: SQLWrapper, ids: string[] | undefined) =>
-  ids?.length ? inIds(value, ids) : undefined;
+/** With one id SQLite knows that the rows of an index are in order after it, as those of one account are. */
+const anyOf = (value: SQLWrapper, ids: string[] | undefined) => {
+  const [only, ...others] = ids ?? [];
+  if (only === undefined) return undefined;
+  return others.length === 0 ? sql`${value} = ${only}` : inIds(value, [only, ...others]);
+};
 
 function withDescendants(tree: CategoryTree, ids: string[] | undefined): string[] | undefined {
   if (!ids?.length) return undefined;
