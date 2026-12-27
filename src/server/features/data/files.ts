@@ -115,14 +115,22 @@ export function removeLeftovers(databasePath: string) {
   }
 }
 
-/** Deletes the work folders that no process has in use, and says whether those were all. */
+/**
+ * Deletes the work folders that no process has in use, and says whether those were all. One that cannot
+ * be looked at or deleted is logged and stays, as nothing says whether it is in use.
+ */
 function removeUnusedWork(databasePath: string): boolean {
   const parent = workFolder(databasePath);
   let isAll = true;
   for (const name of namesIn(parent).filter((name) => name.startsWith('job-'))) {
     const folder = join(parent, name);
-    if (name.endsWith(goneEnding) || claim(folder)) removeFolder(folder);
-    else isAll = false;
+    try {
+      if (name.endsWith(goneEnding) || claim(folder)) removeFolder(folder);
+      else isAll = false;
+    } catch (error) {
+      console.error(`${folder} could not be deleted:`, error);
+      isAll = false;
+    }
   }
   return isAll;
 }
