@@ -55,8 +55,8 @@ function tellBusy() {
         reading -= 1;
       };
       reading += 1;
-      all.then(done, done);
-      return all;
+      // What it gives fails as the read does, so that the browser reports a failure nobody handles.
+      return all.finally(done);
     };
   }
 
@@ -95,8 +95,9 @@ export function watchRequests(browser: Browser) {
  * Waits until every request of a page is answered and the page is through with the answers: it has drawn
  * them, asked for nothing more, and has no `setTimeout` left that runs out within half a second. It can be
  * called again on the same page, unlike `waitForLoadState('networkidle')`, which waits once for each address
- * that is opened and then never again. It does not see what a `setInterval` or a longer timer will do,
- * nor the timers of a page whose clock the test has taken over with `clock.install`.
+ * that is opened and then never again. It does not see what a `setInterval`, a longer timer or a
+ * chain of animation frames will do, nor the timers of a page whose clock the test has taken over with
+ * `clock.install`.
  */
 export async function quiet(page: Page, limit = 15_000) {
   const requests = requestsOf.get(page);

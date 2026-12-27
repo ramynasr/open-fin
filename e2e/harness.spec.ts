@@ -179,6 +179,20 @@ test('a page is not quiet while it reads an answer that comes slowly', async ({ 
   }
 });
 
+test('an answer that cannot be read, with nobody to notice, is a console error', async ({
+  page,
+  consoleErrors,
+}) => {
+  await page.goto('/goals');
+  await quiet(page);
+  await page.evaluate(() => {
+    void new Response('not JSON').json();
+  });
+  await expect.poll(() => consoleErrors.length).toBe(1);
+  // Which would fail this test as well.
+  expect(consoleErrors.splice(0)[0]).toContain('not valid JSON');
+});
+
 test('a page has settled once a late answer is drawn and stands still', async ({ page }) => {
   await page.goto('/goals');
   await settle(page);
