@@ -15,6 +15,7 @@ import { SheetContent } from '@/web/components/ui/sheet';
 import { FormEdited } from '@/web/lib/form-edited';
 import { useOnePress } from '@/web/lib/use-one-press';
 import { ConfirmDialog } from './confirm-dialog';
+import { FormFields } from './form-fields';
 
 export interface FormDialogProps {
   open: boolean;
@@ -29,12 +30,14 @@ export interface FormDialogProps {
   submitLabel?: string;
   /** For a form that removes something. */
   destructive?: boolean;
-  /**
-   * While saving, the dialog can be neither closed nor submitted. It is held from the press on, but a
-   * form that waits for something before it sends the record adds `form.formState.isSubmitting`, to
-   * show that too.
-   */
+  /** While saving, the dialog can be neither closed nor submitted, and its fields are locked. */
   pending?: boolean;
+  /**
+   * While a form waits for something before it sends the record. Takes `form.formState.isSubmitting`.
+   * The dialog is held as while saving, but the fields stay in use: nothing is sent yet, and a locked
+   * field could not take the focus when it turns out to be wrong.
+   */
+  checking?: boolean;
   /** Until there is something to submit, for example while the dialog still loads. */
   submitDisabled?: boolean;
   /** Asks before closing, or Back in the browser, would lose changes. Takes `form.formState.isDirty`. */
@@ -87,6 +90,7 @@ export function FormDialog({
   submitLabel = 'Save',
   destructive = false,
   pending = false,
+  checking = false,
   submitDisabled = false,
   dirty = false,
   errors = [],
@@ -99,21 +103,22 @@ export function FormDialog({
 }: FormDialogProps) {
   const [confirming, setConfirming] = useState(false);
   const { press, isAtWork } = useOnePress();
+  const isHeld = pending || checking;
   // What is on its way to the server can no longer be dropped.
-  if (pending && confirming) setConfirming(false);
-  const leaving = useLeaveGuard(open && dirty && !pending);
+  if (isHeld && confirming) setConfirming(false);
+  const leaving = useLeaveGuard(open && dirty && !isHeld);
 
   const problem = errors.join('\n');
   /** The answer that a change has made old. Null until something was sent. */
   const [oldAnswer, setOldAnswer] = useState<string | null>(null);
-  if (pending && oldAnswer !== '') setOldAnswer('');
+  if (isHeld && oldAnswer !== '') setOldAnswer('');
   const onEdit = () => {
     if (oldAnswer !== null) setOldAnswer(problem);
   };
   const isAnswered = problem !== '' && problem !== oldAnswer;
 
   function requestClose() {
-    if (pending || isAtWork()) return;
+    if (isHeld || isAtWork()) return;
     if (dirty) setConfirming(true);
     else onOpenChange(false);
   }
@@ -123,7 +128,7 @@ export function FormDialog({
     // React passes the event on to a form around the component that opened the dialog.
     event.stopPropagation();
     // The form can still be pressed while the dialog fades out.
-    if (open && !pending && !submitDisabled) press(() => onSubmit(event));
+    if (open && !isHeld && !submitDisabled) press(() => onSubmit(event));
   }
 
   const form = (
@@ -143,25 +148,27 @@ export function FormDialog({
             ))}
           </ul>
         )}
-        <FormEdited value={onEdit}>{children}</FormEdited>
+        <FormEdited value={onEdit}>
+          <FormFields locked={pending}>{children}</FormFields>
+        </FormEdited>
       </div>
       <div
         data-bottom-bar
         className="flex flex-wrap justify-end gap-2 border-t bg-muted/50 px-5 py-3"
       >
         {extraActions && <div className="mr-auto flex gap-2">{extraActions}</div>}
-        <Button variant="outline" disabled={pending} onClick={requestClose}>
+        <Button variant="outline" disabled={isHeld} onClick={requestClose}>
           Cancel
         </Button>
         <Button
           type="submit"
           variant={destructive ? 'destructive' : 'default'}
-          disabled={pending || submitDisabled}
+          disabled={isHeld || submitDisabled}
           // It has the focus when it was pressed, and keeps it for when saving fails.
-          focusableWhenDisabled={pending}
+          focusableWhenDisabled={isHeld}
           className="data-disabled:opacity-50"
         >
-          {pending ? 'Saving…' : submitLabel}
+          {isHeld ? 'Saving…' : submitLabel}
         </Button>
       </div>
     </PressedForm>

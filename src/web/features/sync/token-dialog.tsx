@@ -6,7 +6,6 @@ import { Field } from '@/web/components/field';
 import { FormDialog } from '@/web/components/form-dialog';
 import { Input } from '@/web/components/ui/input';
 import { api, send } from '@/web/lib/api';
-import { FormFields } from '../accounts/form-field';
 import type { DialogProps } from '../records/changes';
 import { showConnection } from './queries';
 
@@ -85,21 +84,19 @@ export function TokenDialog({ provider, connection, ...dialog }: TokenDialogProp
         save.error ? [`${asSentence(save.error.message)} Paste the token again to retry.`] : []
       }
     >
-      <FormFields locked={save.isPending}>
-        <Field label="Setup token" hint={hints[provider]} error={problem}>
-          {(props) => (
-            <Input
-              {...props}
-              ref={field}
-              type="password"
-              aria-required
-              onChange={() => setProblem(undefined)}
-              autoComplete="off"
-              spellCheck={false}
-            />
-          )}
-        </Field>
-      </FormFields>
+      <Field label="Setup token" hint={hints[provider]} error={problem}>
+        {(props) => (
+          <Input
+            {...props}
+            ref={field}
+            type="password"
+            aria-required
+            onChange={() => setProblem(undefined)}
+            autoComplete="off"
+            spellCheck={false}
+          />
+        )}
+      </Field>
       <p className="text-muted-foreground">
         Never enter your bank password here. You sign in to your bank at the provider, and Open Fin
         neither sees nor stores it.

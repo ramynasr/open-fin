@@ -19,7 +19,6 @@ import { Switch } from '@/web/components/ui/switch';
 import { Textarea } from '@/web/components/ui/textarea';
 import { formatDate } from '@/web/lib/date-text';
 import { today } from '@/web/lib/today';
-import { FormFields } from '../accounts/form-field';
 import { menuId } from './labels';
 import { LinkPaymentDialog } from './link-payment';
 import { useChangeOccurrence, useDeleteSeries, useEndSeries, usePay } from './queries';
@@ -174,32 +173,31 @@ function PayDialog({
           },
         }),
       )}
-      pending={formState.isSubmitting || pay.isPending}
+      checking={formState.isSubmitting}
+      pending={pay.isPending}
       dirty={formState.isDirty}
       errors={pay.error ? [pay.error.message] : []}
     >
-      <FormFields locked={pay.isPending}>
-        <div className="grid items-start gap-4 sm:grid-cols-2">
-          <Controller
-            control={control}
-            name="amount"
-            render={({ field, fieldState }) => (
-              <Field label="Amount" error={fieldState.error && 'Enter an amount'}>
-                {(props) => <MoneyInput {...field} {...props} signed={false} currency={currency} />}
-              </Field>
-            )}
-          />
-          <Controller
-            control={control}
-            name="date"
-            render={({ field, fieldState }) => (
-              <Field label="Date" error={fieldState.error && 'Enter a date'}>
-                {(props) => <DatePicker {...field} {...props} />}
-              </Field>
-            )}
-          />
-        </div>
-      </FormFields>
+      <div className="grid items-start gap-4 sm:grid-cols-2">
+        <Controller
+          control={control}
+          name="amount"
+          render={({ field, fieldState }) => (
+            <Field label="Amount" error={fieldState.error && 'Enter an amount'}>
+              {(props) => <MoneyInput {...field} {...props} signed={false} currency={currency} />}
+            </Field>
+          )}
+        />
+        <Controller
+          control={control}
+          name="date"
+          render={({ field, fieldState }) => (
+            <Field label="Date" error={fieldState.error && 'Enter a date'}>
+              {(props) => <DatePicker {...field} {...props} />}
+            </Field>
+          )}
+        />
+      </div>
     </FormDialog>
   );
 }
@@ -233,58 +231,57 @@ function ChangeDialog({ occurrence, ...dialog }: OccurrenceDialogProps) {
         if (changes.length === 0) return dialog.onOpenChange(false);
         save.mutate(Object.fromEntries(changes), { onSuccess: () => dialog.onOpenChange(false) });
       })}
-      pending={formState.isSubmitting || save.isPending}
+      checking={formState.isSubmitting}
+      pending={save.isPending}
       dirty={isDirty}
       errors={save.error ? [save.error.message] : []}
     >
-      <FormFields locked={save.isPending}>
-        <div className="grid items-start gap-4 sm:grid-cols-2">
-          <Controller
-            control={control}
-            name="amount"
-            render={({ field, fieldState }) => (
-              <Field
-                label="Amount"
-                hint="Empty takes the amount of the series"
-                error={fieldState.error && 'Enter an amount'}
-              >
-                {(props) => <MoneyInput {...field} {...props} signed={false} currency={currency} />}
-              </Field>
-            )}
-          />
-          <Controller
-            control={control}
-            name="dueDate"
-            render={({ field, fieldState }) => (
-              <Field
-                label="Due"
-                hint={dueDate !== scheduledDate && `By the schedule ${formatDate(scheduledDate)}`}
-                error={fieldState.error && 'Enter a date'}
-              >
-                {(props) => <DatePicker {...field} {...props} />}
-              </Field>
-            )}
-          />
-        </div>
-        <Field label="Notes" error={formState.errors.notes?.message}>
-          {(props) => <Textarea rows={2} {...register('notes')} {...props} />}
-        </Field>
+      <div className="grid items-start gap-4 sm:grid-cols-2">
         <Controller
           control={control}
-          name="excludeFromPlan"
-          render={({ field: { value, onChange } }) => (
-            // biome-ignore lint/a11y/noLabelWithoutControl: the switch brings its own input
-            <label className="flex min-h-9 tap-high items-center gap-3">
-              <Switch
-                aria-label="Leave out of the plan"
-                checked={value ?? false}
-                onCheckedChange={onChange}
-              />
-              Leave out of the plan
-            </label>
+          name="amount"
+          render={({ field, fieldState }) => (
+            <Field
+              label="Amount"
+              hint="Empty takes the amount of the series"
+              error={fieldState.error && 'Enter an amount'}
+            >
+              {(props) => <MoneyInput {...field} {...props} signed={false} currency={currency} />}
+            </Field>
           )}
         />
-      </FormFields>
+        <Controller
+          control={control}
+          name="dueDate"
+          render={({ field, fieldState }) => (
+            <Field
+              label="Due"
+              hint={dueDate !== scheduledDate && `By the schedule ${formatDate(scheduledDate)}`}
+              error={fieldState.error && 'Enter a date'}
+            >
+              {(props) => <DatePicker {...field} {...props} />}
+            </Field>
+          )}
+        />
+      </div>
+      <Field label="Notes" error={formState.errors.notes?.message}>
+        {(props) => <Textarea rows={2} {...register('notes')} {...props} />}
+      </Field>
+      <Controller
+        control={control}
+        name="excludeFromPlan"
+        render={({ field: { value, onChange } }) => (
+          // biome-ignore lint/a11y/noLabelWithoutControl: the switch brings its own input
+          <label className="flex min-h-9 tap-high items-center gap-3">
+            <Switch
+              aria-label="Leave out of the plan"
+              checked={value ?? false}
+              onCheckedChange={onChange}
+            />
+            Leave out of the plan
+          </label>
+        )}
+      />
     </FormDialog>
   );
 }

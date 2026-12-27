@@ -465,7 +465,9 @@ export function TransactionDialog({
       title={row ? 'Edit transaction' : 'Add a transaction'}
       onSubmit={submit}
       submitLabel={row ? 'Save' : 'Add transaction'}
-      pending={isBusy}
+      // An edit made while it looks for the other sides is noticed, and stops the save.
+      checking={formState.isSubmitting}
+      pending={save.isPending || remove.isPending}
       submitDisabled={isCreatingTag}
       dirty={formState.isDirty}
       errors={[isOutdated ? null : save.error, remove.error].flatMap(

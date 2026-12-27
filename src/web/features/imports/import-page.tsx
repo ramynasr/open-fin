@@ -10,6 +10,7 @@ import {
   type SavedImport,
 } from '@/shared/imports';
 import { Field } from '@/web/components/field';
+import { FormFields } from '@/web/components/form-fields';
 import { Money } from '@/web/components/money';
 import { PageShell } from '@/web/components/page-shell';
 import { EmptyState, ErrorState, LoadingState } from '@/web/components/states';
@@ -286,7 +287,7 @@ function Commit({
       ))}
       <form className="space-y-3" noValidate onSubmit={submit}>
         {mapping && mapping.format !== 'open-fin' && mappingFrom !== 'profile' && (
-          <div className="space-y-2">
+          <FormFields locked={isSaving}>
             <span className="flex min-h-8 items-center gap-2">
               <Checkbox id={checkId} checked={isKept} onCheckedChange={setIsKept} />
               <label htmlFor={checkId}>Give this way to read a file a name</label>
@@ -315,7 +316,7 @@ function Commit({
                 </Field>
               </div>
             )}
-          </div>
+          </FormFields>
         )}
         {open.length > 0 && (
           <div>

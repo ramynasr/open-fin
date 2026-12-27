@@ -1,6 +1,6 @@
 import { zodResolver } from '@hookform/resolvers/zod';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
-import { type FormEvent, type MouseEvent, useEffect, useRef, useState } from 'react';
+import { type FormEvent, Fragment, type MouseEvent, useEffect, useRef, useState } from 'react';
 import { Controller, type Resolver, useForm } from 'react-hook-form';
 import { toast } from 'sonner';
 import {
@@ -37,7 +37,6 @@ import { invalidate } from '@/web/lib/invalidation';
 import { currencyLabels } from '@/web/lib/kind-labels';
 import { useDefaultCurrency } from '@/web/lib/preferences';
 import { today, useToday } from '@/web/lib/today';
-import { FormFields } from './form-field';
 import { isDebt, kindLabels, typeLabels } from './labels';
 import { showSaved } from './queries';
 
@@ -244,7 +243,7 @@ export function AccountFormDialog({ account, ...dialog }: AccountFormDialogProps
         )
       }
     >
-      <FormFields key={formKey} locked={save.isPending && !isAsking}>
+      <Fragment key={formKey}>
         <Controller
           control={control}
           name="name"
@@ -383,7 +382,7 @@ export function AccountFormDialog({ account, ...dialog }: AccountFormDialogProps
             />
           )}
         </div>
-      </FormFields>
+      </Fragment>
       <ConfirmDialog
         open={dialog.open && isAsking}
         onOpenChange={setIsAsking}

@@ -95,3 +95,38 @@ for (const { name, path, open, fill, submit, sends } of cases) {
     expect(sent.filter((each) => sends.test(each))).toHaveLength(1);
   });
 }
+
+for (const { name, path, open, fill, submit, sends } of cases) {
+  test(`nothing can be typed into the form of ${name} while it is saved`, async ({
+    page,
+    freshApp,
+    consoleErrors,
+  }) => {
+    const answer = Promise.withResolvers<void>();
+    await page.route('**/api/**', async (route) => {
+      const request = route.request();
+      if (!sends.test(`${request.method()} ${new URL(request.url()).pathname}`)) {
+        return route.fallback();
+      }
+      await answer.promise;
+      await route.fulfill({
+        status: 422,
+        json: { error: { code: 'refused', message: 'Not like that' } },
+      });
+    });
+    await page.goto(`${freshApp.url}${path}`);
+    await open(page);
+    const form = page.getByRole('dialog');
+    await fill(page, form);
+    await form.getByRole('button', { name: submit, exact: true }).click();
+    await expect(form.getByRole('button', { name: 'Saving…' })).toBeVisible();
+    const fields = form.locator('input:visible, textarea:visible');
+    for (const field of await fields.all()) await expect(field).toBeDisabled();
+    // What the server refuses can be put right.
+    answer.resolve();
+    await expect(form.getByText('Not like that')).toBeVisible();
+    await expect(fields.first()).toBeEnabled();
+    await expect(form.getByRole('button', { name: submit, exact: true })).toBeFocused();
+    expect(consoleErrors.splice(0)).toEqual([expect.stringContaining('a status of 422')]);
+  });
+}

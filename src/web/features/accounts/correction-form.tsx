@@ -9,7 +9,6 @@ import { MoneyInput } from '@/web/components/money-input';
 import { api, send } from '@/web/lib/api';
 import { invalidate } from '@/web/lib/invalidation';
 import { useToday } from '@/web/lib/today';
-import { FormFields } from './form-field';
 import { isDebt } from './labels';
 
 type Values = { [K in keyof CorrectionCreate]: CorrectionCreate[K] | null };
@@ -51,39 +50,37 @@ export function CorrectionDialog({ account, ...dialog }: CorrectionDialogProps) 
       errors={save.error ? [save.error.message] : []}
       size="sm"
     >
-      <FormFields locked={save.isPending}>
-        <Controller
-          control={control}
-          name="balance"
-          render={({ field, fieldState }) => (
-            <Field label="Right balance" error={fieldState.error && 'Enter the balance'}>
-              {(props) => (
-                <MoneyInput
-                  // The button for the direction comes first and would get the focus.
-                  autoFocus
-                  currency={account.currency}
-                  defaultDirection={isDebt(account.type) ? 'out' : 'in'}
-                  {...field}
-                  {...props}
-                />
-              )}
-            </Field>
-          )}
-        />
-        <Controller
-          control={control}
-          name="date"
-          render={({ field, fieldState }) => (
-            <Field
-              label="At the end of"
-              hint="Later transactions count from this balance. Those of this day or before no longer change it."
-              error={fieldState.error?.message}
-            >
-              {(props) => <DatePicker max={lastDay} {...field} {...props} />}
-            </Field>
-          )}
-        />
-      </FormFields>
+      <Controller
+        control={control}
+        name="balance"
+        render={({ field, fieldState }) => (
+          <Field label="Right balance" error={fieldState.error && 'Enter the balance'}>
+            {(props) => (
+              <MoneyInput
+                // The button for the direction comes first and would get the focus.
+                autoFocus
+                currency={account.currency}
+                defaultDirection={isDebt(account.type) ? 'out' : 'in'}
+                {...field}
+                {...props}
+              />
+            )}
+          </Field>
+        )}
+      />
+      <Controller
+        control={control}
+        name="date"
+        render={({ field, fieldState }) => (
+          <Field
+            label="At the end of"
+            hint="Later transactions count from this balance. Those of this day or before no longer change it."
+            error={fieldState.error?.message}
+          >
+            {(props) => <DatePicker max={lastDay} {...field} {...props} />}
+          </Field>
+        )}
+      />
     </FormDialog>
   );
 }

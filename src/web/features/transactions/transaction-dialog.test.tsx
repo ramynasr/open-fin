@@ -112,6 +112,21 @@ it('sends only what was changed, and nothing when nothing was', async () => {
   expect((await changes())?.body).toEqual({ notes: null });
 });
 
+it('cannot be changed while it is saved, and can be once that failed', async () => {
+  const answer = Promise.withResolvers<object>();
+  sent = stubServer(() => answer.promise);
+  open(testRow(100));
+  const isLocked = () => field('Notes').closest('fieldset')?.disabled ?? false;
+  type('Notes', 'New');
+  press('Save');
+  await changes();
+  await waitFor(() => expect(isLocked()).toBe(true));
+  answer.resolve(refusal(422, 'x', 'Not like that'));
+  await screen.findByText('Not like that');
+  expect(isLocked()).toBe(false);
+  expect(field('Notes').value).toBe('New');
+});
+
 it.each([
   [null, 'Blue', 'blue'],
   ['red', 'No flag', null],

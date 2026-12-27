@@ -85,6 +85,8 @@ function PathForm({ folder: { path } }: { folder: ImportFolderStatus }) {
             autoComplete="off"
             autoCorrect="off"
             spellCheck={false}
+            // It gets the whole path once that is saved, in place of what is typed by then.
+            readOnly={save.isPending}
             value={text}
             onChange={(event) => {
               setText(event.target.value);
