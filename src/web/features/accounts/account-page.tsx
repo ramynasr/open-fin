@@ -266,7 +266,12 @@ function Corrections({ account, corrections }: Pick<AccountDetail, 'account' | '
           None. When your bank shows another balance, correct it from the menu above.
         </p>
       ) : (
-        <ul className="max-h-72 space-y-1 overflow-y-auto">
+        <ul
+          // biome-ignore lint/a11y/noNoninteractiveTabindex: a long list scrolls, and may have no button
+          tabIndex={0}
+          aria-label="Balance corrections"
+          className="max-h-72 space-y-1 overflow-y-auto outline-none focus-visible:ring-2 focus-visible:ring-ring"
+        >
           {corrections.map((correction) => {
             const { id, date, balance, source } = correction;
             return (
