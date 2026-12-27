@@ -11,6 +11,7 @@ import type { VanishedRow, VanishedUpdate } from '../../../shared/sync.ts';
 import { fail } from '../../lib/errors.ts';
 import { entriesNaming } from '../../lib/goals.ts';
 import { updateTransactions } from '../../lib/transactions.ts';
+import type { BatchChanges } from '../imports/commit.ts';
 import { contentKey, keyOf } from '../imports/dedupe.ts';
 import { linksToLose } from '../recurring/settle.ts';
 import { refundsNaming } from '../refunds/read.ts';
@@ -118,6 +119,24 @@ function untouchedOf(db: Db, rows: Transaction[]): Set<string> {
   return new Set(rows.filter(isUntouched).map(({ id }) => id));
 }
 
+/** Leaves theirs to the imports that added them, whose undo tells by it what the owner has changed. */
+function noteFingerprints(db: Db, ids: string[]) {
+  const rows = db.select().from(transactions).where(inArray(transactions.id, ids)).all();
+  for (const [batchId, own] of Map.groupBy(rows, ({ importBatchId }) => importBatchId)) {
+    const isIt = eq(importBatches.id, batchId ?? '');
+    const batch = db.select().from(importBatches).where(isIt).get();
+    if (!batch) continue;
+    const changes = batch.changes as BatchChanges;
+    const now = own.flatMap(({ id, fingerprint }) => (fingerprint ? [{ id, fingerprint }] : []));
+    const others = (changes.vanished ?? []).filter(({ id }) => !now.some((row) => row.id === id));
+    const vanished = [...others, ...now];
+    db.update(importBatches)
+      .set({ changes: { ...changes, vanished } satisfies BatchChanges })
+      .where(isIt)
+      .run();
+  }
+}
+
 /**
  * Deletes them, and has them forget what the bank knew them by. When the purchase posts after all, the
  * import takes it for a new one, and not for one that the owner had deleted.
@@ -125,6 +144,7 @@ function untouchedOf(db: Db, rows: Transaction[]): Set<string> {
 function remove(db: Db, connectionId: string, ids: string[]): string[] {
   if (ids.length === 0) return [];
   rememberLinks(db, ids);
+  noteFingerprints(db, ids);
   const known = transactionExternalIds;
   const isTheirs = inArray(known.transactionId, ids);
   const forgotten = db.delete(known).where(isTheirs).returning({ id: known.externalId }).all();

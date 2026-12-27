@@ -731,6 +731,30 @@ describe('rows of the import that are in the bin', () => {
   });
 });
 
+it('keeps a transfer of two rows of one import, of which one is in the bin', async () => {
+  const other = addAccount(db, { name: 'Other' }).id;
+  const { id, routes } = await upload(
+    'Date,Account,Description,Amount\n2026-03-02,CC-1,TO,-1.00\n2026-03-02,DD-2,FROM,1.00\n',
+    null,
+  );
+  await confirm(id, {
+    routes: routes.map(({ key, currency }, index) => ({
+      ...{ key, currency, accountId: index ? other : accountId },
+    })),
+  });
+  await commit(id);
+  const [out, into] = [-100, 100].map(
+    (sum) => all().find(({ amount }) => amount === sum)?.id ?? '',
+  );
+  db.insert(transfers)
+    .values({ outTransactionId: out as string, inTransactionId: into as string })
+    .run();
+  await requester(app, '/api/transactions')('DELETE', `/${out}`);
+  expect(await call('GET', `/${id}/undo`)).toMatchObject({ removed: 0, edited: 2 });
+  await undo(id, 'keep');
+  expect(db.select().from(transfers).all()).toHaveLength(1);
+});
+
 describe('deleted rows', () => {
   const twice: Parameters<typeof statement>[0] = [
     ['K1', '2026-03-03', '-5.00', 'CAFE'],
