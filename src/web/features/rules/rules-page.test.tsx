@@ -748,12 +748,16 @@ describe('the form', () => {
       await act('Lost', 'Edit…');
       await screen.findByRole('dialog', { name: 'Edit rule' });
       const changes = () => sent.filter(({ method }) => method === 'PATCH');
-      return { changes, arrive: reference.resolve };
+      const previews = () => sent.filter(({ path }) => path === '/api/rules/preview');
+      return { changes, previews, arrive: reference.resolve };
     }
 
     it('keeps what still exists, and what was typed by then', async () => {
       const { changes, arrive } = await openHeld();
       type('Name', 'Found');
+      // The server would refuse what may be gone.
+      const save = screen.getByRole<HTMLButtonElement>('button', { name: 'Save' });
+      expect(save.disabled).toBe(true);
       arrive(testReference);
       await screen.findByText('Cottage');
       press('Save');
@@ -766,9 +770,11 @@ describe('the form', () => {
     });
 
     it('drops nothing when they cannot be loaded', async () => {
-      const { changes, arrive } = await openHeld();
-      arrive(refusal(400, 'invalid', 'Not now'));
+      const { changes, previews, arrive } = await openHeld();
       type('Name', 'Found');
+      arrive(refusal(400, 'invalid', 'Not now'));
+      // It is asked for once the form knows that they do not come.
+      await waitFor(() => expect(previews()).not.toHaveLength(0));
       press('Save');
       await waitFor(() => expect(changes()).toHaveLength(1));
       expect(changes()[0]?.body).toMatchObject({

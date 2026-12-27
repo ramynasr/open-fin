@@ -222,7 +222,9 @@ export function RuleDialog(props: RuleDialogProps) {
       }
       pending={save.isPending}
       // It has to be known what it changes before it is agreed to.
-      submitDisabled={isOther || (!needsPreview && appliesNow && !!draft && !current)}
+      submitDisabled={
+        isOther || isLookingUp || (!needsPreview && appliesNow && !!draft && !current)
+      }
       dirty={JSON.stringify(values) !== JSON.stringify(stored)}
       extraActions={
         // The button has a count of its own once it changes something, and a phone room for one.
