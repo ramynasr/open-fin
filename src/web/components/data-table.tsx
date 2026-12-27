@@ -139,6 +139,11 @@ export interface DataTableProps<T extends object> {
   more?: 'idle' | 'loading' | 'error';
   onEndReached?: () => void;
 
+  /**
+   * The rows are still those of the query before, and nothing can be done with them. The headings stay
+   * in use, and so does what is in `toolbar`.
+   */
+  stale?: boolean;
   /** The first load. Keep showing the old rows while they are only being refreshed. */
   loading?: boolean;
   /** Replaces the table, for example with an `ErrorState`. */
@@ -258,6 +263,7 @@ export function DataTable<T extends object>({
   cardKeyHelp,
   more,
   onEndReached,
+  stale = false,
   loading = false,
   error,
   empty,
@@ -509,6 +515,8 @@ export function DataTable<T extends object>({
     const acts = [' ', 'Enter', 'ArrowLeft', 'ArrowRight'].includes(event.key);
     const control = activeId === null ? undefined : controlFor(activeId, event.key);
     if (destination === undefined && !acts && !control) return;
+    // Still kept from the page, which would scroll.
+    if (stale) return event.preventDefault();
     // The active row has left the list, so start again from the rows in view.
     if (!row && event.key !== 'Home' && event.key !== 'End') {
       const first = topRowId();
@@ -629,7 +637,7 @@ export function DataTable<T extends object>({
             <thead className={cn(asCards && !selection && 'sr-only')}>
               <tr aria-rowindex={1}>
                 {selection && (
-                  <HeaderCell className="pl-3">
+                  <HeaderCell className="pl-3" inert={stale}>
                     <SelectAll
                       selection={selection.value}
                       loadedIds={selectableIds}
@@ -663,7 +671,7 @@ export function DataTable<T extends object>({
               </tr>
             </thead>
             {/* New rows for each layout: only cards carry the index that measuring them needs. */}
-            <tbody key={asCards ? 'cards' : 'rows'}>
+            <tbody key={asCards ? 'cards' : 'rows'} inert={stale}>
               <Spacer height={virtualItems[0]?.start ?? 0} />
               {virtualItems.map(({ index }) => {
                 const item = items[index];
@@ -843,17 +851,20 @@ const tapHeight = (rowHeight: number) =>
 function HeaderCell({
   label,
   sorted,
+  inert,
   className,
   children,
 }: {
   label?: string;
   sorted?: SortState;
+  inert?: boolean;
   className?: string;
   children?: ReactNode;
 }) {
   return (
     <th
       scope="col"
+      inert={inert}
       aria-label={label}
       aria-sort={sorted && (sorted.desc ? 'descending' : 'ascending')}
       className={cn(

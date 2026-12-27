@@ -1427,7 +1427,8 @@ invented data in all its states.
 - Reset the selection when the query changes, and call `pruneSelection` when a complete list
   refreshes without some of its rows. A list with pages may do so too if a refresh loads as many pages
   as before. Give the query as `queryKey` too, so that the table goes back to
-  its top when it changes.
+  its top when it changes. While the rows are still those of the query before (`isPlaceholderData`),
+  give `stale`: the rows and the header box are then `inert`, and the headings stay in use.
 - Category and tag icons are stored under their lucide name. `src/web/lib/category-icons.ts` lists
   the ones the app can draw, which must include every icon of the default category tree.
 - Say what was done with `toast` of sonner. `Messages` in `app.tsx` shows it at the bottom of the

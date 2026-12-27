@@ -302,6 +302,40 @@ it('offers the balance after each row only for one account by date', async () =>
   await waitFor(() => expect(screen.queryByText('$1,234.56')).toBeNull());
 });
 
+it('leaves the rows of the filter before alone until those of the new one are there', async () => {
+  const answer = Promise.withResolvers<object>();
+  const sent = stubServer(({ path, method, query }) => {
+    if (path !== 'transactions') return method === 'GET' ? noTotals : {};
+    return query.q ? answer.promise : { items: [testRow(100)], nextCursor: null };
+  });
+  const onOpen = show();
+  const line = await rowOf('Harbour Bakery');
+  const grid = screen.getByRole('treegrid');
+  const isInert = (element: Element) => element.closest('[inert]') !== null;
+  const selectAll = screen.getByRole('checkbox', { name: 'Select all loaded rows' });
+  expect([line, selectAll].map(isInert)).toEqual([false, false]);
+
+  const search = screen.getByRole('combobox', { name: 'Search transactions' });
+  fireEvent.change(search, { target: { value: 'rope' } });
+  await waitFor(() => expect([line, selectAll].map(isInert)).toEqual([true, true]));
+  // What changes the filter or the order stays in use, and the table keeps the focus.
+  const others = [search, grid, screen.getByRole('button', { name: 'Date' })];
+  expect(others.map(isInert)).toEqual([false, false, false]);
+  act(() => grid.focus());
+  for (const key of ['ArrowDown', ' ', 'Enter', 'r', 'm']) fireEvent.keyDown(grid, { key });
+  expect(screen.queryByRole('button', { name: 'Clear selection' })).toBeNull();
+  expect(screen.queryByRole('menu')).toBeNull();
+  expect(onOpen).not.toHaveBeenCalled();
+  expect(sent.filter(({ method }) => method !== 'GET')).toEqual([]);
+
+  await act(async () => answer.resolve({ items: [testRow(101, { payeeName: 'Rope' })] }));
+  const found = await rowOf('Rope');
+  expect([found, selectAll].map(isInert)).toEqual([false, false]);
+  fireEvent.keyDown(grid, { key: 'ArrowDown' });
+  fireEvent.keyDown(grid, { key: ' ' });
+  expect(screen.getByText('1 row selected')).toBeTruthy();
+});
+
 it('shows no balance that a save has made wrong while the list cannot refresh', async () => {
   localStorage.setItem('openfin.columns.transactions', JSON.stringify({ balance: true }));
   let isBroken = false;

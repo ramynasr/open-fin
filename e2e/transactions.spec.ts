@@ -806,6 +806,44 @@ test('with the oldest first, the balances run on into what is pending', async ({
   expect(lines.at(-2)?.trim()).toBe('Pending');
 });
 
+test('nothing can be done with the rows of the filter before while the next ones load', async ({
+  page,
+  app,
+}) => {
+  const name = test.info().project.name;
+  addRows(app.databasePath, `Sorrel Stop ${name}`, 3);
+  addRows(app.databasePath, `Teasel Stop ${name}`, 2);
+  await page.goto(`/transactions?q=${encodeURIComponent(`sorrel stop ${name}`)}`);
+  await expect(rows(page)).toHaveCount(3);
+  const { promise: held, resolve: release } = Promise.withResolvers<void>();
+  await page.route('**/api/transactions?*q=teasel*', async (route) => {
+    await held;
+    await route.continue();
+  });
+  await page.getByRole('combobox', { name: 'Search transactions' }).fill(`teasel stop ${name}`);
+  await expect(page.locator('tbody[inert]')).toBeVisible();
+
+  // The mouse reaches neither the box nor the row, and the keys do nothing.
+  const box = await rows(page).first().locator('[role=checkbox]').boundingBox();
+  const cell = await rows(page)
+    .nth(1)
+    .getByText(`Sorrel Stop ${name}`, { exact: true })
+    .boundingBox();
+  if (!box || !cell) throw new Error('The rows are not on screen');
+  await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
+  await page.mouse.click(cell.x + 5, cell.y + cell.height / 2);
+  await page.getByRole('treegrid').focus();
+  for (const key of ['ArrowDown', 'Space', 'r', 'Enter']) await page.keyboard.press(key);
+  await expect(rows(page)).toHaveCount(3);
+  await expect(page.getByRole('dialog')).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'Clear selection' })).toHaveCount(0);
+
+  release();
+  await expect(rows(page)).toHaveCount(2);
+  await rows(page).first().getByRole('checkbox').click();
+  await expect(page.getByText('1 row selected')).toBeVisible();
+});
+
 test('a balance that a save made wrong is gone until the new one is there', async ({
   page,
   app,
