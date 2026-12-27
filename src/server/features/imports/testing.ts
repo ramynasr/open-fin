@@ -162,13 +162,19 @@ export function statement(
 }
 
 /**
- * Runs something and expects it to take less than so many milliseconds of work. Counts the time of
- * this thread only, so that a busy machine does not fail the test.
+ * How many milliseconds of work something takes. Counts the time of this thread only, so that it is
+ * the same on a busy machine. A slow core still needs more of it.
  */
-export function withinTime<T>(limit: number, run: () => T): T {
+export function workOf<T>(run: () => T): { result: T; time: number } {
   const start = process.threadCpuUsage();
   const result = run();
   const { user, system } = process.threadCpuUsage(start);
-  expect((user + system) / 1000).toBeLessThan(limit);
+  return { result, time: (user + system) / 1000 };
+}
+
+/** Runs something and expects it to take less than so many milliseconds of work. */
+export function withinTime<T>(limit: number, run: () => T): T {
+  const { result, time } = workOf(run);
+  expect(time).toBeLessThan(limit);
   return result;
 }

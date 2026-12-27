@@ -4,7 +4,7 @@ import { parseCsv, readTable } from './csv.ts';
 import { decode } from './decode.ts';
 import { detectCsv } from './detect.ts';
 import { examine } from './examine.ts';
-import { bytes, fixture, simpleMapping, withinTime } from './testing.ts';
+import { bytes, fixture, simpleMapping, withinTime, workOf } from './testing.ts';
 
 const today = '2026-12-01';
 const detect = (text: string, kind: 'cash' | 'credit' = 'cash') =>
@@ -449,12 +449,22 @@ describe('reading the rows', () => {
     // Letters are kept as they are, so no two of these can end up as one account.
     const letters = (i: number) =>
       [...`${i}`.padStart(5, '0')].map((digit) => 'ABCDEFGHIJ'[Number(digit)]).join('');
-    const rows = Array.from(
-      { length: 40_000 },
-      (_, i) => `2026-01-02,A,-5.00,${letters(i)},100.00`,
-    );
-    const text = `Date,Name,Amount,Account Number,Balance\n${rows.join('\n')}\n`;
-    expect(withinTime(8000, () => detect(text)).questions).toHaveLength(40_000);
+    const timeFor = (count: number) => {
+      const rows = Array.from(
+        { length: count },
+        (_, i) => `2026-01-02,A,-5.00,${letters(i)},100.00`,
+      );
+      const text = `Date,Name,Amount,Account Number,Balance\n${rows.join('\n')}\n`;
+      const { result, time } = workOf(() => detect(text));
+      expect(result.questions).toHaveLength(count);
+      return time;
+    };
+    // The first one also pays for getting the code ready.
+    timeFor(2500);
+    const few = timeFor(2500);
+    // Sixteen times the rows take 12 to 15 times as long, on a fast core and a slow one alike. With a
+    // walk through all rows for each account it was more than 80 times.
+    expect(timeFor(40_000) / few).toBeLessThan(40);
   });
 });
 
