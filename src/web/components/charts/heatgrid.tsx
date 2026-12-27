@@ -145,14 +145,16 @@ export function Heatgrid({
     ({ row, column }) => frame.current?.querySelector(`[data-index="${row}"]`)?.children[column],
   );
   const isOnPaper = useOnPaper();
-  const isLong = groups.length > mostDrawn && !isOnPaper;
+  const hasMany = groups.length > mostDrawn;
+  const isLong = hasMany && !isOnPaper;
   const widest = useMemo(
     () => (isLong ? widestRows(groups, extraColumns) : []),
     [isLong, groups, extraColumns],
   );
   const top = useTop(frame, isLong);
   const virtualizer = useWindowVirtualizer({
-    enabled: isLong,
+    // Also on paper. Else it would have no rows for a moment after that, and the focus would be lost.
+    enabled: hasMany,
     count: groups.length,
     estimateSize: () => ROW,
     overscan: 10,
@@ -211,6 +213,10 @@ export function Heatgrid({
       stop={grid.place.row === index ? grid.place.column : null}
     />
   );
+  // Drawn the same way in both cases, so that printing makes no row anew, which would lose the focus.
+  const drawn = isLong
+    ? virtualizer.getVirtualItems()
+    : groups.map((_, index) => ({ index, start: top, end: top }));
   let drawnTo = top;
 
   return (
@@ -258,20 +264,18 @@ export function Heatgrid({
           </tr>
         </thead>
         <tbody>
-          {isLong
-            ? virtualizer.getVirtualItems().map(({ index, start, end }) => {
-                const group = groups[index];
-                if (!group) return null;
-                const gap = start - drawnTo;
-                drawnTo = end;
-                return (
-                  <Fragment key={group.key}>
-                    <RowGap height={gap} />
-                    {row(group, index)}
-                  </Fragment>
-                );
-              })
-            : groups.map((group, index) => row(group, index))}
+          {drawn.map(({ index, start, end }) => {
+            const group = groups[index];
+            if (!group) return null;
+            const gap = start - drawnTo;
+            drawnTo = end;
+            return (
+              <Fragment key={group.key}>
+                <RowGap height={gap} />
+                {row(group, index)}
+              </Fragment>
+            );
+          })}
           {isLong && <RowGap height={top + virtualizer.getTotalSize() - drawnTo} />}
           {totals && row(totals, groups.length, true)}
         </tbody>
