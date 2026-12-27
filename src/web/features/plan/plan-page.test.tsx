@@ -591,6 +591,37 @@ it('opens the lines of a figure, and counts one of them as a bill', async () => 
   });
 });
 
+it('says that the names could not load, and does not call everything uncategorised', async () => {
+  open();
+  const plain = globalThis.fetch;
+  let isDown = true;
+  vi.stubGlobal('fetch', async (input: string, init?: RequestInit) =>
+    isDown && input.startsWith('/api/reference')
+      ? refusal(400, 'down', 'The names could not be read')
+      : plain(input, init),
+  );
+  expect((await screen.findByRole('alert')).textContent).toContain('The names could not be read');
+  expect(document.body.textContent).not.toContain('Uncategorised');
+  isDown = false;
+  press('Try again');
+  expect(await textOf('Other spending')).toMatch(/Car1 line/);
+  expect(screen.queryByRole('alert')).toBeNull();
+});
+
+it('calls only what has no category uncategorised', async () => {
+  const unknown = testId(19);
+  const lines = [line(101, '2026-05-02', -3_000, null), line(102, '2026-05-03', -1_250, unknown)];
+  open(answerFor({ lines, items: [], categoryPaths: new Map([[unknown, [unknown]]]) }), {
+    path: '/plan?open=other&key=none',
+    lines: lines.map((one) => planLine(one)),
+  });
+  const panel = await screen.findByRole('dialog', { name: 'Uncategorised' });
+  const rows = (await within(panel).findAllByRole('row')).map(({ textContent }) => textContent);
+  expect(rows.filter((text) => text?.includes('Uncategorised'))).toHaveLength(1);
+  const groups = screen.getByText('Other spending', { selector: 'h2' }).closest('section');
+  expect(groups?.textContent?.match(/Uncategorised/g)).toHaveLength(1);
+});
+
 it('asks for more lines only once the ones above are up to date', async () => {
   const list = serveLongList((id) => planLine(line(id, '2026-05-03', -100, car)), {
     total: { currency: 'CAD', amount: 20_100, count: 201 },

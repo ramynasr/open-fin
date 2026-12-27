@@ -21,7 +21,7 @@ import {
   useOpenDetail,
   wholeReport,
 } from './detail-search';
-import { LinesTable, payeeOf, RegisterLink } from './lines-panel';
+import { categoryText, LinesTable, payeeOf, RegisterLink } from './lines-panel';
 import { reportLinesOptions } from './queries';
 import { currencyNames, datesOf, periodLabel, spanLabel, typeLabels } from './report-search';
 import { GroupTable, shareText } from './report-table';
@@ -255,7 +255,7 @@ export function LargestLines({ lines, currency, reference }: LargestLinesProps) 
           <div className="min-w-0">
             <div className="truncate">{payeeOf(line)}</div>
             <div className="truncate text-xs text-muted-foreground">
-              {formatDate(line.date)}, {names.get(line.categoryId ?? '') ?? 'Uncategorised'}
+              {formatDate(line.date)}, {categoryText(names, line.categoryId)}
             </div>
           </div>
           <Money amount={line.amount} currency={currency} tone="direction" />

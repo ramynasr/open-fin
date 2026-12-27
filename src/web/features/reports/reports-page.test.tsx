@@ -1,3 +1,4 @@
+import { QueryClientProvider } from '@tanstack/react-query';
 import { createMemoryHistory } from '@tanstack/react-router';
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
@@ -14,9 +15,11 @@ import {
 } from '@/shared/reports';
 import { App } from '@/web/app';
 import { openPage, refusal, scrollToEnd, serveLongList } from '@/web/features/records/testing';
+import { createQueryClient } from '@/web/lib/api';
 import { formatDate } from '@/web/lib/date-text';
 import { testId, testReference } from '@/web/lib/testing';
 import { createAppRouter } from '@/web/router';
+import { LinesTable } from './lines-panel';
 import { periodLabel } from './report-search';
 
 const food = testId(10);
@@ -240,6 +243,29 @@ it('opens the lines behind a figure from its link, and links to the same ones in
   await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
   expect(search().q).toBe('line');
   expect([search().currency, search().group]).toEqual([undefined, undefined]);
+});
+
+it('says that the lines could not load without the names of their categories', async () => {
+  let isDown = true;
+  vi.stubGlobal('fetch', async () =>
+    isDown ? refusal(400, 'down', 'Down') : Response.json(testReference),
+  );
+  const items = [line(101, -100, [car]), line(102, -100, [])];
+  const lines = { data: { pages: [{ items }], pageParams: [undefined] }, isPending: false };
+  const { container } = render(
+    <QueryClientProvider client={createQueryClient()}>
+      <LinesTable label="Lines" currency="CAD" lines={lines as never} />
+    </QueryClientProvider>,
+  );
+  expect(container.textContent).not.toContain('Uncategorised');
+  await screen.findByText('The lines could not load');
+  expect(container.textContent).not.toContain('Uncategorised');
+  isDown = false;
+  fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
+  expect(texts(await screen.findByRole('grid')).map((text) => text.split(' | ')[2])).toEqual([
+    'Car',
+    'Uncategorised',
+  ]);
 });
 
 it('asks for more lines only once the ones above are up to date', async () => {

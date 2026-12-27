@@ -158,17 +158,17 @@ interface LinesTableProps {
 
 /** The lines behind a figure as a list, newest first, with more of them on scrolling. */
 export function LinesTable({ label, currency, lines, className }: LinesTableProps) {
-  const { data: reference } = useReference();
+  const reference = useReference();
   const rows = useMemo(() => lines.data?.pages.flatMap(({ items }) => items) ?? [], [lines.data]);
 
-  const names = new Map(reference?.categories.map(({ id, name }) => [id, name]));
+  const names = new Map(reference.data?.categories.map(({ id, name }) => [id, name]));
   const columns: DataColumn<LedgerLine>[] = [
     { id: 'date', header: 'Date', width: 110, cell: ({ date }) => formatDate(date) },
     { id: 'payee', header: 'Payee', cell: payeeCell },
     {
       id: 'category',
       header: 'Category',
-      cell: ({ categoryId }) => names.get(categoryId ?? '') ?? 'Uncategorised',
+      cell: ({ categoryId }) => categoryText(names, categoryId),
     },
     {
       id: 'amount',
@@ -179,6 +179,11 @@ export function LinesTable({ label, currency, lines, className }: LinesTableProp
     },
   ];
 
+  function retry() {
+    if (lines.isError) void lines.refetch();
+    if (reference.isError) void reference.refetch();
+  }
+
   return (
     <DataTable
       label={label}
@@ -186,11 +191,11 @@ export function LinesTable({ label, currency, lines, className }: LinesTableProp
       columns={columns}
       getRowId={({ id }) => id}
       getRowLabel={payeeOf}
-      loading={lines.isPending}
+      // Without the names of categories, every line would look as if it had none.
+      loading={lines.isPending || reference.isPending}
       error={
-        lines.isError &&
-        rows.length === 0 && (
-          <ErrorState title="The lines could not load" onRetry={() => void lines.refetch()} />
+        ((lines.isError && rows.length === 0) || (reference.isError && !reference.data)) && (
+          <ErrorState title="The lines could not load" onRetry={retry} />
         )
       }
       more={moreRows(lines)}
@@ -230,6 +235,10 @@ const payeeCell = (line: LedgerLine) => (
     )}
   </>
 );
+
+/** The name of a category, given those of all of them. Null is a line without one. */
+export const categoryText = (names: ReadonlyMap<string, string>, id: string | null) =>
+  id === null ? 'Uncategorised' : (names.get(id) ?? '');
 
 /** Who a line was paid to or came from, or the next best text there is. */
 export const payeeOf = ({ payeeName, originalDescription, notes }: LedgerLine) =>

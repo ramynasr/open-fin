@@ -11,7 +11,7 @@ import { Money } from '@/web/components/money';
 import { EmptyState, ErrorState } from '@/web/components/states';
 import { Button, buttonVariants } from '@/web/components/ui/button';
 import { Sheet, SheetContent, SheetDescription, SheetTitle } from '@/web/components/ui/sheet';
-import { payeeOf } from '@/web/features/reports/lines-panel';
+import { categoryText, payeeOf } from '@/web/features/reports/lines-panel';
 import { ApiError } from '@/web/lib/api';
 import { formatDate, formatMonth } from '@/web/lib/date-text';
 import { moreRows } from '@/web/lib/more-rows';
@@ -69,7 +69,7 @@ function Lines({ month, drill, title, register }: Opened) {
 
   const columns = useMemo(() => {
     const names = new Map(reference?.categories.map(({ id, name }) => [id, name]));
-    const nameOf = ({ categoryId }: PlanLine) => names.get(categoryId ?? '') ?? 'Uncategorised';
+    const nameOf = ({ categoryId }: PlanLine) => categoryText(names, categoryId);
     const amount = (line: PlanLine) => (
       <span className="inline-flex flex-col items-end">
         <Money amount={line.amount} currency={line.currency} tone="direction" />

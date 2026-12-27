@@ -26,6 +26,7 @@ import { usePlanChange } from './queries';
 import {
   BillsSection,
   GoalsSection,
+  groupName,
   IncomeSection,
   itemName,
   OtherSection,
@@ -39,13 +40,19 @@ const description = 'What comes in this month, what is spoken for, and what is l
 export function PlanPage() {
   const search = useSearch({ from: '/plan' });
   const change = usePlanSearch();
-  const { data, error, refetch, isPlaceholderData } = useQuery(planQuery(useToday(), search.month));
-  // Without the names of categories, everything would look uncategorised for a moment.
-  const { isPending: areNamesPending } = useReference();
+  const plan = useQuery(planQuery(useToday(), search.month));
+  // Without the names of categories, everything would look uncategorised.
+  const reference = useReference();
+  const { data, isPlaceholderData } = plan;
+  const error = plan.error ?? reference.error;
   // A link can be older than the year that has a plan.
   const isOutOfReach = error instanceof ApiError && error.code === 'out_of_reach';
-  if (data && !isOutOfReach && !areNamesPending) {
+  if (data && !isOutOfReach && reference.data) {
     return <Plan {...{ data, search, isPlaceholderData }} />;
+  }
+  function retry() {
+    if (plan.isError) void plan.refetch();
+    if (reference.isError) void reference.refetch();
   }
   return (
     <PageShell title="Plan" description={description}>
@@ -61,7 +68,7 @@ export function PlanPage() {
           }
         />
       ) : error ? (
-        <ErrorState description={error.message} onRetry={() => void refetch()} />
+        <ErrorState description={error.message} onRetry={retry} />
       ) : (
         <LoadingState label="Loading the plan" />
       )}
@@ -197,7 +204,7 @@ function openedIn(
   }
   if (open === 'other') {
     const group = other.groups.find((each) => each.key === key);
-    const name = group && (names.get(group.key) ?? 'Uncategorised');
+    const name = group && groupName(names, group.key);
     return opened(name ?? sectionNames.other, group?.register);
   }
   const { rows, leftOut } = plan[open];
