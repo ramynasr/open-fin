@@ -385,6 +385,20 @@ describe('when other records take the place of those shown', () => {
     await expect(post(), 'one of now can be tried again').rejects.toThrow('Failed to fetch');
   });
 
+  it('leaves a request that was cancelled as cancelled', async () => {
+    await openOne();
+    const answer = fetch;
+    const gate = Promise.withResolvers<Response>();
+    vi.stubGlobal('fetch', () => gate.promise);
+    const cancel = new AbortController();
+    const cancelled = fetchData('/api/health', { signal: cancel.signal });
+    vi.stubGlobal('fetch', answer);
+    await replace();
+    cancel.abort();
+    gate.reject(cancel.signal.reason);
+    await expect(cancelled).rejects.toBe(cancel.signal.reason);
+  });
+
   it('does not let an operation go on that looks something up in the new ones', async () => {
     await openOne();
     const records = recordsNow();
