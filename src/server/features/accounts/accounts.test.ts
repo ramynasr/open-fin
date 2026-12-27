@@ -1,6 +1,7 @@
 import { and, eq, sql } from 'drizzle-orm';
 import { beforeEach, describe, expect, it } from 'vitest';
 import {
+  accounts,
   accountBalanceAnchors as anchors,
   goalEntries,
   goals,
@@ -28,7 +29,6 @@ import { saveAnchor } from '../../lib/anchors.ts';
 import { registerListener } from '../../lib/hooks.ts';
 import { accountBalance } from '../../lib/ledger.ts';
 import { addAccount, addCategory, addTag, addTransaction, testApp } from '../../lib/testing.ts';
-import { settle } from '../recurring/settle.ts';
 
 let { app, db } = testApp();
 beforeEach(() => {
@@ -564,7 +564,6 @@ describe('another currency', () => {
     expect((await toDollars(id)).body.error.details).toEqual(counted);
 
     await toDollars(id, { currencyConfirmed: true });
-    settle(db);
     const statusOf = (one: string) =>
       db.select().from(recurringOccurrences).where(eq(recurringOccurrences.id, one)).get()?.status;
     expect(lost.map(statusOf)).toEqual(['open', 'open']);
@@ -583,8 +582,8 @@ describe('another currency', () => {
     const other = await create({ name: 'Other' });
     paid(joint, id);
     addTransaction(db, { accountId: other, amount: -300 });
-    // What that opens again waits for the next settling.
-    expect((await toDollars(id, { currencyConfirmed: true })).status).toBe(200);
+    // Without the settling that a change by the owner brings along.
+    db.update(accounts).set({ currency: 'USD' }).where(eq(accounts.id, id)).run();
     expect((await toDollars(other)).body.error.details).toEqual({ transactions: 1, transfers: 0 });
   });
 
@@ -592,7 +591,6 @@ describe('another currency', () => {
     const [id, joint] = [await create(), await create({ name: 'Joint' })];
     const [bill] = paid(id, joint);
     expect((await toDollars(id)).status).toBe(200);
-    settle(db);
     const isIt = eq(recurringOccurrences.id, bill ?? '');
     expect(db.select().from(recurringOccurrences).where(isIt).get()?.status).toBe('open');
   });

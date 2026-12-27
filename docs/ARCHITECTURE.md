@@ -98,8 +98,8 @@ Requests for any other host name are refused, and so are changes sent by another
   conversion; aggregates are computed per currency. Another currency for an account with transactions,
   also when they are all in the bin, leaves every figure as it is, so the server answers 409 `currency_in_use`, with what it would change in the
   details, until the request has `currencyConfirmed: true`. An account without transactions changes freely,
-  also when another account paid a bill of it: the next `settle` lets go of that payment, and its date is
-  open again.
+  also when another account paid a bill of it: `settle` runs at once and lets go of that payment, and its
+  date is open again.
 - **Dates**: posted dates are `YYYY-MM-DD` text, compared lexically. Timestamps are ISO-8601 UTC
   text. A month key is `YYYY-MM`.
 - **Ids**: UUIDv7 text primary keys.
@@ -1830,8 +1830,9 @@ A series is a schedule with an amount, a payee and an account. An occurrence is 
 - The link is `transactions.recurring_occurrence_id`, written with `linkOccurrences`. `status` is `paid`
   exactly when a live transaction has the link. The owner takes a link away, which the whole series
   remembers, and so does deleting the transaction. **Matching itself only adds links**, with one exception:
-  it lets go of a transaction that was moved to an account in another currency. On a deleted transaction
-  the link stays only if it was made by hand, so that restoring it brings the link back.
+  it lets go of a transaction that is in another currency than the series, because it was moved or an account
+  got another currency. On a deleted transaction the link stays only if it was made by hand, so that
+  restoring it brings the link back, unless the currencies differ by then.
 - A linked transaction changes in nothing else: its category and exclusions stay what they were.
 - **Detection** is `detectSeries(db, today)`, worked out anew for each `GET /api/recurring/detected` and
   stored nowhere. It looks at the last 37 months of transactions without a link, by payee, account and

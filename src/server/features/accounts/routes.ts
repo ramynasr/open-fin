@@ -48,10 +48,16 @@ export const accountsRoutes = new Hono()
   .get('/:accountId', param, validate('query', accountQuery), (c) =>
     c.json(readDetail(c.var.db, c.req.valid('param').accountId, c.req.valid('query'))),
   )
-  .patch('/:accountId', param, validate('json', accountUpdate), (c) => {
-    const updated = updateAccount(c.var.db, c.req.valid('param').accountId, c.req.valid('json'));
-    balancesChanged(c.var.db);
-    return c.json(updated);
+  .patch('/:accountId', param, validate('json', accountUpdate), async (c) => {
+    const { db } = c.var;
+    const { accountId } = c.req.valid('param');
+    const { account, changedIds } = updateAccount(db, accountId, c.req.valid('json'));
+    if (changedIds.length > 0) {
+      // They are matched already.
+      await emit('transactions.changed', { db, transactionIds: changedIds, source: 'recurring' });
+    }
+    balancesChanged(db);
+    return c.json(account);
   })
   .delete('/:accountId', param, validate('json', accountDelete), async (c) => {
     const { db } = c.var;
