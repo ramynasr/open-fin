@@ -6,3 +6,12 @@ import { type SQLWrapper, sql } from 'drizzle-orm';
  */
 export const inIds = (column: SQLWrapper, ids: Iterable<string>) =>
   sql`${column} in (select value from json_each(${JSON.stringify([...ids])}))`;
+
+/**
+ * `inIds`, as an equality when there is one id: SQLite then knows that the rows of an index are in order
+ * after it, as those of one account are.
+ */
+export const isAmong = (column: SQLWrapper, ids: string[]) => {
+  const [only, ...others] = ids;
+  return only !== undefined && others.length === 0 ? sql`${column} = ${only}` : inIds(column, ids);
+};

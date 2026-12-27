@@ -98,6 +98,8 @@ export interface LedgerFilter extends RecordFilter {
    * income total is made of.
    */
   countsAs?: 'income' | 'expense';
+  /** The same as if nothing was excluded: of what is, also what it would count as. */
+  wouldCountAs?: 'income' | 'expense';
   /** What `line.inReports` says. */
   inReports?: boolean;
   reviewed?: boolean;
@@ -106,6 +108,9 @@ export interface LedgerFilter extends RecordFilter {
   hasFiles?: boolean;
   /** What is not reviewed, or has no category. */
   toReview?: boolean;
+  currency?: Currency;
+  /** Only among the lines that this filter finds as well. */
+  within?: LedgerFilter;
 }
 
 export interface Totals {

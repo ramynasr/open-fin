@@ -24,7 +24,7 @@ import {
   withPicked,
 } from './filters.ts';
 import { idSchema } from './ids.ts';
-import { countsIn, type LedgerLine } from './ledger.ts';
+import { countsIn, type LedgerFilter, type LedgerLine } from './ledger.ts';
 import type { CategoryKind, colourNames } from './lists.ts';
 import { type Currency, currencySchema, leadingFirst } from './money.ts';
 import { shareOf } from './rounding.ts';
@@ -304,10 +304,15 @@ export const sumLines = (
   lines: readonly LedgerLine[],
   config: AnyConfig,
   part?: ReportPart,
-): number => {
-  const sum = lines.reduce((total, { amount }) => total + amount, 0);
-  return sum === 0 ? 0 : sum * signOf(config, part);
-};
+): number =>
+  signed(
+    lines.reduce((total, { amount }) => total + amount, 0),
+    config,
+    part,
+  );
+/** The plain sum of the lines behind a figure, as the report shows it. */
+export const signed = (sum: number, config: AnyConfig, part?: ReportPart): number =>
+  sum === 0 ? 0 : sum * signOf(config, part);
 
 interface Tally {
   figure: Figure;
@@ -361,7 +366,7 @@ function trailsOf(
   return [trail.length > 0 ? trail : [last]];
 }
 
-const parentsIn = (categories: readonly ReportCategory[]) =>
+const parentsIn = (categories: readonly Pick<ReportCategory, 'parentId'>[]) =>
   new Set(categories.map(({ parentId }) => parentId));
 
 /**
@@ -549,6 +554,73 @@ export function reportLines(
       (!period || isInPeriod(line)) &&
       (!group || isInGroup(line)),
   );
+}
+
+/** The days of a report's buckets from one key to another, which may be keys of another bucket. */
+function daysOf(period: string, bucket: ReportConfig['bucket']): DateRange {
+  const [first, last] = periodEnds(period);
+  const monthsOf = (key: string) => {
+    const year = key.slice(0, 4);
+    return periodsIn({ from: `${year}-01`, to: `${year}-12` }, 'month');
+  };
+  const start = monthsOf(first).find((month) => periodOf(month, bucket) >= first);
+  const end = monthsOf(last).findLast((month) => periodOf(month, bucket) <= last);
+  // Dates compare as text, so these need not be days that there are. Without a month in the year of the
+  // key it is what comes after all days of that year, and before them.
+  return {
+    from: `${start ?? first.slice(0, 4)}-${start ? '01' : '99'}`,
+    to: `${end ?? last.slice(0, 4)}-${end ? '31' : '00'}`,
+  };
+}
+
+/**
+ * What `reportLines` picks, as a filter for the ledger: among the lines of the report, those behind one
+ * figure of it. Null when there can be none.
+ */
+export function figureFilter(
+  config: ReportConfig,
+  {
+    categories,
+    tags,
+  }: { categories: readonly Pick<ReportCategory, 'parentId'>[]; tags: readonly { id: string }[] },
+  { currency, period, part, group }: Drill,
+): LedgerFilter | null {
+  const { type, by, bucket, refunds } = config;
+  const side = part ?? type;
+  if (side === 'refunds' && type === 'income') return null;
+  const found: LedgerFilter = {
+    ...{ scope: 'all', currency },
+    ...(side !== 'net' && { wouldCountAs: side === 'income' ? 'income' : 'expense' }),
+    ...(side === 'refunds' && { direction: 'in' }),
+    ...(side === 'spending' && refunds === 'separate' && { direction: 'out' }),
+    ...(period && daysOf(period, bucket)),
+  };
+  if (!group) return found;
+
+  const { ids, own, none: hasNone } = readKeys(group.keys);
+  const parents = parentsIn(categories);
+  const named: Picked = {
+    ids,
+    // Only a category that has others under it has a part of its own.
+    own: by === 'category' ? own.filter((id) => parents.has(id)) : [],
+    none: hasNone && by !== 'account',
+  };
+  if (group.except && by === 'tag') {
+    // A line can have one of these tags and another one too, and is then in the group of that.
+    const others = {
+      ...noRecords,
+      ids: tags.map(({ id }) => id).filter((id) => !ids.includes(id)),
+      none: !hasNone,
+    };
+    return hasRecords(others)
+      ? { ...found, ...withPicked({}, 'tags', { wanted: others, left: noRecords }) }
+      : null;
+  }
+  if (!hasRecords(named)) return group.except ? found : null;
+  const picked = group.except
+    ? { wanted: noRecords, left: named }
+    : { wanted: named, left: noRecords };
+  return { ...found, ...withPicked({}, recordLists[by], picked) };
 }
 
 export interface RegisterFilter {

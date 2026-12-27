@@ -1,4 +1,5 @@
 import type { Db } from '../../../db/client.ts';
+import { tags } from '../../../db/schema/index.ts';
 import { compareReports } from '../../../shared/compared-report.ts';
 import { compareRange, type RangeComparison } from '../../../shared/comparison.ts';
 import { resolveRange, today } from '../../../shared/dates.ts';
@@ -10,18 +11,17 @@ import {
 } from '../../../shared/detail.ts';
 import { type Filter, toLedgerFilter } from '../../../shared/filters.ts';
 import type { LedgerLine } from '../../../shared/ledger.ts';
-import { categoryKinds } from '../../../shared/lists.ts';
 import { type ExportLayout, reportCsv, reportFileName } from '../../../shared/report-table.ts';
 import {
   buildReport,
   type Drill,
+  figureFilter,
   periodsShown,
   type Report,
   type ReportConfig,
   type ReportLinesPage,
   type ReportRange,
-  reportLines,
-  sumLines,
+  signed,
 } from '../../../shared/reports.ts';
 import {
   buildSummary,
@@ -29,8 +29,15 @@ import {
   type SummaryQuery,
   summaryRange,
 } from '../../../shared/summary.ts';
-import { ledgerLines, recordsBegin } from '../../lib/ledger.ts';
-import { readReference } from '../reference/service.ts';
+import {
+  type LedgerSum,
+  latestLines,
+  ledgerLines,
+  recordsBegin,
+  sumLedger,
+} from '../../lib/ledger.ts';
+import { whileSame } from '../../lib/while-same.ts';
+import { readCategories, readReference } from '../reference/service.ts';
 
 /** The accounts whose lines a report counts. Its records begin with the first line of these. */
 const scopeOf = ({ excluded }: Pick<ReportConfig, 'excluded'>) =>
@@ -106,7 +113,18 @@ export function exportReport(
 }
 
 const cursorOf = ({ date, id }: LedgerLine) => `${date}_${id}`;
+/** By value and not by position, so that a line that is gone since does not lose the place. */
+function placeOf(cursor: string) {
+  const [date = '', ...id] = cursor.split('_');
+  return { date, id: id.join('_') };
+}
 
+const noLines: LedgerSum = { count: 0, amount: 0, kinds: [] };
+
+/**
+ * One page of the lines behind a figure. The ledger picks them, so that no page builds the whole report.
+ * What all of them come to is worked out once for all pages.
+ */
 export function readReportLines(
   db: Db,
   config: ReportConfig,
@@ -114,17 +132,23 @@ export function readReportLines(
   drill: Drill,
   { cursor, limit }: { cursor?: string; limit: number },
 ): ReportLinesPage {
-  const { lines, range } = readLines(db, config, filter);
-  const found = reportLines(lines, config, readReference(db, true), drill).reverse();
-  // By value and not by position, so that a line that is gone since does not lose the place.
-  const rest = cursor ? found.filter((line) => cursorOf(line) < cursor) : found;
-  const items = rest.slice(0, limit);
+  const within = toLedgerFilter(filter, scopeOf(config), today());
+  const { from = null, to = null } = within;
+  const categories = readCategories(db);
+  const figure = figureFilter(config, { categories, tags: db.select().from(tags).all() }, drill);
+  const wanted = figure && { ...figure, within };
+  const { count, amount, kinds } = wanted
+    ? whileSame(db, JSON.stringify(wanted), () => sumLedger(db, wanted))
+    : noLines;
+  const after = cursor ? placeOf(cursor) : undefined;
+  const found = wanted && count > 0 ? latestLines(db, wanted, { after, limit: limit + 1 }) : [];
+  const items = found.slice(0, limit);
   const last = items.at(-1);
   return {
     items,
-    nextCursor: last && rest.length > limit ? cursorOf(last) : null,
-    total: { amount: sumLines(found, config, drill.part), count: found.length },
-    kinds: categoryKinds.filter((kind) => found.some((line) => line.kind === kind)),
-    range,
+    nextCursor: last && found.length > limit ? cursorOf(last) : null,
+    total: { amount: signed(amount, config, drill.part), count },
+    kinds,
+    range: { from, to },
   };
 }

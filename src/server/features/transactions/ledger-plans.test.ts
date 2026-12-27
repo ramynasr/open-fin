@@ -2,7 +2,7 @@ import { and, eq, gt } from 'drizzle-orm';
 import { beforeAll, describe, expect, it, vi } from 'vitest';
 import { transactions } from '../../../db/schema/index.ts';
 import type { Filter } from '../../../shared/filters.ts';
-import { type LedgerFilter, ledgerLines } from '../../lib/ledger.ts';
+import { type LedgerFilter, latestLines, ledgerLines } from '../../lib/ledger.ts';
 import { createTestDb } from '../../lib/testing.ts';
 import { fillLedger } from '../../lib/testing-ledger.ts';
 import { listTransactions, recentTransactions, totalTransactions } from './read.ts';
@@ -84,6 +84,54 @@ it('reads all rows as they lie when nothing limits them', () => {
   // Through the index on the date it would look up each of them.
   const [plan] = plansOf(() => ledgerLines(db, { scope: 'all', flagged: true }));
   expect(plan).toMatch(/^SCAN transactions$/m);
+});
+
+describe('a range of dates', () => {
+  const planOf = (filter: Partial<LedgerFilter>) =>
+    plansOf(() => ledgerLines(db, { scope: 'reports', ...filter })).at(-1);
+
+  it('that holds most of the records is read as they lie, and a shorter one by its index', () => {
+    // The records are of 2023-01-01 to 2026-06-30.
+    for (const range of [{ from: '2023-06-01' }, { to: '2026-01-31' }, { to: '2199-12-31' }]) {
+      expect(planOf(range)).toMatch(/^SCAN transactions$/m);
+    }
+    for (const range of [{ from: '2025-01-01' }, { to: '2024-06-30' }, { from: '2199-01-01' }]) {
+      expect(planOf(range)).toMatch(/^SEARCH transactions USING INDEX transactions_date /m);
+    }
+  });
+
+  it('of one account goes by the account, however long it is', () => {
+    const plan = planOf({ from: '2023-01-02', accountIds: ['everyday'] });
+    expect(plan).toMatch(/^SEARCH transactions USING INDEX transactions_\w+ \(account_id=\?/m);
+  });
+
+  it('is the shorter of two when one filter is within another', () => {
+    const wide = { scope: 'reports', from: '2023-01-02', to: '2026-06-29' } as const;
+    expect(planOf({ ...march, within: wide })).toContain(inDays);
+    expect(planOf({ ...wide, within: { scope: 'reports', ...march } })).toContain(inDays);
+  });
+});
+
+it('takes the latest lines from the index on the date, without sorting all that match', () => {
+  const filter = { scope: 'all', wouldCountAs: 'expense', within: { scope: 'reports' } } as const;
+  const after = { date: '2025-03-31', id: 'row' };
+  const [first, next] = [undefined, after].map((place) =>
+    plansOf(() => latestLines(db, filter, { after: place, limit: 50 })).at(-1),
+  );
+  expect(first).toContain('SCAN transactions USING INDEX transactions_date');
+  expect(next).toContain('SEARCH transactions USING INDEX transactions_date (date<?)');
+  for (const plan of [first, next]) expect(plan).toContain('FOR LAST TERM OF ORDER BY');
+});
+
+it('begins a page of the latest lines where the one before ended', () => {
+  const run = vi.spyOn(db.$client, 'prepare');
+  const filter = { scope: 'all', from: '2023-01-02', to: '2026-06-29' } as const;
+  latestLines(db, filter, { after: { date: '2025-03-31', id: 'row' }, limit: 50 });
+  const query = run.mock.calls.map(([text]) => text).at(-1);
+  run.mockRestore();
+  // Only one last day, that of the page, and the first day of the filter.
+  expect(query?.match(/"transactions"\."date" <= \?/g)).toHaveLength(1);
+  expect(query?.match(/"transactions"\."date" >= \?/g)).toHaveLength(1);
 });
 
 describe('a page of the register', () => {

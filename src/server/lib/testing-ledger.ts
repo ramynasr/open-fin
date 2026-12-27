@@ -15,7 +15,7 @@ import { addDays } from '../../shared/dates.ts';
 import { named } from '../../shared/names.ts';
 
 /** The day the made-up records begin, and how many days they cover: three and a half years. */
-export const firstDay = '2023-01-01';
+const firstDay = '2023-01-01';
 const days = 1277;
 
 /**

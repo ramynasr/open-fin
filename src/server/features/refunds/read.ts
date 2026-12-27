@@ -122,7 +122,7 @@ function readRefunds(db: Db, where: SQL | undefined, on: string): Refund[] {
 
 /** Those still expected, the earliest first. */
 export const listExpected = (db: Db, on: string): Refund[] =>
-  readRefunds(db, undefined, on).filter(({ status }) => status === 'expected');
+  readRefunds(db, isNull(creditAccount.id), on);
 
 export function listRefunds(db: Db, on: string): RefundList {
   const all = readRefunds(db, undefined, on);
