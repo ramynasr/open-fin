@@ -100,8 +100,9 @@ export function settle(db: Db): string[] {
 }
 
 /**
- * Payments on an account in another currency than that of the series. With `next`, those to or from that
- * account once it has its new currency: others can be there until the next `settle`.
+ * Payments on an account in another currency than that of the series, whatever is stored about what they
+ * paid: one that was restored has its link before that counts as paid again. With `next`, those to or from
+ * that account once it has its new currency.
  */
 function paidInOtherCurrency(db: Db, next?: Pick<typeof accounts.$inferSelect, 'id' | 'currency'>) {
   const stored = next
@@ -116,7 +117,6 @@ function paidInOtherCurrency(db: Db, next?: Pick<typeof accounts.$inferSelect, '
     .innerJoin(transactions, and(pays, isLive))
     .where(
       and(
-        eq(occurrences.status, 'paid'),
         ne(transactions.accountId, series.accountId),
         next && or(eq(transactions.accountId, next.id), eq(series.accountId, next.id)),
         sql`${currencyOf(transactions.accountId)} <> ${currencyOf(series.accountId)}`,
@@ -131,7 +131,7 @@ export const countReopened = (db: Db, accountId: string, currency: Currency): nu
     ({ dueDate, endDate }) => endDate === null || dueDate <= endDate,
   ).length;
 
-/** Lets go of payments that were moved to an account in another currency than that of the series. */
+/** Lets go of payments that are in another currency than their series by now. */
 function releaseOtherCurrencies(db: Db): string[] {
   const released = paidInOtherCurrency(db).map(({ id }) => id);
   linkOccurrences(

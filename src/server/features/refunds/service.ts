@@ -80,8 +80,9 @@ export function updateRefund(
   db.transaction((tx) => {
     const refund = findExpected(tx, id, version, on);
     const { accountId, amount, categoryId, expectedDate } = changes;
+    const currency = accountId ? currencyOf(tx, accountId) : refund.currency;
     // The amount was entered in the currency of the account, and says nothing in another one.
-    if (accountId && amount === undefined && currencyOf(tx, accountId) !== refund.currency) {
+    if (amount === undefined && currency !== refund.currency) {
       fail(422, 'That account has another currency, so enter the amount in it', {
         code: 'other_currency',
       });

@@ -134,7 +134,9 @@ export function linkWithUndo(
       chosenBy: manualFields.includes('category') ? ('manual' as const) : categorySource,
       givenId: read(id).categoryId,
     });
+    const made = tx.select().from(transfers).where(isPair(transfers, lineIds)).get();
     const undo: TransferUndo = {
+      transferId: made?.id ?? refuseMissing(),
       lines: [lineOf(before[0]), lineOf(before[1])],
       isRejected: wasRejected,
     };
@@ -144,17 +146,20 @@ export function linkWithUndo(
 
 /**
  * Makes it as if two lines had not been linked, so they can be suggested again. A category that was
- * changed since stays: only the one that linking gave is replaced.
+ * changed since stays: only the one that linking gave is replaced. Refuses when that link is gone, also
+ * when the two have been linked again since.
  */
-export function undoLink(db: Db, { lines, isRejected }: TransferUndo): string[] {
+export function undoLink(db: Db, { transferId, lines, isRejected }: TransferUndo): string[] {
   return db.transaction((tx) => {
     const [a, b] = lines;
     const gone = tx
       .delete(transfers)
-      .where(isPair(transfers, [a.id, b.id]))
+      .where(and(eq(transfers.id, transferId), isPair(transfers, [a.id, b.id])))
       .returning()
       .get();
-    if (!gone) fail(404, 'These transactions are no longer linked');
+    if (!gone) {
+      fail(409, 'That link is no longer there, so there is nothing to undo', { code: 'link_gone' });
+    }
     if (isRejected)
       rejectPair(tx, { outLineId: gone.outTransactionId, inLineId: gone.inTransactionId });
     const tree = readCategoryTree(tx);

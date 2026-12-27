@@ -41,7 +41,7 @@ import { readPreferences } from '../../lib/preferences.ts';
 import { forgetAccount } from '../../lib/reassign.ts';
 import { readDismissed, readProgress } from '../imports/progress.ts';
 import { afterReopening } from '../recurring/closed-accounts.ts';
-import { countReopened } from '../recurring/settle.ts';
+import { countReopened, settle } from '../recurring/settle.ts';
 import { countRefunds } from '../refunds/read.ts';
 import { readSides, readTransfers, withParts } from '../transactions/links.ts';
 
@@ -210,7 +210,12 @@ export function createAccount(db: Db, values: AccountCreate): Account {
   });
 }
 
-export function updateAccount(db: Db, id: string, changes: AccountUpdate): Account {
+/** `changedIds` are the transactions to announce: those that paid something in what is another currency now. */
+export function updateAccount(
+  db: Db,
+  id: string,
+  changes: AccountUpdate,
+): { account: Account; changedIds: string[] } {
   const { openingBalance, openingDate, closed, currencyConfirmed, ...details } = changes;
   return db.transaction((tx) => {
     const row = findRow(tx, id);
@@ -242,7 +247,8 @@ export function updateAccount(db: Db, id: string, changes: AccountUpdate): Accou
     tx.update(accounts).set(next).where(eq(accounts.id, id)).run();
     if (closed === false && row.closedAt) afterReopening(tx, id, row.closedAt, today());
     changeOpening(tx, id, openingBalance, openingDate);
-    return readAccount(tx, id);
+    const changedIds = isOtherCurrency ? settle(tx) : [];
+    return { account: readAccount(tx, id), changedIds };
   });
 }
 

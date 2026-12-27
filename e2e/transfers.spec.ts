@@ -462,6 +462,41 @@ test('two quick clicks on a suggestion are for one pair', async ({ page, freshAp
   expect(left).toEqual({ count: 0 });
 });
 
+test('an undo that comes late leaves a newer link of the same two alone', async ({
+  page,
+  freshApp,
+  consoleErrors,
+}) => {
+  const { url, databasePath } = freshApp;
+  await page.goto(`${url}/transactions/transfers`);
+  const pairs = page.getByRole('list', { name: 'Suggested transfers' }).getByRole('listitem');
+  await expect(pairs).toHaveCount(2);
+  const answer = page.waitForResponse(`${url}/api/transfers`);
+  await pairs
+    .first()
+    .getByRole('button', { name: /^Link / })
+    .click();
+  const undo = await (await answer).json();
+  await expect(pairs).toHaveCount(1);
+  // The same is taken back and linked again somewhere else, before the message is gone.
+  const send = async (path: string, data: object) =>
+    expect((await page.request.post(`${url}/api/transfers${path}`, { data })).ok()).toBe(true);
+  await send('/undo', undo);
+  await send('', { lineIds: undo.lines.map(({ id }: { id: string }) => id) });
+  const links = () =>
+    withDatabase(databasePath, (db) =>
+      db.$client.prepare('select id from transfers order by id').all(),
+    );
+  const before = links();
+
+  await page.getByRole('button', { name: 'Undo' }).click();
+  await expect(page.getByText('That link is no longer there')).toBeVisible();
+  await expect(pairs).toHaveCount(1);
+  expect(links()).toEqual(before);
+  // The browser reports the refusal itself.
+  expect(consoleErrors.splice(0)).toEqual([expect.stringContaining('a status of 409')]);
+});
+
 test('a suggested pair is linked, another is turned down, and both stay that way', async ({
   page,
   freshApp,

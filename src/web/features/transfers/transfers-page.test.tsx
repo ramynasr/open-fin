@@ -31,19 +31,21 @@ const pair = (number: number, date: string): TransferSuggestion => {
 };
 
 const undoOf = (ids: string[]) => ({
+  transferId: testId(900),
   lines: ids.map((id) => ({ id, categoryId: null, chosenBy: null, givenId: null })),
   isRejected: false,
 });
 
 /** Opens the page on a server that remembers what was linked and turned down. */
-async function show(pairs: TransferSuggestion[], refuse = false) {
+async function show(pairs: TransferSuggestion[], refuse: boolean | 'undo' = false) {
   let open = pairs;
   const has = (ids: string[]) => (one: TransferSuggestion) => ids.includes(one.out.id);
   const sent = stubServer(({ method, path, body }) => {
     if (path === 'reference') return testReference;
     if (path === 'transfers/suggestions') return { count: open.length, items: open };
     if (method !== 'POST') return { items: [], nextCursor: null, count: 0, currencies: [] };
-    if (refuse) return refusal(409, 'conflict', 'One of them is linked already');
+    if (refuse === true) return refusal(409, 'conflict', 'One of them is linked already');
+    if (refuse && path.endsWith('undo')) return refusal(409, 'link_gone', 'That link is gone');
     const { lineIds, outLineId, lines } = body as {
       lineIds?: string[];
       outLineId?: string;
@@ -94,6 +96,16 @@ it('names the pair it linked, and takes that back', async () => {
     body: undoOf([testId(310), testId(311)]),
   });
   await waitFor(() => expect(document.activeElement).toBe(rows().getAllByRole('listitem')[1]));
+});
+
+it('says why a link cannot be taken back any more', async () => {
+  const { changes } = await show([pair(300, '2026-03-05'), pair(310, '2026-02-05')], 'undo');
+  await waitForRows(2);
+  fireEvent.click(rows().getAllByRole('button', { name: /^Link / })[0] as HTMLElement);
+  fireEvent.click(await screen.findByRole('button', { name: 'Undo' }));
+  expect(await screen.findByText('That link is gone')).toBeTruthy();
+  expect(changes()).toHaveLength(2);
+  await waitForRows(1);
 });
 
 it.each(['Link', 'Not a transfer'])('acts on one pair when “%s” is pressed twice', async (text) => {

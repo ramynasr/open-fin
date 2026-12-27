@@ -4,6 +4,7 @@ import type { Db } from '../../../db/client.ts';
 import { accounts, expectedRefunds, transactions } from '../../../db/schema/index.ts';
 import type { CalendarMonth, Projection } from '../../../shared/calendar.ts';
 import { addDays, periodOf, today } from '../../../shared/dates.ts';
+import { newId } from '../../../shared/ids.ts';
 import type { Currency } from '../../../shared/money.ts';
 import type { Refund, RefundCredit, RefundList } from '../../../shared/refunds.ts';
 import {
@@ -155,6 +156,13 @@ describe('changing one', () => {
     const { status, body } = await change(id, { accountId: dollars, amount: 5900 });
     expect(status).toBe(200);
     expect(body).toMatchObject({ accountId: dollars, currency: 'USD', amount: 5900 });
+  });
+
+  it.each([{}, { amount: 5900 }])('refuses an account that is gone, with %o', async (more) => {
+    const { id } = await add();
+    const { status, body } = await change(id, { accountId: newId(), ...more });
+    expect([status, body.error.message]).toEqual([422, 'That account no longer exists']);
+    expect(await read(id)).toMatchObject({ accountId: card, amount: 8000 });
   });
 
   it('leaves one that was received as it is, until it is unlinked', async () => {

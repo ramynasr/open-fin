@@ -38,6 +38,8 @@ export const transferCreate = z.strictObject({ lineIds: z.tuple([idSchema, idSch
  * had never been linked. Unlinking is something else: that remembers that they do not belong together.
  */
 export const transferUndo = z.strictObject({
+  /** The link that was made. Another one of the same two lines is not what this takes back. */
+  transferId: idSchema,
   lines: z.tuple([lineBefore, lineBefore]),
   /** The pair had been turned down. */
   isRejected: z.boolean(),

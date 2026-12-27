@@ -2,7 +2,7 @@ import { eq, sql } from 'drizzle-orm';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Db } from '../../../db/client.ts';
 import { accounts, recurringSeries, settings, transactions } from '../../../db/schema/index.ts';
-import { addDays } from '../../../shared/dates.ts';
+import { addDays, daysInRange } from '../../../shared/dates.ts';
 import type {
   OccurrenceList,
   OccurrenceQuery,
@@ -11,7 +11,14 @@ import type {
   SeriesCreate,
 } from '../../../shared/recurring.ts';
 import { startDailyTimer } from '../../lib/hooks.ts';
-import { addAccount, addPayee, addTransaction, requester, testApp } from '../../lib/testing.ts';
+import {
+  addAccount,
+  addPayee,
+  addTransaction,
+  heardDuring,
+  requester,
+  testApp,
+} from '../../lib/testing.ts';
 import { keepUp } from './series.ts';
 
 /* What becomes of a series and its dates as it is ended, moved, damaged or left alone for years. */
@@ -128,6 +135,15 @@ describe('the daily work', () => {
     const before = await states();
     keepUp(db, '2032-05-01');
     expect(await states()).toEqual(before);
+  });
+
+  it('adds more dates at once than one statement can take', async () => {
+    await create({ startDate: today, schedule: { every: 'day', interval: 1 } });
+    keepUp(db, '2038-03-10');
+    const all = await dates();
+    expect([all[0], all.at(-1)]).toEqual([today, '2039-04-10']);
+    expect(all).toHaveLength(daysInRange({ from: today, to: '2039-04-10' }));
+    expect((await answer()).horizon).toBe('2039-04-10');
   });
 
   it('leaves no gap when the clock was wrong for a day', async () => {
@@ -485,6 +501,54 @@ describe('what an answer says', () => {
     expect(await month()).toBe(-100_000);
     await register('PATCH', `/${transactionId}`, { accountId });
     expect((await at('2026-03-15')).transaction?.id).toBe(transactionId);
+  });
+
+  describe('once an account has another currency', () => {
+    /** A bill paid by hand from another account. */
+    async function paidFromJoint() {
+      const joint = addAccount(db, { name: 'Joint' }).id;
+      const { id } = await create({ amount: -7000 });
+      const transactionId = pay('2026-03-09', { accountId: joint, payeeId: null, amount: -5000 });
+      expect((await act('2026-03-15', 'link', { transactionId })).status).toBe(200);
+      return { id, transactionId, joint };
+    }
+    const toDollars = async (account: string) => {
+      const json = { currency: 'USD', currencyConfirmed: true };
+      const { status } = await requester(app, '/api/accounts')('PATCH', `/${account}`, json);
+      expect(status).toBe(200);
+    };
+    const unpaid = { currency: 'USD', amount: -7000, transaction: null };
+
+    it('does not give a payment back that is restored', async () => {
+      const { transactionId } = await paidFromJoint();
+      await register('DELETE', `/${transactionId}`);
+      await toDollars(accountId);
+      await register('POST', `/${transactionId}/restore`);
+      expect(await at('2026-03-15')).toMatchObject({ ...unpaid, status: 'open' });
+      expect(linkOf(transactionId)).toBeNull();
+    });
+
+    it('does not give it back to a date after the end either', async () => {
+      const { id, transactionId } = await paidFromJoint();
+      await call('POST', `/${id}/end`);
+      await register('DELETE', `/${transactionId}`);
+      await toDollars(accountId);
+      await register('POST', `/${transactionId}/restore`);
+      expect(await at('2026-03-15')).toMatchObject({ ...unpaid, status: 'dismissed' });
+      expect(linkOf(transactionId)).toBeNull();
+    });
+
+    it.each(['the series', 'the payment'])('opens the bill at once: that of %s', async (whose) => {
+      const { transactionId, joint } = await paidFromJoint();
+      const isPayment = whose === 'the payment';
+      const heard = await heardDuring(() => toDollars(isPayment ? joint : accountId));
+      expect(heard).toEqual([[transactionId]]);
+      expect(await at('2026-03-15')).toMatchObject({
+        ...unpaid,
+        ...{ status: 'open', currency: isPayment ? 'CAD' : 'USD' },
+      });
+      expect(linkOf(transactionId)).toBeNull();
+    });
   });
 
   it('follows the series when an occurrence is saved as it was shown', async () => {

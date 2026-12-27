@@ -98,8 +98,8 @@ Requests for any other host name are refused, and so are changes sent by another
   conversion; aggregates are computed per currency. Another currency for an account with transactions,
   also when they are all in the bin, leaves every figure as it is, so the server answers 409 `currency_in_use`, with what it would change in the
   details, until the request has `currencyConfirmed: true`. An account without transactions changes freely,
-  also when another account paid a bill of it: the next `settle` lets go of that payment, and its date is
-  open again.
+  also when another account paid a bill of it: `settle` runs at once and lets go of that payment, and its
+  date is open again.
 - **Dates**: posted dates are `YYYY-MM-DD` text, compared lexically. Timestamps are ISO-8601 UTC
   text. A month key is `YYYY-MM`.
 - **Ids**: UUIDv7 text primary keys.
@@ -310,9 +310,10 @@ added, and leaves their categories as they are. Never insert into `transfers` di
   from then on, like moving the transaction there by hand does.
 - `transfer_rejections` holds the pairs that the owner turned down or unlinked, in the order they
   had then. `undoLink` takes a link back without that, and is only for Undo. It brings the categories
-  back too, unless one was changed since. `linkWithUndo` links and returns what `undoLink` needs: the
-  category each line had, and the one that linking gave it, which cannot be worked out later because
-  the amounts may have turned round.
+  back too, unless one was changed since. `linkWithUndo` links and returns what `undoLink` needs: the id
+  of the link, the category each line had, and the one that linking gave it, which cannot be worked out
+  later because the amounts may have turned round. Once that link is gone it answers 409 `link_gone`, also
+  when the two are linked anew.
 - `suggestTransfers` offers opposite amounts in one currency, on two accounts and at most five days
   apart, that are not linked and have no other category set by hand. Each line is in one suggestion
   at most: that of the closest date, whichever side came first, and then of the older line, which is
@@ -1814,12 +1815,15 @@ A series is a schedule with an amount, a payee and an account. An occurrence is 
   dates and has the `problem` `schedule_unreadable`. Every other series goes on, and it can still be ended,
   deleted or given another schedule. A start or end date that cannot be read has the same effect. A new
   schedule alone does not repair it; send the date as well.
-- **A transfer** that repeats needs two accounts in the same currency (422 `other_currency`). Marking one as
-  paid also links the side that arrives (`other-side.ts`): one that is there already, at most five days
-  away, or else a new one. It is linked with `rule`, which counts for none of the owner's rules, and a
-  refusal leaves the payment alone. What it adds is announced in `newIds`, like any entry by hand. In a
-  closed account nothing is added. The answer says in `undo` what to take back besides the payment.
-  Matching links no other side, which is left to the suggestions.
+- **A transfer** that repeats needs two accounts in the same currency (422 `other_currency`).
+- **Marking a transfer as paid** also links the side that arrives (`other-side.ts`): the nearest that is
+  there already, at most five days away, or else a new one. What the owner turned down, waits for as a
+  refund or gave another category than one for transfers is not that side, however many of those are
+  nearer. It is linked with `rule`, which counts for none of the owner's rules, and a refusal leaves the
+  payment alone. What it adds is announced in `newIds`, like any entry by hand. The answer says in `undo`
+  what to take back besides the payment. Only the side that leaves is recorded when the other account is
+  closed, or has another currency by now. The same goes for a payment that matching finds or the owner
+  links: that links no other side, which is left to the suggestions.
 - **A credit that is an expected refund** pays nothing here: matching passes it by, and linking it is a 409
   `already_linked`.
 - **Matching** is `settle(db)`, in the phase `match` of `transactions.changed` and `daily`. It looks at
@@ -1831,8 +1835,9 @@ A series is a schedule with an amount, a payee and an account. An occurrence is 
 - The link is `transactions.recurring_occurrence_id`, written with `linkOccurrences`. `status` is `paid`
   exactly when a live transaction has the link. The owner takes a link away, which the whole series
   remembers, and so does deleting the transaction. **Matching itself only adds links**, with one exception:
-  it lets go of a transaction that was moved to an account in another currency. On a deleted transaction
-  the link stays only if it was made by hand, so that restoring it brings the link back.
+  it lets go of a transaction that is in another currency than the series, because it was moved or an account
+  got another currency. On a deleted transaction the link stays only if it was made by hand, so that
+  restoring it brings the link back, unless the currencies differ by then.
 - A linked transaction changes in nothing else: its category and exclusions stay what they were.
 - **Detection** is `detectSeries(db, today)`, worked out anew for each `GET /api/recurring/detected` and
   stored nowhere. It looks at the last 37 months of transactions without a link, by payee, account and
@@ -1890,8 +1895,9 @@ and the web app never works one out.
   any more. That includes what was overdue before the closing: it stays open in the lists, but is no
   money to come. The dates still to come count again once the account is open. When the accounts no
   longer have the same currency, only the side that the amount belongs to counts: what arrives is not
-  known. Once a transfer is marked as paid ahead, only the side that was recorded counts until the other
-  is entered, because marking creates no other. The page says so.
+  known. Once a transfer is paid ahead, its transactions count and no longer what was expected. Mostly
+  those are both sides; see "Marking a transfer as paid" under "Recurring" for when only one is
+  recorded. That one then counts alone until the other is entered.
 - **A known balance** for a day to come is an event with the source `balance` when it differs from what
   leads up to it. The owner cannot give one (`future_date`), but a bank can report one ahead of its day.
   So each day is what the accounts pages will show, plus what is only expected: an amount expected by
@@ -1925,8 +1931,8 @@ another one with 422 (`unusual_year`): a mistyped year would ask for thousands o
   Dismissed occurrences do not count, nor does what moves between two of the chosen accounts and cancels
   out there. Between currencies nothing cancels out, so there both sides count. Days outside the month have
   totals of their own and are not in those of the month.
-- **A repeating transfer that is marked as paid** counts on the side that was recorded until the other is
-  entered. The page says so.
+- **A repeating transfer that is paid** counts through its transactions. When only one side is recorded,
+  that one counts alone until the other is entered; see "Marking a transfer as paid" under "Recurring".
 - **A closed account** has nothing due from the day it was closed (`accountClosed`), on either side of a
   transfer. What fell due before stays on its day and counts until it is linked or dismissed, unlike in a
   projection.

@@ -185,21 +185,26 @@ function pairUp(lines: FreeLine[], rejected: Map<string, Set<string>>): Pair[] {
   return pairs;
 }
 
+/** What to show of `findSides` to someone who looks for the other side. */
+export const findCandidates = (db: Db, query: CandidateQuery): TransferCandidate[] =>
+  findSides(db, query, candidatesWithin).slice(0, mostCandidates);
+
 /**
- * What in one account could be the other side of this amount, the nearest day first. Between two
- * currencies that is a guess: money the other way, worth between half and double the figure, in the
- * days in which a transfer is suggested.
+ * Everything in one account that could be the other side of this amount, the nearest day first, at most
+ * `days` away. Between two currencies that is a guess: money the other way, worth between half and double
+ * the figure, in the days in which a transfer is suggested.
  */
-export function findCandidates(
+export function findSides(
   db: Db,
   { accountId, ownAccountId, amount, date, lineId }: CandidateQuery,
+  days: number,
 ): TransferCandidate[] {
   const currencyOf = (id: string) =>
     db.select().from(accounts).where(eq(accounts.id, id)).get()?.currency ??
     fail(404, 'No such account');
   if (amount === 0 || accountId === ownAccountId) return [];
   const isMirrored = currencyOf(accountId) === currencyOf(ownAccountId);
-  const within = isMirrored ? candidatesWithin : suggestedWithin;
+  const within = isMirrored ? days : Math.min(days, suggestedWithin);
   const linked = readLinkedIds(db);
   const { outTransactionId, inTransactionId } = transferRejections;
   const rejected =
@@ -225,6 +230,5 @@ export function findCandidates(
     )
     .all()
     .filter(({ id }) => !linked.has(id))
-    .slice(0, mostCandidates)
     .map((side) => ({ ...side, isRejected: !!rejected && rejected.has(side.id) }));
 }
