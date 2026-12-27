@@ -128,7 +128,9 @@ export function detectCsv(
   }
   // Words that say the direction go before that.
   const isTold = first.amount?.kind === 'typed';
-  if (!isTold && !goes(best.reading, canTurn) && holdsMoney(best.reading, kinds)) {
+  // Each reading of a long file takes time, and without marks there is nothing to tell apart.
+  const isMarked = best.reading.source.rows.some((row) => row.isMarked);
+  if (isMarked && !isTold && !goes(best.reading, canTurn) && holdsMoney(best.reading, kinds)) {
     const apart = directions.map((mapping) => read({ ...mapping, balance: guess.balance }));
     best = apart.find((one) => goesApart(table, one)) ?? best;
   }
@@ -176,6 +178,14 @@ function goesApart(
       ...row,
       balance: parseAmount(table[row.line - 1]?.[balance] ?? '', decimal),
     }));
+    // One balance with a row missing can go with the wrong signs by chance once its rows are split. Then
+    // most steps from row to row are the amount of one of the two with its other sign.
+    const near = steps.slice(1).filter((row, i) => {
+      const [x, y] = [steps[i]?.balance ?? null, row.balance];
+      if (x === null || y === null) return false;
+      return y - x === -(row.amount ?? 0) || x - y === -(steps[i]?.amount ?? 0);
+    }).length;
+    if (near * 2 > steps.length - 1) return false;
     return currencies.some((unmarked) =>
       currencies.every((one) =>
         provesUp(followBalance(steps.filter(({ currency }) => (currency ?? unmarked) === one))),

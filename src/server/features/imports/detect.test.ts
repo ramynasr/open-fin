@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { transactions } from '../../../db/schema/index.ts';
 import type { CsvMapping } from '../../../shared/imports.ts';
 import { addAccount, testApp } from '../../lib/testing.ts';
@@ -7,6 +7,16 @@ import { detectCsv } from './detect.ts';
 import { examine, findDoubts, type Kinds } from './examine.ts';
 import { changeMapping, createRandom, judge, today, writeFile } from './generator.ts';
 import { importCalls, negates, simpleMapping } from './testing.ts';
+
+const readings = vi.hoisted(() => ({ count: 0 }));
+vi.mock('./csv.ts', async (load) => {
+  const own = await load<typeof import('./csv.ts')>();
+  const readCsv: typeof own.readCsv = (...values) => {
+    readings.count++;
+    return own.readCsv(...values);
+  };
+  return { ...own, readCsv };
+});
 
 /** What a file says once it is read as detected, and what is asked about it. */
 function read(text: string, kinds?: Kinds) {
@@ -1533,6 +1543,25 @@ describe('two accounts that only the marks at their amounts tell apart', () => {
       false,
       false,
     ]);
+  });
+
+  it('are not turned round when one balance runs through all rows and one of those is missing', () => {
+    // After the first, a row of -7.00 is missing. Each amount is then half of the one before.
+    const lines = ['03,SHOP,-3.00,497.00', '04,SHOP,C$23.00,513.00', '05,SHOP,-8.00,505.00'];
+    const more = ['06,SHOP,C$4.00,509.00', '07,SHOP,-2.00,507.00', '08,SHOP,C$1.00,508.00'];
+    expect(both([...lines, ...more].map((line) => `2026-01-${line}`))).toEqual([false, false]);
+  });
+
+  it('are the only ones that take more readings when no balance goes with the amounts', () => {
+    const count = (text: string, kind?: 'cash') => {
+      readings.count = 0;
+      detectCsv(text, today, kind);
+      return readings.count;
+    };
+    const marked = write(alternate(canadian, american), false);
+    expect(count(marked, 'cash')).toBeGreaterThan(count(marked));
+    const plain = marked.replaceAll(/C\$|US\$/g, '');
+    expect(count(plain, 'cash')).toBe(count(plain));
   });
 
   it('are not turned round when a row that cannot be read can be of an account of its own', () => {
