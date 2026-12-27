@@ -1488,26 +1488,120 @@ describe('two accounts that only the marks at their amounts tell apart', () => {
   });
 
   it('keep the signs of a card or a loan, also when only one of them is one', () => {
-    const lines = alternate(run('C$', 500, [...cad], true), run('US$', 900, [...usd], true));
-    const card = ({ currency }: { currency: string | null }) =>
-      currency === 'USD' ? ('credit' as const) : ('cash' as const);
+    const owed = [run('C$', 500, [...cad], true), run('US$', 900, [...usd], true)] as const;
     // What is owed goes up with a purchase, as money does with a deposit.
-    for (const kinds of ['credit', 'loan', undefined, () => 'credit' as const, card]) {
-      expect(isTurned(write(lines, false), kinds as Kinds)).toBe(false);
+    for (const kind of ['credit', 'loan', undefined] as const) {
+      expect(isTurned(write(alternate(...owed), false), kind)).toBe(false);
+      expect(isTurned(write(alternate(...owed), false), () => kind)).toBe(false);
+      const second: Kinds = ({ currency }) => (currency === 'USD' ? kind : 'cash');
+      // Turned round, the amounts would go with both balances here.
+      if (kind) expect(isTurned(write(alternate(...owed), false), second)).toBe(false);
     }
-    // Uploaded for the first one, and nobody has said yet that the other is a card.
-    const other = run('US$', 900, [...usd], true);
-    expect(isTurned(write(alternate(canadian, other), false), 'cash')).toBe(false);
-    expect(isTurned(write(alternate(canadian.slice(0, 1), other), false), 'cash')).toBe(false);
+    // Uploaded for the first one, and nobody has said yet that the other is a card. The one that is
+    // known has nothing that proves its signs, or proves them as they are.
+    for (const own of [canadian, canadian.slice(0, 1), canadian.slice(0, 2)]) {
+      expect(isTurned(write([...own, ...owed[1]], false), 'cash')).toBe(false);
+    }
+  });
+
+  const both = (lines: string[]) => [
+    isTurned(file('Date,Description,Amount,Balance', ...lines), 'cash'),
+    isTurned(file('Date,Description,Amount,Balance', ...lines.toReversed()), 'cash'),
+  ];
+
+  it('are not turned round by balances from before each row, whose order nothing tells', () => {
+    const lines = [
+      ...['-C$5.00,C$500.00', '-C$12.50,C$495.00', '-C$7.25,C$482.50', 'C$100.00,C$475.25'],
+      ...['-US$7.00,US$900.00', '-US$21.00,US$893.00', '-US$1.50,US$872.00', 'US$50.00,US$870.50'],
+    ];
+    expect(both(lines.map((line) => `2026-01-05,SHOP,${line}`))).toEqual([false, false]);
+    // The same amount out and in again goes with either sign, also on days that tell the order.
+    const same = ['-C$5.00,C$50.00', 'C$5.00,C$45.00', '-C$5.00,C$50.00', 'C$5.00,C$45.00'];
+    const days = [
+      ...same,
+      ...same.map((line) => line.replaceAll('C$', 'US$').replace(/\$(?=[45]\d)/, '$9')),
+    ];
+    expect(both(days.map((line, i) => `2026-01-0${1 + (i % 4)},SHOP,${line}`))).toEqual([
+      false,
+      false,
+    ]);
+  });
+
+  it('are not turned round by a single step of a balance, which can go with an amount by chance', () => {
+    const lines = ['03,SHOP,-C$15.00,985.00', '04,SHOP,-10.00,975.00', '05,SHOP,C$5.00,980.00'];
+    expect(both([...lines, '07,SHOP,-5.00,980.00'].map((line) => `2026-01-${line}`))).toEqual([
+      false,
+      false,
+    ]);
+  });
+
+  it('are not turned round when a row that cannot be read can be of an account of its own', () => {
+    // A card on which some purchases have a mark, uploaded for the account of the first row.
+    const [plain, marked] = [
+      run('', 300, [-5, -12.5, -7], true),
+      run('US$', 324.5, [-3, -20, -4], true),
+    ];
+    const card = write([...plain, ...marked], false, false)
+      .trimEnd()
+      .split('\n')
+      .slice(1);
+    const lines = [...card.slice(0, 3), '2026-01-03,SHOP,tbd,800.00', ...card.slice(3)];
+    expect(both(lines)).toEqual([false, false]);
+    // Nor when that account has nothing but a row that is still pending, and one of the card is missing.
+    const [first, second] = [plain, run('US$', 400, [-3, -20, -4], true)].map((own) =>
+      write(own, false, false).trimEnd().split('\n').slice(1),
+    ) as [string[], string[]];
+    const posted = [...first, ...second.map((line) => line.replace('2026-01', '2026-02'))];
+    const held = '2026-02-09,SHOP,-C$9.00,,Pending';
+    const pending = file(
+      'Date,Description,Amount,Balance,Status',
+      ...[...posted.map((line) => `${line},Posted`), held],
+    );
+    expect(isTurned(pending, 'cash')).toBe(false);
+    // Nor does such a row say that one of the accounts holds money.
+    const others = alternate(run('C$', 500, [...cad], true), run('US$', 900, [...usd], true));
+    const [names, ...rows] = write(others, false).trimEnd().split('\n');
+    const text = file(
+      `${names},Account number`,
+      '2026-01-01,SHOP,tbd,800.00,0001',
+      ...rows.map((line) => `${line},0002`),
+    );
+    const kinds: Kinds = ({ accountKey }) => (accountKey === '0001' ? 'cash' : undefined);
+    expect(isTurned(text, kinds)).toBe(false);
+  });
+
+  it('are told apart beside a number of which all rows share one balance, once that proves it too', () => {
+    const [names, ...rows] = write(alternate(canadian, american), true).trimEnd().split('\n');
+    const withOther = (lines: Line[], isPlus: boolean) => {
+      const own = write(lines, isPlus, false).trimEnd().split('\n').slice(1);
+      return file(
+        `${names},Account number`,
+        ...rows.map((line) => `${line},0001`),
+        ...own.map((line) => `${line},0002`),
+      );
+    };
+    // Some of its rows have a mark, and that does not make two balances of it.
+    const shared = run('', 500, [-5, -12.5, 100, -7.25]).map(
+      ([, ...rest], i): Line => [i === 1 ? 'C$' : '', ...rest],
+    );
+    expect(isTurned(withOther(shared, true), 'cash')).toBe(true);
+    // One that goes the other way, or has a single row, proves nothing for the file.
+    expect(isTurned(withOther(shared, false), 'cash')).toBe(false);
+    expect(isTurned(withOther(shared.slice(0, 1), true), 'cash')).toBe(false);
   });
 
   it('keep the signs when words say them', () => {
-    const lines = ['C$5.00,Credit,C$105.00', 'US$2.00,Debit,US$52.00', 'C$6.00,Credit,C$111.00'];
+    // Deposits, and purchases with a card that shows what is owed. All of them make a balance rise.
+    const lines = alternate(run('C$', 500, [5, 12.5, 100]), run('US$', 900, [-7, -21, -50], true));
     const text = file(
       'Date,Description,Amount,Type,Balance',
-      ...[...lines, 'US$3.00,Debit,US$55.00'].map((line, i) => `2026-01-0${i + 1},SHOP,${line}`),
+      ...lines.map(([mark, amount, left], i) => {
+        const size = `${mark}${Math.abs(amount).toFixed(2)}`;
+        const word = amount < 0 ? 'Debit' : 'Credit';
+        return `2026-01-0${i + 1},SHOP,${size},${word},${mark}${left.toFixed(2)}`;
+      }),
     );
-    expect(detectCsv(text, today, 'cash').mapping.amount).toMatchObject({ kind: 'typed' });
+    expect(read(text, 'cash').amounts).toEqual([500, -700, 1250, -2100, 10_000, -5000]);
   });
 
   it('are not looked for where one balance runs through all rows', () => {
