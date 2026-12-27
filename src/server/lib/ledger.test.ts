@@ -166,6 +166,31 @@ describe('lines', () => {
     ]);
   });
 
+  it('have the account and the date of the split in the row of the part itself', () => {
+    // The ledger reads them from there, so nothing may write a part that has others.
+    const other = addAccount(db, { name: 'Other' }).id;
+    const { id } = spend(-900, { parts: [{ amount: -400 }, { amount: -500 }] });
+    const { accountId, date, parentId } = transactions;
+    const places = () =>
+      db.select({ accountId, date }).from(transactions).where(eq(parentId, id)).all();
+    const moved = { accountId: other, date: '2026-04-02' };
+
+    updateTransactions(db, [id], moved, 'manual');
+    expect(places()).toEqual([moved, moved]);
+    const wrong = { accountId: chequing, date: '2020-01-01', amount: 0, parentId: id };
+    db.insert(transactions).values(wrong).run();
+    expect(places()).toEqual([moved, moved, moved]);
+    db.update(transactions).set({ deletedAt: '2026-04-03' }).where(eq(parentId, id)).run();
+    db.update(transactions).set({ date: '2026-05-01' }).where(eq(transactions.id, id)).run();
+    expect(places()).toEqual(Array(3).fill({ ...moved, date: '2026-05-01' }));
+
+    db.update(transactions).set({ deletedAt: null }).where(eq(parentId, id)).run();
+    const parts = db.select().from(transactions).where(eq(parentId, id)).all();
+    for (const change of [{ date: '2026-01-01' }, { accountId: chequing }]) {
+      expect(() => updateTransactions(db, [parts[0]?.id ?? ''], change, 'manual')).toThrow();
+    }
+  });
+
   it('do not bring back what a part had before its parent changed', () => {
     const payee = addPayee(db, 'Old payee').id;
     const old = { payeeId: payee, flag: 'red', originalDescription: 'OLD' } as const;
