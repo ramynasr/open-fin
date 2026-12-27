@@ -853,9 +853,11 @@ app never asks for a bank password and never signs in to a bank by itself.
 - **The hand-over**: `nextHandover(db, connectionId)` gives the oldest waiting result as parsed rows
   with their routes, for the accounts whose first rows the owner has agreed with. `importWaiting`
   (`import.ts`) saves them with `createFromSource` and `commitBatch`, right after each sync and as soon as
-  the owner agrees. Its `check` runs in the transaction of the import and calls `finishHandover` there, so both
-  are saved or neither is. `finishHandover` throws when an account or its check has changed since, and then
-  all is read again. What cannot be imported goes on waiting, `lastError` says so, and the next sync tries again.
+  the owner agrees. What the sync changes itself (`saveOwn`: ids, corrected amounts, what waits) goes through
+  `alongside`, which gets the transaction of the import and the rows as they were reviewed, so both are saved or
+  neither is. It runs before the import changes anything and is not in `BatchChanges`, so an undo of the import
+  leaves it. The last step is `finishHandover`, which throws when an account or its check has changed since, and
+  then all is read again. What cannot be imported goes on waiting, `lastError` says so, and the next sync tries again.
 - **A row that comes again under its id** is skipped by the import, even with another amount. `correctRows`
   changes the transaction first, but only when it still has the amount that the bank sent before and is
   not split or linked, and gives it the content key of the new amount. Otherwise it stays as the owner left it, and the run says so (`changed`).

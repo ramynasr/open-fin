@@ -364,6 +364,66 @@ describe('rows from a sync', () => {
   });
 });
 
+describe('what another feature saves alongside an import', () => {
+  it('gets the rows as they are saved, and comes before the import changes anything', async () => {
+    const mine = add({ date: '2026-03-03' });
+    const { id, counts } = await confirm((await upload('signed.csv')).id);
+    const order: string[] = [];
+    let actions: string[] = [];
+    const saved = await commitBatch(db, id, {
+      check: () => void order.push('check'),
+      alongside: (tx, rows) => {
+        order.push('alongside');
+        actions = rows.map(({ action }) => action);
+        expect(tx.select().from(transactions).all()).toHaveLength(1);
+        updateTransactions(tx, [mine.id], { notes: 'From the bank' }, 'import');
+      },
+    });
+    expect(order).toEqual(['check', 'alongside']);
+    expect(saved).toEqual(counts);
+    expect(actions.filter((action) => action === 'add')).toHaveLength(saved.added);
+    expect(actions.filter((action) => action === 'match')).toHaveLength(1);
+    expect(read(mine.id)).toMatchObject({
+      notes: 'From the bank',
+      fingerprint: expect.any(String),
+    });
+    // Undoing takes back what the import did, and nothing else.
+    await undo(id);
+    expect(all()).toMatchObject([{ id: mine.id, notes: 'From the bank', fingerprint: null }]);
+  });
+
+  it('is saved with the import or not at all', async () => {
+    const mine = add({ date: '2026-01-03', amount: -1 });
+    const { id } = await confirm((await upload('signed.csv')).id);
+    const isUntouched = () => {
+      expect(all()).toMatchObject([{ id: mine.id, notes: null }]);
+      expect(db.select().from(importBatches).get()).toMatchObject({ status: 'preview' });
+    };
+    const alongside: NonNullable<Parameters<typeof commitBatch>[2]>['alongside'] = (tx) =>
+      void updateTransactions(tx, [mine.id], { notes: 'From the bank' }, 'import');
+    const refuse = () => {
+      throw new Error('outdated');
+    };
+    const late = commitBatch(db, id, {
+      alongside: (tx, rows) => {
+        alongside(tx, rows);
+        refuse();
+      },
+    });
+    await expect(late).rejects.toThrow('outdated');
+    isUntouched();
+    // The last step of the import fails.
+    db.$client.exec(`create trigger broken before update of status on import_batches
+      begin select raise(abort, 'no room'); end`);
+    await expect(commitBatch(db, id, { alongside })).rejects.toThrow();
+    isUntouched();
+    db.$client.exec('drop trigger broken');
+    const check = refuse;
+    await expect(commitBatch(db, id, { check, alongside })).rejects.toThrow('outdated');
+    isUntouched();
+  });
+});
+
 describe('questions about a file', () => {
   const header = 'Date,Description,Note,Amount\n';
   const file = `${header}01/02/2026,SHOP,a,12.00\n03/04/2026,CAFE,b,3.00\n`;
