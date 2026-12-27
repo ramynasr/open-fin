@@ -1,6 +1,7 @@
 import { and, eq, isNull, or, type SQL, type SQLWrapper, sql } from 'drizzle-orm';
 import type { Db } from '../../../db/client.ts';
 import {
+  accounts,
   importTombstones,
   payees,
   transactionExternalIds,
@@ -32,9 +33,11 @@ export function loadKnown(
   db: Db,
   rows: Incoming[],
   idSource: string,
-): { stored: Stored[]; tombstones: Tombstone[] } {
-  if (rows.length === 0) return { stored: [], tombstones: [] };
+): { stored: Stored[]; tombstones: Tombstone[]; currencies: Map<string, string> } {
+  if (rows.length === 0) return { stored: [], tombstones: [], currencies: new Map() };
   const accountIds = [...new Set(rows.map((row) => row.accountId))];
+  const own = db.select().from(accounts).where(inIds(accounts.id, accountIds)).all();
+  const currencies = new Map(own.map(({ id, currency }) => [id, currency]));
   const externalIds = rows.flatMap(({ externalId }) => externalId ?? []);
   const keys = [...new Set(rows.map((row) => row.key))];
   const days = rows.map((row) => row.date).sort();
@@ -77,6 +80,7 @@ export function loadKnown(
   const found = db
     .select({
       ...{ id, accountId, date, amount, status, deletedAt, importBatchId, fingerprint },
+      currency: accounts.currency,
       text: originalDescription,
       payeeName: payees.name,
       hasIds: exists(sql`${known} where ${known.transactionId} = ${id}`),
@@ -88,6 +92,7 @@ export function loadKnown(
       ),
     })
     .from(transactions)
+    .innerJoin(accounts, eq(accounts.id, transactions.accountId))
     .leftJoin(payees, eq(payees.id, transactions.payeeId))
     .where(
       and(
@@ -144,5 +149,5 @@ export function loadKnown(
       fingerprints: [...row.fingerprints, ...fingerprints],
     };
   });
-  return { stored, tombstones: [...remembered.values()] };
+  return { stored, tombstones: [...remembered.values()], currencies };
 }

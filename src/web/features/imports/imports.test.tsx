@@ -432,6 +432,15 @@ describe('a waiting import', () => {
     expect(await screen.findByText(/^It has the id of a transaction/)).toBeTruthy();
   });
 
+  it('says that a transaction in another currency now stays as it is', async () => {
+    const moved = row(4, 'Cafe', { proposal: 'match', action: 'skip', existing });
+    const items = [{ ...moved, actions: ['skip', 'add'], rowNotes: ['other_currency'] }];
+    open(preview, (request) =>
+      isRows(request) ? { items, nextCursor: null, plan: preview.plan } : undefined,
+    );
+    expect(await screen.findByText(/to an account in another currency, so it stays/)).toBeTruthy();
+  });
+
   it('compares the balance of the file with the records, when there are any', async () => {
     const [balance] = preview.balances;
     if (!balance) expect.fail('no balance');

@@ -464,7 +464,9 @@ export function review(db: Db, state: PreviewState): ReviewedRow[] {
   return state.rows.map((row) => {
     const verdict = byLine.get(row.line) ?? null;
     const proposal = verdict?.proposal ?? 'invalid';
-    const isBlocked = verdict?.notes.some((note) => note === 'split' || note === 'transfer');
+    const isBlocked = verdict?.notes.some(
+      (note) => note === 'split' || note === 'transfer' || note === 'other_currency',
+    );
     const actions: ImportAction[] =
       proposal === 'match'
         ? isBlocked
