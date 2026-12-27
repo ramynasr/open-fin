@@ -78,16 +78,17 @@ export function BulkBar({ selected, onDone }: BulkBarProps) {
   const [form, setForm] = useState<FormName | null>(null);
   const [isConfirming, setConfirming] = useState(false);
   /** What the question is about. What is selected can change while it is asked. */
-  const [asked, setAsked] = useState({ selected, onSaved, transferSides: 0 });
+  const [asked, setAsked] = useState({ selected, transferSides: 0 });
   const current = useRef(target);
   current.current = target;
   const isBusy = change.isPending || remove.isPending || link.isPending;
   const rows = describe(selected);
 
   const apply = (changes: BulkChanges) => change.mutate({ target, changes, onSaved });
+  // `onSaved` is that of now: the same rows can have been selected anew since the question was asked for.
   const deleteAsked = () =>
     remove.mutate(
-      { target: asked.selected.target, onSaved: asked.onSaved },
+      { target: asked.selected.target, onSaved },
       { onSettled: () => setConfirming(false) },
     );
   async function askOrDelete() {
@@ -98,7 +99,7 @@ export function BulkBar({ selected, onDone }: BulkBarProps) {
       const check = await client.fetchQuery(deletionCheckQuery(target));
       // The answer is about other rows than those that are selected by now.
       if (JSON.stringify(current.current) !== JSON.stringify(target)) return;
-      setAsked({ selected, onSaved, transferSides: check.transferSides });
+      setAsked({ selected, transferSides: check.transferSides });
       setConfirming(true);
     } catch (error) {
       toast.error((error as Error).message);
