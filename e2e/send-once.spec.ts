@@ -1,4 +1,5 @@
 import type { Locator, Page } from '@playwright/test';
+import { quiet } from './quiet';
 import { expect, test } from './test';
 
 /** Opens a picker, searches and takes the first match. */
@@ -119,7 +120,7 @@ for (const { name, path, open, fill, submit, sends } of cases) {
       element.click();
     });
     await expect(form).toHaveCount(0);
-    await page.waitForLoadState('networkidle');
+    await quiet(page);
     expect(sent.filter((each) => sends.test(each))).toHaveLength(1);
   });
 }

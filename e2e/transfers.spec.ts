@@ -1,6 +1,7 @@
 import type { Page } from '@playwright/test';
 import { addAccount, addPayee, addTransaction } from '../src/server/lib/testing';
 import { addDays, addMonths, today } from '../src/shared/dates';
+import { quiet } from './quiet';
 import {
   changeDatabase,
   editor,
@@ -225,8 +226,8 @@ test('the focus stays where the owner types after a line has to be checked', asy
   await page.keyboard.press('ControlOrMeta+A');
   for (const key of '71.50') {
     await page.keyboard.press(key);
-    // Long enough for the answer to each of them.
-    await page.waitForLoadState('networkidle');
+    // Until each of them is answered.
+    await quiet(page);
     await expect(amount).toBeFocused();
   }
   await expect(amount).toHaveValue('71.50');
@@ -237,7 +238,7 @@ test('the focus stays where the owner types after a line has to be checked', asy
   await page.keyboard.press('ArrowRight');
   for (const key of ['Backspace', '2']) {
     await page.keyboard.press(key);
-    await page.waitForLoadState('networkidle');
+    await quiet(page);
     await expect(day).toBeFocused();
   }
   await expect(day).toHaveValue(`${date.slice(0, -1)}2`);

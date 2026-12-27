@@ -2,6 +2,7 @@ import type { Locator, Page } from '@playwright/test';
 import { addAccount, addPayee, addTransaction } from '../src/server/lib/testing';
 import { addDays, today } from '../src/shared/dates';
 import type { RulePreview } from '../src/shared/rules';
+import { quiet } from './quiet';
 import { changeDatabase, withDatabase } from './register';
 import { expect, test } from './test';
 
@@ -464,7 +465,7 @@ test('a link that answers late leaves a form alone that was opened meanwhile', a
     await field.fill('Typed meanwhile');
     await expect(page).toHaveURL(`${freshApp.url}${address.split('?')[0]}`);
     release();
-    await page.waitForLoadState('networkidle');
+    await quiet(page);
     await expect(form).toHaveCount(1);
     await expect(field).toHaveValue('Typed meanwhile');
     await page.unrouteAll();
