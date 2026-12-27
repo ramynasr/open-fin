@@ -1,15 +1,22 @@
-import { type InfiniteData, QueryClientProvider } from '@tanstack/react-query';
-import { act, cleanup, renderHook } from '@testing-library/react';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import {
+  type InfiniteData,
+  InfiniteQueryObserver,
+  type QueryClient,
+  QueryClientProvider,
+} from '@tanstack/react-query';
+import { act, cleanup, renderHook, waitFor } from '@testing-library/react';
+import { afterEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import type {
+  RegisterFilter,
   Transaction,
   TransactionCreate,
   TransactionPage,
+  TransactionRow,
   TransactionUpdate,
 } from '@/shared/transactions';
 import { createQueryClient } from '@/web/lib/api';
 import { testId } from '@/web/lib/testing';
-import { transactionsQuery, useSaveTransaction } from './queries';
+import { type RowChanges, transactionsQuery, useEditRow, useSaveTransaction } from './queries';
 import { refusal, stubServer, testPart, testRow } from './testing';
 
 afterEach(() => {
@@ -108,5 +115,216 @@ describe('the balances after a save, until the list is back', () => {
     const parts = [testPart(140, { transfer: link(card) }), testPart(141)];
     const part = await balancesAfter(testId(100), { date: '2026-03-01' }, { parts });
     expect(part).toEqual([none, [5000], [null]]);
+  });
+});
+
+describe('the pages of the register after an edit', () => {
+  const byDate = { id: 'date', desc: true } as const;
+  const perPage = 200;
+
+  /**
+   * A server with `count` transactions, and a register on the page that has loaded all of them. An edit
+   * is kept, and what the server works out by itself comes with `follows`.
+   */
+  async function loaded(
+    count: number,
+    { filter = {}, follows = {} }: { filter?: RegisterFilter; follows?: Partial<Transaction> } = {},
+  ) {
+    let stored = Array.from({ length: count }, (_, index) => testRow(1000 + index));
+    const server: { edit: (id: string) => Promise<void> | Response | undefined } = {
+      edit: () => undefined,
+    };
+    const sent = stubServer(async ({ method, path, query, body }) => {
+      if (method === 'PATCH') {
+        const id = path.split('/')[1] ?? '';
+        const answer = await server.edit(id);
+        if (answer) return answer;
+        const { addTagIds = [], removeTagIds: _, ...values } = body as TransactionUpdate;
+        stored = stored.map((row) =>
+          row.id === id
+            ? ({ ...row, ...values, ...follows, tagIds: [...row.tagIds, ...addTagIds] } as never)
+            : row,
+        );
+        const { balance: __, ...saved } = stored.find((row) => row.id === id) as TransactionRow;
+        return saved;
+      }
+      const from = Number(query.cursor ?? 0);
+      const to = from + perPage;
+      return { items: stored.slice(from, to), nextCursor: to < count ? String(to) : null };
+    });
+    const client = createQueryClient();
+    const observer = new InfiniteQueryObserver(client, transactionsQuery(filter, byDate));
+    onTestFinished(observer.subscribe(() => {}));
+    await waitFor(() => expect(observer.getCurrentResult().isSuccess).toBe(true));
+    while (observer.getCurrentResult().hasNextPage) await observer.fetchNextPage();
+    const asked = () => sent.filter(({ method }) => method === 'GET').length;
+    const before = asked();
+    const shown = (index: number) =>
+      observer.getCurrentResult().data?.pages.flatMap(({ items }) => items)[index];
+    return { client, server, observer, shown, asked: () => asked() - before };
+  }
+
+  const hook = <T,>(client: QueryClient, use: () => T) =>
+    renderHook(use, {
+      wrapper: ({ children }) => (
+        <QueryClientProvider client={client}>{children}</QueryClientProvider>
+      ),
+    }).result;
+  const settled = (client: QueryClient) =>
+    waitFor(() => expect(client.isMutating() + client.isFetching()).toBe(0));
+
+  it.each<[string, RowChanges]>([
+    ['a flag', { flag: 'purple' }],
+    ['reviewed', { reviewed: false }],
+    ['a tag', { addTagIds: [testId(30)] }],
+    ['a category', { categoryId: testId(14) }],
+  ])('are not asked for again for %s', async (_, changes) => {
+    const { client, shown, asked } = await loaded(20_000);
+    const edit = hook(client, useEditRow);
+    act(() => edit.current.mutate({ row: shown(150) as TransactionRow, changes }));
+    await settled(client);
+    const { addTagIds, ...values } = changes;
+    expect(shown(150)).toMatchObject({ ...values, ...(addTagIds && { tagIds: addTagIds }) });
+    expect(asked()).toBe(0);
+  });
+
+  it('are not asked for again for a note that is saved in the form', async () => {
+    const { client, shown, asked } = await loaded(20_000);
+    const save = hook(client, () => useSaveTransaction(shown(150)?.id, () => {}));
+    await act(() => save.current.mutateAsync({ notes: 'Bread' }));
+    await settled(client);
+    expect(shown(150)?.notes).toBe('Bread');
+    expect(asked()).toBe(0);
+  });
+
+  it('show what the server made of the edit', async () => {
+    const follows = { excludeFromPlan: true, excludeFromReports: true };
+    const { client, shown } = await loaded(3, { follows });
+    const edit = hook(client, useEditRow);
+    const changes = { categoryId: testId(17) };
+    act(() => edit.current.mutate({ row: shown(1) as TransactionRow, changes }));
+    await settled(client);
+    expect(shown(1)).toMatchObject({ ...changes, ...follows });
+  });
+
+  it.each<[RegisterFilter, RowChanges]>([
+    [{ flagged: true }, { flag: null }],
+    [{ reviewed: true }, { reviewed: false }],
+    [{ view: 'review' }, { reviewed: true }],
+    [{ view: 'review' }, { categoryId: testId(14) }],
+    [{ tagIds: [testId(30)] }, { removeTagIds: [testId(30)] }],
+    [{ untagged: true }, { addTagIds: [testId(30)] }],
+    [{ categoryIds: [testId(11)] }, { categoryId: testId(14) }],
+    [{ kinds: ['expense'] }, { categoryId: testId(17) }],
+    [{ countsAs: 'expense' }, { categoryId: testId(17) }],
+    [{ inReports: true }, { categoryId: testId(17) }],
+  ])('are asked for again where %o is what they are found by', async (filter, changes) => {
+    const { client, shown, asked } = await loaded(450, { filter });
+    const edit = hook(client, useEditRow);
+    act(() => edit.current.mutate({ row: shown(1) as TransactionRow, changes }));
+    await settled(client);
+    expect(asked()).toBe(3);
+  });
+
+  it.each<[TransactionUpdate, RegisterFilter]>([
+    [{ notes: 'Bread' }, { text: 'bread' }],
+    [{ excludeFromReports: true }, { inReports: true }],
+    [{ payeeName: 'Rope' }, {}],
+    [{ amount: -100 }, {}],
+    [{ date: '2026-01-01' }, {}],
+    [{ status: 'pending' }, {}],
+    [{ accountId: savings }, {}],
+  ])('are asked for again after %o is saved, found by %o', async (json, filter) => {
+    const { client, shown, asked } = await loaded(450, { filter });
+    const save = hook(client, () => useSaveTransaction(shown(1)?.id, () => {}));
+    await act(() => save.current.mutateAsync(json));
+    await settled(client);
+    expect(asked()).toBe(3);
+  });
+
+  it('are asked for again when the edit is refused, as the row may be gone', async () => {
+    const { client, server, shown, asked } = await loaded(450);
+    server.edit = () => refusal(404, 'not_found', 'No such transaction');
+    const edit = hook(client, useEditRow);
+    act(() =>
+      edit.current.mutate({ row: shown(1) as TransactionRow, changes: { flag: 'purple' } }),
+    );
+    await settled(client);
+    expect(shown(1)?.flag).toBeNull();
+    expect(asked()).toBe(3);
+  });
+
+  it('are asked for again when the row turns out to be changed elsewhere', async () => {
+    const { client, shown, asked } = await loaded(450, { follows: { amount: -9900 } });
+    const edit = hook(client, useEditRow);
+    act(() =>
+      edit.current.mutate({ row: shown(1) as TransactionRow, changes: { flag: 'purple' } }),
+    );
+    await settled(client);
+    expect(asked()).toBe(3);
+  });
+
+  it('are asked for again when an edit stops them from being refreshed', async () => {
+    const { client, observer, shown } = await loaded(450);
+    void client.invalidateQueries({ queryKey: ['transactions'] });
+    expect(observer.getCurrentResult().isRefetching).toBe(true);
+    const at = observer.getCurrentResult().dataUpdatedAt;
+    const edit = hook(client, useEditRow);
+    const fetched = vi.fn();
+    onTestFinished(
+      client.getQueryCache().subscribe((event) => {
+        if (event.type === 'updated' && event.action.type === 'success' && !event.action.manual) {
+          fetched();
+        }
+      }),
+    );
+    act(() =>
+      edit.current.mutate({ row: shown(1) as TransactionRow, changes: { flag: 'purple' } }),
+    );
+    await settled(client);
+    expect(fetched).toHaveBeenCalledTimes(1);
+    expect(observer.getCurrentResult().dataUpdatedAt).toBeGreaterThanOrEqual(at);
+    expect(shown(1)?.flag).toBe('purple');
+  });
+
+  it('keep every one of several edits, also those that are still on their way', async () => {
+    const { client, server, shown, asked } = await loaded(450);
+    const first = Promise.withResolvers<void>();
+    const gates = [first.promise, new Promise<void>((resolve) => setTimeout(resolve, 20))];
+    server.edit = () => gates.shift();
+    const edit = hook(client, useEditRow);
+    const row = shown(1) as TransactionRow;
+    act(() => edit.current.mutate({ row, changes: { flag: 'purple' } }));
+    act(() => edit.current.mutate({ row, changes: { reviewed: false } }));
+    await waitFor(() => expect(shown(1)?.reviewed).toBe(false));
+    const seen: unknown[] = [];
+    onTestFinished(client.getQueryCache().subscribe(() => seen.push(shown(1)?.reviewed)));
+    first.resolve();
+    await settled(client);
+    expect(new Set(seen), 'the answer to the first does not take the second back').toEqual(
+      new Set([false]),
+    );
+    expect(shown(1)).toMatchObject({ flag: 'purple', reviewed: false });
+    expect(asked()).toBe(0);
+  });
+
+  it('go on loading when an edit comes while the next one is on its way', async () => {
+    const { client, observer, server, shown } = await loaded(450);
+    // Back to one page, as if the others were still to come.
+    client.setQueryData(transactionsQuery({}, byDate).queryKey, (list) => ({
+      pages: list?.pages.slice(0, 1) ?? [],
+      pageParams: list?.pageParams.slice(0, 1) ?? [],
+    }));
+    let next: Promise<unknown> = Promise.resolve();
+    server.edit = async () => {
+      next = observer.fetchNextPage();
+    };
+    const edit = hook(client, useEditRow);
+    act(() =>
+      edit.current.mutate({ row: shown(1) as TransactionRow, changes: { flag: 'purple' } }),
+    );
+    await settled(client);
+    await next;
+    expect(shown(1)?.flag, 'the page that came does not bring the old row back').toBe('purple');
   });
 });

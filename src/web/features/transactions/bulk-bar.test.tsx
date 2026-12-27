@@ -691,14 +691,14 @@ describe('changes in the table', () => {
   });
 
   it('leave alone a tag that came from elsewhere while the list was open', async () => {
-    const { list, changes } = await show(() => ({}));
+    const { list, changes } = await show(() => list.rows[1] ?? null);
     const tagged = (...tagIds: string[]) => {
       list.rows = list.rows.map((row) => (row.id === testId(110) ? { ...row, tagIds } : row));
     };
     fireEvent.click(within(rowOf('Kiosk')).getByTitle('Change the tags (T)'));
     tagged(testId(30), testId(31));
     await tick('Cottage');
-    // The refresh after the first change brings the other one.
+    // The answer to the first change brings the other one.
     await isTicked('Work', true);
     tagged(testId(31));
     await tick('Cottage');
@@ -728,7 +728,8 @@ describe('changes in the table', () => {
     });
     press('Mark as not reviewed: Ferry');
     await waitFor(() => expect(waiting).toHaveLength(1));
-    await settle(() => waiting[0]?.(Response.json({})));
+    // It has another day by now, which can move it, so the list is asked for again.
+    await settle(() => waiting[0]?.(Response.json({ ...list.rows[0], date: '2026-03-01' })));
     await waitFor(() => expect(requests()).toBe(2));
     // The list is on its way with the old rows when the next change is made.
     press('Mark as not reviewed: Kiosk');

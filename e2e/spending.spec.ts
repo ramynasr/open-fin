@@ -1,7 +1,7 @@
 import type { Locator, Page } from '@playwright/test';
 import { and, eq, isNull } from 'drizzle-orm';
 import { categories } from '../src/db/schema';
-import { addAccount, addTransaction } from '../src/server/lib/testing';
+import { addAccount, addPayee, addTransaction } from '../src/server/lib/testing';
 import {
   addDays,
   addPeriods,
@@ -578,4 +578,68 @@ test('Back leaves a period to come that was replaced, and does not return to it'
     await expect(page).toHaveURL(new RegExp(`${path}\\?period=${lastMonth}$`));
     await expect(page.getByText(/to come are not shown/)).toHaveCount(0);
   }
+});
+
+test('a long grid looks the same with only its rows in view drawn', async ({ page, freshApp }) => {
+  const isPhone = (page.viewportSize()?.width ?? 0) < 640;
+  const count = 300;
+  changeDatabase(freshApp.databasePath, (db) => {
+    const { id: accountId } = addAccount(db, { name: 'Pocket money' });
+    for (let index = 0; index < count; index += 1) {
+      const { id: payeeId } = addPayee(db, `Shop ${'with a name '.repeat(index % 4)}${index}`);
+      const date = periodRange(addPeriods(thisMonth, -1 - (index % 12))).from;
+      const amount = index % 25 === 0 ? 4_321_099 : -(1000 + index * 731);
+      addTransaction(db, { accountId, payeeId, date, amount });
+    }
+  });
+  await page.goto(`${freshApp.url}/spending?period=${lastMonth}&view=grid&by=payee`);
+  await page.getByRole('button', { name: /^Show all / }).press('Enter');
+  const grid = page.getByRole('grid', { name: 'Last 12 months by payee, CAD' });
+  const rows = grid.locator('tr[data-index]');
+  const look = () =>
+    grid.evaluate(
+      (table, isPhone) => ({
+        // On a phone a long name takes two lines, which is not known of a row before it is drawn.
+        height: isPhone ? null : table.getBoundingClientRect().height,
+        columns: [...table.querySelectorAll('thead th')].map((heading) =>
+          Math.round(heading.getBoundingClientRect().width),
+        ),
+      }),
+      isPhone,
+    );
+  await expect(grid).toHaveAttribute('aria-rowcount', /^\d{3}$/);
+  expect(await rows.count()).toBeLessThan(120);
+  const partly = await look();
+
+  await page.evaluate(() => window.dispatchEvent(new Event('beforeprint')));
+  expect(await rows.count()).toBeGreaterThan(count);
+  expect(await look()).toEqual(partly);
+  await page.evaluate(() => window.dispatchEvent(new Event('afterprint')));
+  await expect.poll(() => rows.count()).toBeLessThan(120);
+
+  await grid.evaluate((table) => {
+    const { top, height } = table.getBoundingClientRect();
+    window.scrollBy(0, top + height / 2);
+  });
+  // There are rows in the middle of the window, where the page stays, and the columns keep their width.
+  const middle = () =>
+    grid.evaluate((table) => {
+      const left = table.parentElement?.getBoundingClientRect().left ?? 0;
+      const found = document.elementFromPoint(left + 20, window.innerHeight / 2);
+      return Number(found?.closest('tr')?.dataset.index ?? -1);
+    });
+  await expect.poll(middle).toBeGreaterThan(100);
+  const [from, at] = [await page.evaluate(() => window.scrollY), await middle()];
+  await page.evaluate(() => new Promise((done) => setTimeout(done, 200)));
+  expect([await page.evaluate(() => window.scrollY), await middle()]).toEqual([from, at]);
+  expect(await look()).toEqual(partly);
+
+  await grid.locator('[tabindex="0"]').focus();
+  await page.keyboard.press('Control+End');
+  await expect(rows.last().locator('td').last()).toBeFocused();
+  await expect(rows.last()).toBeInViewport();
+  await page.keyboard.press('Control+Home');
+  await expect(rows.first().locator('th button')).toBeFocused();
+  await expect(rows.first()).toBeInViewport();
+  expect(await overflow(page)).toBe(0);
 });

@@ -24,12 +24,24 @@ export const OTHER_KEY = 'everything-else';
 const size = ({ values }: ChartGroup) =>
   Math.abs(values.reduce<number>((sum, value) => sum + (value ?? 0), 0));
 
+/** The keys of the groups that "Everything else" does not add up, also of those a chart does not show. */
+export function keysOutside(
+  { members }: Pick<FoldedGroup, 'members'>,
+  groups: readonly Pick<ChartGroup, 'key'>[],
+): string[] {
+  const folded = new Set(members);
+  return groups.map(({ key }) => key).filter((key) => !folded.has(key));
+}
+
 /** Keeps the `topN` largest groups, largest first, and adds the rest up as "Everything else". */
 export function foldGroups(
   groups: readonly ChartGroup[],
   topN: number,
 ): { shown: ChartGroup[]; other?: FoldedGroup } {
-  const ranked = groups.toSorted((a, b) => size(b) - size(a));
+  // Worked out before the sort, which compares each group many times.
+  const sizes = new Map(groups.map((group) => [group, size(group)]));
+  const sizeOf = (group: ChartGroup) => sizes.get(group) ?? 0;
+  const ranked = groups.toSorted((a, b) => sizeOf(b) - sizeOf(a));
   const rest = ranked.slice(topN);
   const [first] = rest;
   if (!first) return { shown: ranked };

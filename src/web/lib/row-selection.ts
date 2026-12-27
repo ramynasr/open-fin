@@ -35,7 +35,7 @@ export function setSelected(
  * refreshes. Not with the loaded part of a longer list, where a missing row may just not be loaded.
  */
 export function pruneSelection(selection: RowSelection, ids: readonly string[]): RowSelection {
-  if (selection.kind === 'matching') return selection;
+  if (selection.kind === 'matching' || selection.ids.size === 0) return selection;
   const existing = new Set(ids);
   const kept = new Set([...selection.ids].filter((id) => existing.has(id)));
   return kept.size === selection.ids.size ? selection : { kind: 'rows', ids: kept };
@@ -55,5 +55,6 @@ export function loadedState(
 ): 'none' | 'some' | 'all' {
   if (selection.kind === 'matching') return selection.except.size === 0 ? 'all' : 'some';
   if (selection.ids.size === 0) return 'none';
+  if (selection.ids.size < loadedIds.length) return 'some';
   return loadedIds.every((id) => selection.ids.has(id)) ? 'all' : 'some';
 }

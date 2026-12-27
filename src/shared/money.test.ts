@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { allocate, formatMoney, leadingFirst, parseMoney, toDecimal } from './money.ts';
 
 describe('parseMoney', () => {
@@ -99,6 +99,17 @@ describe('formatMoney', () => {
   it('keeps every cent of a very large amount', () => {
     expect(formatMoney(Number.MAX_SAFE_INTEGER, 'CAD')).toBe('$90,071,992,547,409.91');
   });
+});
+
+it('makes a formatter once for each way to show an amount', () => {
+  const ways = [{}, { cents: false }, { sign: 'always' }, { locale: 'fr-CA' }] as const;
+  const show = () => ways.map((way) => formatMoney(123456, 'CAD', way));
+  const first = show();
+  expect(new Set(first).size).toBe(4);
+  const made = vi.spyOn(Intl, 'NumberFormat');
+  expect(show()).toEqual(first);
+  expect(made).not.toHaveBeenCalled();
+  made.mockRestore();
 });
 
 it('writes plain decimal text', () => {

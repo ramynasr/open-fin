@@ -23,9 +23,17 @@ import {
   type TransactionUpdate,
 } from '@/shared/transactions';
 import { ApiError, api, send, sendForFile } from '@/web/lib/api';
-import { featureQuery, invalidate } from '@/web/lib/invalidation';
+import { featureQuery, invalidate, invalidateExcept } from '@/web/lib/invalidation';
 import { today } from '@/web/lib/today';
 import { useOfferRule } from '../rules/offer';
+import {
+  allLists,
+  noteEdit,
+  noteOutdated,
+  noteUnfinished,
+  stopLists,
+  takeUpToDate,
+} from './loaded-lists';
 
 export interface RegisterSort {
   id: (typeof sortKeys)[number];
@@ -34,8 +42,6 @@ export interface RegisterSort {
 
 const pageSize = '200';
 const dependsOn = ['accounts', 'categories', 'tags', 'payees', 'transfers', 'attachments'] as const;
-
-const allLists = ['transactions', 'list'];
 
 /** The register's filter as the query of a request. */
 export const paramsOf = ({ view, ...filter }: RegisterFilter) => ({
@@ -106,6 +112,13 @@ export const totalsQuery = (filter: RegisterFilter) => {
 /** A change may have added a payee as well. */
 const refresh = (client: QueryClient) => invalidate(client, 'transactions', 'payees');
 
+/**
+ * `refresh` after edits that were noted, without the lists in which they moved no row. Those can have
+ * a hundred pages, which would be asked for one after another.
+ */
+const refreshAfterEdit = (client: QueryClient) =>
+  invalidateExcept(client, takeUpToDate(client), 'transactions', 'payees');
+
 /** Changes the rows of every list that was loaded, so that they are right before the refresh is. */
 function updateRows(client: QueryClient, update: (rows: TransactionRow[]) => TransactionRow[]) {
   client.setQueriesData<InfiniteData<TransactionPage>>(
@@ -131,20 +144,41 @@ export function useSaveTransaction(id: string | undefined, onError: (error: Erro
         ? send(api.transactions[':id'].$patch({ param: { id }, json }))
         : send(api.transactions.$post({ json: json as TransactionCreate })),
     onSuccess: (saved, json) => {
+      noteUnfinished(client);
+      if (id) noteEdit(client, json);
+      else noteOutdated(client, () => true);
       const isMoved = movedBalances(saved, json, id === undefined);
-      updateRows(client, (rows) =>
-        rows.map((row) => {
-          const next = row.id === saved.id ? merge(row, saved) : row;
-          return next.balance !== null && isMoved(row.accountId)
-            ? { ...next, balance: null }
-            : next;
-        }),
+      showSaved(client, saved, (row) =>
+        row.balance !== null && isMoved(row.accountId) ? { ...row, balance: null } : row,
       );
       if (id && json.categoryId !== undefined) offerRule(saved);
-      void refresh(client);
+      void refreshAfterEdit(client);
     },
     onError,
   });
+}
+
+/** What gives a row its place in a list, and the balances after it. */
+const placedBy = ['accountId', 'date', 'amount', 'status', 'payeeName'] as const;
+
+/**
+ * Shows a transaction in every list as it was saved. One that has another place than its row was also
+ * changed elsewhere, or by this very edit, so then every list is out of date.
+ */
+function showSaved(
+  client: QueryClient,
+  saved: Transaction,
+  change = (row: TransactionRow): TransactionRow => row,
+) {
+  let isElsewhere = false;
+  updateRows(client, (rows) =>
+    rows.map((row) => {
+      if (row.id !== saved.id) return change(row);
+      isElsewhere ||= placedBy.some((key) => row[key] !== saved[key]);
+      return change(merge(row, saved));
+    }),
+  );
+  if (isElsewhere) noteOutdated(client, () => true);
 }
 
 /**
@@ -189,6 +223,11 @@ export type RowChanges = Pick<
   'categoryId' | 'reviewed' | 'flag' | 'addTagIds' | 'removeTagIds'
 >;
 
+interface RowEdit {
+  row: TransactionRow;
+  changes: RowChanges;
+}
+
 /** The row as it will be. */
 function withChanges(
   row: TransactionRow,
@@ -221,27 +260,41 @@ export function useEditRow() {
       rows.map((row) => (row.id === id ? withChanges(row, changes) : row)),
     );
 
+  /** How many edits are not saved yet, of all rows or of one. */
+  const underWay = (id?: string) =>
+    client.isMutating({
+      mutationKey,
+      predicate: ({ state }) => !id || (state.variables as RowEdit).row.id === id,
+    });
+
   return useMutation({
     mutationKey,
     // One after the other: a tag that is ticked and unticked must end up as it was left.
     scope: { id: mutationKey.join() },
-    mutationFn: ({ row, changes }: { row: TransactionRow; changes: RowChanges }) =>
+    mutationFn: ({ row, changes }: RowEdit) =>
       send(api.transactions[':id'].$patch({ param: { id: row.id }, json: changes })),
     async onMutate({ row, changes }) {
       // A list that is on its way would bring the old values back.
-      await client.cancelQueries({ queryKey: allLists });
+      await stopLists(client);
       show(row.id, changes);
     },
-    onSuccess: (saved, { changes }) => {
+    async onSuccess(saved, { row, changes }) {
       if (changes.categoryId !== undefined) offerRule(saved);
+      noteEdit(client, changes);
+      // A next page that was asked for meanwhile comes with the rows as they were by then.
+      await stopLists(client);
+      // The answer does not have the edits of this row that are still to be saved.
+      if (underWay(row.id) === 1) showSaved(client, saved);
     },
     onError(error, { row, changes }) {
+      // The row may be gone, or changed elsewhere.
+      noteOutdated(client, () => true);
       show(row.id, reverse(row, changes));
       toast.error(`${nameOf(row)} is not changed. ${error.message}`);
     },
     onSettled() {
       // Refreshing before the last of several edits is saved would undo that one on the screen.
-      if (client.isMutating({ mutationKey }) === 1) void refresh(client);
+      if (underWay() === 1) void refreshAfterEdit(client);
     },
   });
 }

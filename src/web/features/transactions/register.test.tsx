@@ -7,7 +7,7 @@ import type { Occurrence } from '@/shared/recurring';
 import type { SavedFilter } from '@/shared/saved-filters';
 import type { TransactionPage, TransactionRow, TransactionTotals } from '@/shared/transactions';
 import { createQueryClient } from '@/web/lib/api';
-import { renderWithReference, testId, typeInto } from '@/web/lib/testing';
+import { itemsWalked, renderWithReference, testId, typeInto } from '@/web/lib/testing';
 import { testOccurrence } from '../recurring/testing';
 import { AccountTransactions } from './account-transactions';
 import type { RegisterSort } from './queries';
@@ -668,4 +668,28 @@ it('does not wait for the list and its totals to save a filter', async () => {
   fireEvent.click(within(dialog).getByRole('button', { name: 'Save' }));
   await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
   expect(names).toEqual(['Again']);
+});
+
+const nothing = () => {};
+/** A page that makes its sort anew each time, as the page of the register does. */
+function Page({ onDrawn }: { onDrawn: (drawAgain: () => void) => void }) {
+  const [, setCount] = useState(0);
+  onDrawn(() => setCount((count) => count + 1));
+  const props = { onFilterChange: nothing, onSortChange: nothing, onOpen: nothing, onAdd: nothing };
+  return <Register filter={{}} sort={{ id: 'date', desc: true }} {...props} />;
+}
+
+it('does not go through 20,000 rows again to draw itself again', async () => {
+  serve({ items: Array.from({ length: 20_000 }, (_, index) => testRow(1000 + index)) });
+  let drawAgain = nothing;
+  const onDrawn = (draw: () => void) => {
+    drawAgain = draw;
+  };
+  renderWithReference(<Page onDrawn={onDrawn} />, createQueryClient());
+  await screen.findAllByText('Harbour Bakery');
+  const walked = () => itemsWalked(() => act(() => drawAgain()));
+  expect(walked(), 'with nothing selected').toBeLessThan(100);
+  fireEvent.click(screen.getAllByRole('checkbox', { name: /^Select Harbour/ })[0] as HTMLElement);
+  expect(await screen.findByText('1 row selected')).toBeTruthy();
+  expect(walked(), 'with a row selected').toBeLessThan(100);
 });

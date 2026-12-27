@@ -210,6 +210,12 @@ export function Register({
   const rowIds = useMemo(() => rows.map(({ id }) => id), [rows]);
   const selection = useSelection(queryKey, isPlaceholderData ? undefined : rowIds);
   const found = totals.isPlaceholderData ? undefined : totals.data;
+  // The query is another object each time, and its name says when it is another one.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: see above
+  const selected = useMemo(
+    () => readSelection(selection.value, query, rows, found),
+    [selection.value, queryKey, rows, found],
+  );
 
   const isFiltered = Object.keys(filterToParams(filter)).length > 0;
 
@@ -253,12 +259,7 @@ export function Register({
           value: selection.value,
           onChange: selection.set,
           matchingCount: found?.count,
-          actions: (
-            <BulkBar
-              selected={readSelection(selection.value, query, rows, found)}
-              onDone={() => selection.clear(selection.value)}
-            />
-          ),
+          actions: <BulkBar selected={selected} onDone={() => selection.clear(selection.value)} />,
         }}
         stale={isPlaceholderData}
         more={moreRows(list)}
