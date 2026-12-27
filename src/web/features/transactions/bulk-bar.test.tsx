@@ -1,3 +1,4 @@
+import type { QueryClient } from '@tanstack/react-query';
 import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { Toaster, toast } from 'sonner';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -10,6 +11,7 @@ import { partlyFound, refusal, type SentRequest, stubServer, testRow } from './t
 const skipped = { split: 0, unchanged: 0, missing: 0 };
 const checkPath = 'transactions/bulk/delete/check';
 const names = ['Ferry', 'Kiosk', 'Lantern Books'];
+let client: QueryClient;
 
 beforeEach(() => {
   localStorage.clear();
@@ -34,20 +36,26 @@ async function show(
     delay: undefined as Promise<void> | undefined,
     /** How many of those to delete are linked to a row that stays. */
     transferSides: 0,
+    /** Holds back the answer to the question before a deletion. */
+    check: undefined as Promise<void> | undefined,
   };
   const sent = stubServer((request) => {
-    if (request.path === checkPath) return { transferSides: list.transferSides };
+    if (request.path === checkPath) {
+      const answer = { transferSides: list.transferSides };
+      return list.check ? list.check.then(() => answer) : answer;
+    }
     if (request.method !== 'GET') return answer(request);
     if (request.path === 'transactions/totals') return { count, partly, currencies: [] };
     const page = { items: list.rows, nextCursor: null };
     return list.delay ? list.delay.then(() => page) : page;
   });
+  client = createQueryClient();
   renderWithReference(
     <>
       <AccountTransactions accountId={testId(1)} />
       <Toaster />
     </>,
-    createQueryClient(),
+    client,
   );
   await screen.findByText('Ferry');
   const changes = () => sent.filter(({ method, path }) => method !== 'GET' && path !== checkPath);
@@ -502,6 +510,60 @@ describe('the bulk bar', () => {
     await choose('Delete');
     await waitFor(() => expect(changes()).toHaveLength(2));
     expect(changes()[1]?.body).toEqual({ target: target(100, 110) });
+  });
+
+  it('does not ask about rows that are no longer the ones selected', async () => {
+    const { list, sent, changes } = await show(() => null, 812);
+    const check = Promise.withResolvers<void>();
+    list.check = check.promise;
+    list.transferSides = 5;
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Select all loaded rows' }));
+    press('Select all 812 matching rows');
+    await choose('Delete');
+    await waitFor(() => expect(sent.map(({ path }) => path)).toContain(checkPath));
+    select('Kiosk');
+    await settle(check.resolve);
+    expect(screen.queryByRole('alertdialog')).toBeNull();
+
+    // Asked again, it is about what is selected now.
+    list.check = undefined;
+    list.transferSides = 4;
+    await waitFor(() => expect(screen.queryByRole('menu')).toBeNull());
+    await choose('Delete');
+    const dialog = await screen.findByRole('alertdialog', {
+      name: 'Delete all matching transactions except 1?',
+    });
+    expect(dialog.textContent).toContain('4 are sides of transfers');
+    expect(changes()).toEqual([]);
+  });
+
+  it('deletes the rows that it asked about, also when one leaves the list meanwhile', async () => {
+    const { list, changes } = await show(({ path }) =>
+      path === 'transactions/bulk/delete'
+        ? { ids: [testId(100), testId(110)], missing: 0, transferSides: 0 }
+        : done,
+    );
+    list.rows = list.rows.map((row, index) =>
+      index === 1 ? { ...row, ...partlyFound(110) } : row,
+    );
+    // The list reads them after the first change.
+    select('Ferry');
+    press('Mark reviewed');
+    await screen.findByText('part');
+    select('Kiosk');
+    await waitFor(() =>
+      expect(screen.getByRole('button', { name: 'More' })).toHaveProperty('disabled', false),
+    );
+    await choose('Delete');
+    const dialog = await screen.findByRole('alertdialog', { name: 'Delete 2 transactions?' });
+    // Another tab changed it, and the list refreshes when this one is looked at again.
+    list.rows = list.rows.slice(1);
+    await act(() => client.invalidateQueries({ queryKey: ['transactions', 'list'] }));
+    await waitFor(() => expect(screen.queryByText('Ferry')).toBeNull());
+    expect(dialog.textContent).toContain('Delete 2 transactions?');
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Delete' }));
+    await waitFor(() => expect(changes()).toHaveLength(2));
+    expect(changes()[1]?.body).toEqual({ target: target(100, 111) });
   });
 
   it('takes deleted rows away at once, and tries again when they could not come back', async () => {

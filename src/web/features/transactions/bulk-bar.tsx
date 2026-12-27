@@ -1,6 +1,6 @@
 import { useQueryClient } from '@tanstack/react-query';
 import { CircleCheck, Ellipsis, Shapes, Tags, Trash2 } from 'lucide-react';
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { toast } from 'sonner';
 import { none } from '@/shared/filters';
 import type { BulkChanges } from '@/shared/transactions';
@@ -77,20 +77,28 @@ export function BulkBar({ selected, onDone }: BulkBarProps) {
   const link = useLinkLines();
   const [form, setForm] = useState<FormName | null>(null);
   const [isConfirming, setConfirming] = useState(false);
-  const [transferSides, setTransferSides] = useState(0);
+  /** What the question is about. What is selected can change while it is asked. */
+  const [asked, setAsked] = useState({ selected, onSaved, transferSides: 0 });
+  const current = useRef(target);
+  current.current = target;
   const isBusy = change.isPending || remove.isPending || link.isPending;
   const rows = describe(selected);
 
   const apply = (changes: BulkChanges) => change.mutate({ target, changes, onSaved });
-  const deleteRows = () =>
-    remove.mutate({ target, onSaved }, { onSettled: () => setConfirming(false) });
+  const deleteAsked = () =>
+    remove.mutate(
+      { target: asked.selected.target, onSaved: asked.onSaved },
+      { onSettled: () => setConfirming(false) },
+    );
   async function askOrDelete() {
     // Rows picked by hand can be seen, and Undo brings them back.
-    if (!isEverything && partly === 0 && !leavesSides) return deleteRows();
+    if (!isEverything && partly === 0 && !leavesSides) return remove.mutate({ target });
     try {
       // Counted by the server, because not all of them may be loaded.
       const check = await client.fetchQuery(deletionCheckQuery(target));
-      setTransferSides(check.transferSides);
+      // The answer is about other rows than those that are selected by now.
+      if (JSON.stringify(current.current) !== JSON.stringify(target)) return;
+      setAsked({ selected, onSaved, transferSides: check.transferSides });
       setConfirming(true);
     } catch (error) {
       toast.error((error as Error).message);
@@ -181,12 +189,12 @@ export function BulkBar({ selected, onDone }: BulkBarProps) {
       <ConfirmDialog
         open={isConfirming}
         onOpenChange={setConfirming}
-        title={`Delete ${rows}?`}
-        description={describeDeletion(selected, transferSides)}
+        title={`Delete ${describe(asked.selected)}?`}
+        description={describeDeletion(asked.selected, asked.transferSides)}
         confirmLabel="Delete"
         destructive
         pending={remove.isPending}
-        onConfirm={deleteRows}
+        onConfirm={deleteAsked}
       />
     </>
   );

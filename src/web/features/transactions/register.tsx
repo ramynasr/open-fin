@@ -262,6 +262,7 @@ export function Register({
             />
           ),
         }}
+        stale={isPlaceholderData}
         more={list.hasNextPage ? more : undefined}
         onEndReached={() => void list.fetchNextPage()}
         // The rows of the filter before stay until the answer is there. If it had none, saying so

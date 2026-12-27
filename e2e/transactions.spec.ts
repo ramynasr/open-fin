@@ -806,6 +806,91 @@ test('with the oldest first, the balances run on into what is pending', async ({
   expect(lines.at(-2)?.trim()).toBe('Pending');
 });
 
+test('nothing can be done with the rows of the filter before while the next ones load', async ({
+  page,
+  app,
+}) => {
+  const name = test.info().project.name;
+  addRows(app.databasePath, `Sorrel Stop ${name}`, 3);
+  addRows(app.databasePath, `Teasel Stop ${name}`, 2);
+  await page.goto(`/transactions?q=${encodeURIComponent(`sorrel stop ${name}`)}`);
+  await expect(rows(page)).toHaveCount(3);
+  const { promise: held, resolve: release } = Promise.withResolvers<void>();
+  await page.route('**/api/transactions?*q=teasel*', async (route) => {
+    await held;
+    await route.continue();
+  });
+  await page.getByRole('combobox', { name: 'Search transactions' }).fill(`teasel stop ${name}`);
+  await expect(page.locator('tbody[inert]')).toBeVisible();
+
+  // The mouse reaches neither the box nor the row, and the keys do nothing.
+  const box = await rows(page).first().locator('[role=checkbox]').boundingBox();
+  const cell = await rows(page)
+    .nth(1)
+    .getByText(`Sorrel Stop ${name}`, { exact: true })
+    .boundingBox();
+  if (!box || !cell) throw new Error('The rows are not on screen');
+  await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
+  await page.mouse.click(cell.x + 5, cell.y + cell.height / 2);
+  await page.getByRole('treegrid').focus();
+  for (const key of ['ArrowDown', 'Space', 'r', 'Enter']) await page.keyboard.press(key);
+  await expect(rows(page)).toHaveCount(3);
+  await expect(page.getByRole('dialog')).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'Clear selection' })).toHaveCount(0);
+
+  release();
+  await expect(rows(page)).toHaveCount(2);
+  await rows(page).first().getByRole('checkbox').click();
+  await expect(page.getByText('1 row selected')).toBeVisible();
+});
+
+test('a balance that a save made wrong is gone until the new one is there', async ({
+  page,
+  app,
+}) => {
+  test.skip(isPhone(), 'cards have no balance');
+  const account = changeDatabase(app.databasePath, (db) => {
+    const { id } = addAccount(db, { name: 'Yarrow Account' });
+    setOpeningBalance(db, id, addMonths(today(), -3), 100_000);
+    for (const [months, payee] of [
+      [-2, 'Yarrow First'],
+      [-1, 'Yarrow Second'],
+    ] as const) {
+      const payeeId = addPayee(db, payee).id;
+      addTransaction(db, {
+        accountId: id,
+        amount: -1000,
+        date: addMonths(today(), months),
+        payeeId,
+      });
+    }
+    return id;
+  });
+  await page.goto(`/transactions?account=${account}`);
+  await page.getByRole('button', { name: 'Columns' }).click();
+  await page.getByRole('checkbox', { name: 'Balance' }).click();
+  await page.keyboard.press('Escape');
+  await expect(row(page, 'Yarrow First')).toContainText('$990.00');
+  await expect(row(page, 'Yarrow Second')).toContainText('$980.00');
+
+  const { promise: held, resolve: release } = Promise.withResolvers<void>();
+  await page.route('**/api/transactions?*', async (route) => {
+    await held;
+    await route.continue();
+  });
+  await row(page, 'Yarrow First').getByText('Yarrow First').click();
+  const editor = page.getByRole('dialog', { name: 'Edit transaction' });
+  await editor.getByLabel('Amount', { exact: true }).fill('100');
+  await editor.getByRole('button', { name: 'Save' }).click();
+  await expect(editor).toHaveCount(0);
+  await expect(row(page, 'Yarrow First')).toContainText('-$100.00');
+  await expect(row(page, 'Yarrow First')).not.toContainText('$990.00');
+  await expect(row(page, 'Yarrow Second')).not.toContainText('$980.00');
+  release();
+  await expect(row(page, 'Yarrow First')).toContainText('$900.00');
+  await expect(row(page, 'Yarrow Second')).toContainText('$890.00');
+});
+
 /** How light a strip of the screen is, from 0 to 255. */
 const lightness = async (
   page: Page,
