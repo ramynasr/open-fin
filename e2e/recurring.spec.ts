@@ -150,7 +150,8 @@ test('a new bill links the transaction that is added for it, and lets go of it a
   await act(page, /^Actions for Mossy Kettle Repairs/, 'Link to a recurring series…');
   const series = page.getByRole('dialog', { name: 'Link to a recurring series' });
   await expect(series.getByRole('radio').first()).toHaveAccessibleName(
-    /^Mossy Kettle Repairs, due/,
+    // Two of one name that are due on one day differ in the amount only.
+    /^Mossy Kettle Repairs, due .+ -\$\d+\.\d\d$/,
   );
   await series.getByRole('radio').first().check();
   await series.getByRole('button', { name: 'Link', exact: true }).click();
@@ -495,4 +496,52 @@ test('the link dialog of the register has the keyboard, and gives it back', asyn
   await page.keyboard.press('Escape');
   await expect(dialog).toHaveCount(0);
   await expect(grid).toBeFocused();
+});
+
+test('the rows of an earlier search cannot be chosen until the new ones are here', async ({
+  page,
+  app,
+}) => {
+  await page.goto(`${app.url}/recurring`);
+  await page
+    .getByRole('button', { name: /^Actions for Rent/ })
+    .first()
+    .click();
+  await page.getByRole('menuitem', { name: 'Link a transaction…' }).click();
+  const dialog = page.getByRole('dialog', { name: 'Link a transaction to Rent' });
+  const rows = dialog.locator('label:has(input[type=radio])');
+  await expect(rows.first()).toBeVisible();
+  const field = dialog.getByLabel('Search');
+
+  const answer = Promise.withResolvers<void>();
+  await page.route(/text=parsnip/, async (route) => {
+    await answer.promise;
+    await route.continue();
+  });
+  const asked = page.waitForRequest(/text=parsnip/);
+  await field.fill('parsnip');
+  const old = await rows.first().boundingBox();
+  if (!old) throw new Error('the rows of before are gone');
+  const tryBoth = async () => {
+    await page.mouse.click(old.x + old.width / 2, old.y + old.height / 2);
+    await field.focus();
+    await page.keyboard.press('Tab');
+    // To a button of the dialog, past the rows.
+    await expect(dialog.locator('button:focus')).toHaveCount(1);
+    await expect(dialog.locator('input[type=radio]:checked')).toHaveCount(0);
+    await field.focus();
+  };
+  // Both in the pause before the search is sent and while it is on its way.
+  await tryBoth();
+  await asked;
+  await expect(rows.first()).toBeVisible();
+  await expect(dialog.locator('[inert][aria-busy=true]')).toHaveCount(1);
+  await tryBoth();
+  await expect(field).toBeFocused();
+
+  answer.resolve();
+  await expect(dialog.locator('[inert]')).toHaveCount(0);
+  await expect(field).toBeFocused();
+  await dialog.getByRole('radio').first().check();
+  await expect(dialog.getByRole('button', { name: 'Link', exact: true })).toBeEnabled();
 });

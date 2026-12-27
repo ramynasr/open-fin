@@ -4,10 +4,11 @@ import { ErrorState, LoadingState } from './states';
 
 export interface Choice {
   value: string;
+  /** Its name for screen readers starts with this, and ends in the account and the amount. */
   label: string;
   title: ReactNode;
   detail: string;
-  /** Of a transaction. Its name for screen readers then ends in the account and the amount. */
+  /** Of a transaction. */
   account?: string;
   amount: ReactNode;
 }
@@ -48,8 +49,8 @@ export function Choices({ label, source, choices, empty, value, onChange }: Choi
         return {
           value,
           label,
-          // Two transactions of one payee on one day differ in these only.
-          alsoNamedBy: account === undefined ? undefined : `${accountId} ${amountId}`,
+          // Two of one name on one day differ in these only.
+          alsoNamedBy: account === undefined ? amountId : `${accountId} ${amountId}`,
           content: (
             <span className="flex w-full min-w-0 items-center justify-between gap-3">
               <span className="min-w-0">
