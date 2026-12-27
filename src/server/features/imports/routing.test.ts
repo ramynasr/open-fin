@@ -305,14 +305,18 @@ describe('a file whose amounts name their currency', () => {
     });
 
     it.each([
-      ['in the middle', ['-5.00,95.00', '-US$5.00,90.00', '-10.00,80.00', '30.00,110.00'], 11_000],
-      ['at the end', ['-5.00,95.00', '-10.00,85.00', '-US$5.00,80.00'], 8500],
+      [
+        'in the middle',
+        ['-5.00,95.00', '-US$5.00,90.00', '-10.00,80.00', '30.00,110.00'],
+        ['2026-03-05', 11_000],
+      ],
+      ['at the end', ['-5.00,95.00', '-10.00,85.00', '-US$5.00,80.00'], ['2026-03-03', 8500]],
       [
         'at another rate',
         ['-5.00,95.00', '-US$5.00,88.20', '-10.00,78.20', '30.00,108.20'],
-        10_820,
+        ['2026-03-05', 10_820],
       ],
-    ])('that runs on past a row of another account: %s', async (_, lines, balance) => {
+    ])('that runs on past a row of another account: %s', async (_, lines, [date, balance]) => {
       const rows = lines.map((line, i): [number, string, string] => {
         const [amount = '', after = ''] = line.split(',');
         return [i + 2, amount, after];
@@ -326,7 +330,38 @@ describe('a file whose amounts name their currency', () => {
         ],
       });
       await commit(id);
-      expect(balancesOf(accountId)).toMatchObject([{ balance }]);
+      expect(balancesOf(accountId)).toEqual([{ date, balance }]);
+    });
+
+    const spent = [
+      '20.00,120.00',
+      '30.00,150.00',
+      'US$10.00,160.00',
+      '5.00,165.00',
+      '15.00,180.00',
+    ];
+    const owed = [{ date: '2026-03-06', balance: -18_000 }];
+    it.each([
+      ['with a minus', spent.map((line) => `-${line}`), owed],
+      ['without one', spent, owed],
+      ['without a balance', spent.map((line) => line.replace(/,.*/, ',')), []],
+    ])('of a card, whose purchases stay money out: %s', async (_, lines, balances) => {
+      const card = addAccount(db, { name: 'Card', type: 'credit_card' }).id;
+      const rows = lines.map((line, i): [number, string, string] => {
+        const [amount = '', after = ''] = line.split(',');
+        return [i + 2, amount, after];
+      });
+      const text = balances.length > 0 ? file(rows) : mixed(...rows.map(([, amount]) => amount));
+      const { id } = await upload(text, card);
+      await setUp(id, {
+        routes: [
+          { key: '', currency: null, accountId: card },
+          { key: '', currency: 'USD', accountId: null },
+        ],
+      });
+      await commit(id);
+      expect(amountsIn(card)).toEqual([-2000, -3000, -500, -1500]);
+      expect(balancesOf(card)).toEqual(balances);
     });
   });
 
