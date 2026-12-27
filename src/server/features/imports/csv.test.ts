@@ -461,10 +461,13 @@ describe('reading the rows', () => {
     };
     // The first one also pays for getting the code ready.
     timeFor(2500);
-    const few = timeFor(2500);
+    const before = timeFor(2500);
+    const many = timeFor(40_000);
+    // On both sides of the large one, so that one that is quick by chance does not decide.
+    const few = Math.max(before, timeFor(2500));
     // Sixteen times the rows take 12 to 15 times as long, on a fast core and a slow one alike. With a
     // walk through all rows for each account it was more than 80 times.
-    expect(timeFor(40_000) / few).toBeLessThan(40);
+    expect(many / few).toBeLessThan(40);
   });
 });
 
