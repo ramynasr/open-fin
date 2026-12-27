@@ -72,6 +72,22 @@ const cases: Case[] = [
     },
     ...{ submit: 'Add tracker', sends: /^POST \/api\/trackers$/ },
   },
+  {
+    ...{ name: 'the link of a payment', path: '/recurring' },
+    async open(page) {
+      const actions = page.getByRole('button', { name: /^Actions for Tin Parsnip Internet/ });
+      await actions.first().click();
+      await page.getByRole('menuitem', { name: 'Link a transaction…', exact: true }).click();
+    },
+    async fill(_, form) {
+      await form.getByLabel('Search').fill('walrus');
+      // The rows of before stay until the answer is here.
+      await expect(form.getByRole('radio', { name: /^(?!.*walrus)/i })).toHaveCount(0);
+      await expect(form.getByRole('radio').nth(1)).toBeVisible();
+      await form.getByRole('radio').first().check();
+    },
+    ...{ submit: 'Link', sends: /^POST \/api\/recurring\/.+\/link$/ },
+  },
 ];
 
 for (const { name, path, open, fill, submit, sends } of cases) {
@@ -96,7 +112,7 @@ for (const { name, path, open, fill, submit, sends } of cases) {
   });
 }
 
-const controls = 'input, textarea, button, [role=switch], [role=checkbox], [role=combobox]';
+const controls = 'input, textarea, button, label, [role=switch], [role=checkbox], [role=combobox]';
 
 /** What each control of the form holds. */
 const heldIn = (fields: Locator) =>
