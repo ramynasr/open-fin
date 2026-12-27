@@ -276,10 +276,38 @@ describe('one date', () => {
     await act(/^Actions for Rent, Apr 6/, 'Link a transaction…');
     const link = await screen.findByRole<HTMLButtonElement>('button', { name: 'Link' });
     expect(link.disabled).toBe(true);
-    fireEvent.click(await screen.findByRole('radio', { name: 'Harbour Bakery, Apr 5, 2026' }));
+    const choice = { name: 'Harbour Bakery, Apr 5, 2026 Everyday -$1,180.00' };
+    fireEvent.click(await screen.findByRole('radio', choice));
     fireEvent.click(link);
     await screen.findByText('The transaction is linked to Rent');
     expect(changes()[0]?.body).toEqual({ transactionId: testId(310) });
+  });
+
+  it('is linked to nothing that was chosen before the search changed', async () => {
+    const payment = {
+      ...{ id: testId(310), date: '2026-04-05', amount: -118_000, accountId: testId(1) },
+      name: 'Harbour Bakery',
+    };
+    const search = later();
+    const { changes } = open('/recurring', {}, ({ method, path }) => {
+      if (method !== 'GET') return testOccurrence(213, '2026-04-06');
+      return path.includes('text=') ? search.promise : [payment];
+    });
+    await ready();
+    await act(/^Actions for Rent, Apr 6/, 'Link a transaction…');
+    fireEvent.click(await screen.findByRole('radio', { name: /^Harbour Bakery/ }));
+    const link = screen.getByRole<HTMLButtonElement>('button', { name: 'Link' });
+    expect(link.disabled).toBe(false);
+
+    const field = screen.getByRole<HTMLInputElement>('searchbox');
+    fireEvent.change(field, { target: { value: 'loft' } });
+    expect(link.disabled).toBe(true);
+    fireEvent.submit(field.form as HTMLFormElement);
+    // Also when the new search finds it again.
+    search.answer([payment, { ...payment, id: testId(311), name: 'Loft' }]);
+    await screen.findByRole('radio', { name: /^Loft/ });
+    expect(screen.queryByRole('radio', { checked: true })).toBeNull();
+    expect(changes()).toEqual([]);
   });
 });
 

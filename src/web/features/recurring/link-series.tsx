@@ -1,12 +1,12 @@
 import { useQuery } from '@tanstack/react-query';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { TransactionRow } from '@/shared/transactions';
+import { Choices } from '@/web/components/choices';
 import { FormDialog } from '@/web/components/form-dialog';
 import { Money } from '@/web/components/money';
 import { formatDate } from '@/web/lib/date-text';
 import { FormFields } from '../accounts/form-field';
 import type { DialogState } from './dialogs';
-import { Choices } from './link-payment';
 import { linksQuery, useLink, useOccurrenceActions } from './queries';
 
 /**
