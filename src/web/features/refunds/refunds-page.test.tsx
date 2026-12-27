@@ -269,6 +269,37 @@ describe('linking its transaction', () => {
     await waitFor(() => expect(changes[0]?.body).toMatchObject({ transactionId: testId(603) }));
   });
 
+  it('takes the choice back once the search changes, before there is an answer to it', async () => {
+    let find = (_: RefundCredit[]) => {};
+    const found = new Promise<RefundCredit[]>((resolve) => {
+      find = resolve;
+    });
+    const { changes, dialog } = await start((request) =>
+      request.path.endsWith('/credits') ? found : answer(request),
+    );
+    fireEvent.click(within(dialog).getAllByRole('radio')[0] as HTMLElement);
+    const submit = within(dialog).getByRole<HTMLButtonElement>('button', { name: 'Link' });
+    expect(submit.disabled).toBe(false);
+
+    const field = within(dialog).getByRole<HTMLInputElement>('searchbox');
+    fireEvent.change(field, { target: { value: 'otter' } });
+    expect(submit.disabled).toBe(true);
+    expect(within(dialog).queryByRole('checkbox')).toBeNull();
+    fireEvent.submit(field.form as HTMLFormElement);
+    // Also when the new search finds it again.
+    find([credit(601), credit(603, { payeeName: 'Quiet Otter' })]);
+    await within(dialog).findByRole('radio', { name: /Quiet Otter/ });
+    expect(within(dialog).queryByRole('radio', { checked: true })).toBeNull();
+    expect(changes).toEqual([]);
+  });
+
+  it('names each choice by its account and amount too', async () => {
+    const { dialog } = await start();
+    const same = 'Left Radish Shoes, Mar 4, 2026 Everyday';
+    expect(within(dialog).getByRole('radio', { name: `${same} $75.00` })).toBeTruthy();
+    expect(within(dialog).getByRole('radio', { name: `${same} $80.00` })).toBeTruthy();
+  });
+
   it('says why it was refused, and keeps the choice', async () => {
     const { dialog } = await start((request) =>
       request.method === 'POST'

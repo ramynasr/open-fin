@@ -125,8 +125,18 @@ test('a new bill links the transaction that is added for it, and lets go of it a
   const link = page.getByRole('dialog', { name: 'Link a transaction to Tin Parsnip Internet' });
   await link.getByLabel('Search').fill('mossy kettle');
   await expect(link.getByRole('radio')).toHaveCount(1);
-  await link.getByRole('radio', { name: /^Mossy Kettle Repairs/ }).check();
-  await link.getByRole('button', { name: 'Link', exact: true }).click();
+  const payment = link.getByRole('radio', { name: /^Mossy Kettle Repairs/ });
+  // Two of one payee on one day differ in the account and the amount only.
+  await expect(payment).toHaveAccessibleName(/^Mossy Kettle Repairs, .+ Everyday.* -\$47\.25$/);
+  await payment.check();
+  // Another search takes the choice back at once.
+  const submit = link.getByRole('button', { name: 'Link', exact: true });
+  await expect(submit).toBeEnabled();
+  await link.getByLabel('Search').fill('mossy kettle rep');
+  await expect(submit).toBeDisabled();
+  await expect(payment).not.toBeChecked();
+  await payment.check();
+  await submit.click();
   await expect(link).toHaveCount(0);
   await expect(row(page, '-$47.25')).toContainText('Tin Parsnip Internet');
 

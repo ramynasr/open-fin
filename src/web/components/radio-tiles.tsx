@@ -4,6 +4,8 @@ import { type ReactNode, useId } from 'react';
 export interface RadioTile<V extends string> {
   value: V;
   label: string;
+  /** Ids of parts of the content that belong to its name for screen readers, after the label. */
+  alsoNamedBy?: string;
   /** What the tile shows. Without it, the label. */
   content?: ReactNode;
 }
@@ -31,7 +33,7 @@ export function RadioTiles<V extends string>({
   return (
     <fieldset className={cn('min-w-0', className)}>
       <legend className="sr-only">{label}</legend>
-      {options.map((option) => (
+      {options.map((option, index) => (
         <label
           key={option.value}
           title={option.content ? option.label : undefined}
@@ -42,9 +44,12 @@ export function RadioTiles<V extends string>({
         >
           <input
             type="radio"
+            id={`${name}${index}`}
             name={name}
             value={option.value}
             aria-label={option.label}
+            // It names itself first: that stands for the label above.
+            aria-labelledby={option.alsoNamedBy && `${name}${index} ${option.alsoNamedBy}`}
             checked={option.value === value}
             onChange={() => onChange(option.value)}
             // Square, as a tap beside the round shape of the browser would miss it.
