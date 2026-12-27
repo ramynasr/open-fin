@@ -402,7 +402,7 @@ test('two rows with different amounts are not linked, and the message says why',
 });
 
 test('deleting one side asks about the other', async ({ page, app }) => {
-  const { from, to, date, payee, payeeId } = twoAccounts(app.databasePath, 'Orchard');
+  const { from, to, date, payeeId } = twoAccounts(app.databasePath, 'Orchard');
   changeDatabase(app.databasePath, (db) =>
     addTransaction(db, { accountId: to.id, date: addDays(date, 1), amount: 8000, payeeId }),
   );
@@ -418,7 +418,13 @@ test('deleting one side asks about the other', async ({ page, app }) => {
 
   const question = page.getByRole('alertdialog');
   const remove = async (choice: string) => {
-    await row(page, '-$80.00').getByText(payee).click();
+    // With the keyboard: on a phone the message about the link lies over this row, or moves there just
+    // before a tap.
+    await register(page).focus();
+    await page.keyboard.press('Home');
+    await page.keyboard.press('ArrowDown');
+    await expect(row(page, '-$80.00')).toHaveAttribute('data-active');
+    await page.keyboard.press('Enter');
     await editor(page).getByRole('button', { name: 'Delete' }).click();
     await expect(question).toContainText(`This is linked to a transfer in ${to.name}.`);
     await expectNoSidewaysScroll(page, question);
