@@ -2,6 +2,10 @@ import type { Locator, Page } from '@playwright/test';
 import { quiet } from './quiet';
 import { expect, test } from './test';
 
+// A key that scrolls a long form does so at once. While it still moved, a click on a control would miss
+// it, and one beside the dialog takes the focus out of it.
+test.use({ launchOptions: { args: ['--disable-smooth-scrolling'] } });
+
 /** Opens a picker, searches and takes the first match. */
 async function choose(page: Page, form: Locator, label: string, query: string) {
   await form.getByRole('combobox', { name: new RegExp(`^${label}`) }).press('Enter');
@@ -176,7 +180,16 @@ for (const { name, path, open, fill, submit, sends } of cases) {
       .all()) {
       await control.evaluate((element) => element.scrollIntoView({ block: 'center' }));
       const box = await control.boundingBox();
-      if (box) await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
+      if (box) {
+        const [x, y] = [box.x + box.width / 2, box.y + box.height / 2];
+        // Locked fields let a click through to what is around them. Anywhere else it would check nothing.
+        const isOnFields = await locked.evaluate(
+          (element, at) => document.elementFromPoint(at.x, at.y) === element.parentElement,
+          { x, y },
+        );
+        expect(isOnFields, `the click at ${x}, ${y} is on the fields`).toBe(true);
+        await page.mouse.click(x, y);
+      }
       // Each by itself: a second one would turn a switch back.
       expect(await heldIn(locked)).toEqual(before);
       await control.evaluate((element) => element.focus());
