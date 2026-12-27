@@ -728,6 +728,57 @@ describe('the form', () => {
     });
   });
 
+  describe('of a rule with something gone, before the accounts and tags are here', () => {
+    const lost = rule(60, {
+      name: 'Lost',
+      conditions: { accountIds: [testId(1), testId(99)] },
+      actions: { categoryId: testId(98), addTagIds: [testId(97), testId(30)] },
+      problems: ['account_gone', 'category_gone', 'tag_gone'],
+    });
+    /** Opens it, while the reference data waits for `arrive`. */
+    async function openHeld() {
+      const reference = Promise.withResolvers<unknown>();
+      const sent = openPage(
+        '/settings/rules',
+        ({ method, path }) =>
+          method === 'GET' ? [lost] : path === '/api/rules/preview' ? preview() : rule(60),
+        undefined,
+        { reference: () => reference.promise },
+      );
+      await act('Lost', 'Edit…');
+      await screen.findByRole('dialog', { name: 'Edit rule' });
+      const changes = () => sent.filter(({ method }) => method === 'PATCH');
+      return { changes, arrive: reference.resolve };
+    }
+
+    it('keeps what still exists, and what was typed by then', async () => {
+      const { changes, arrive } = await openHeld();
+      type('Name', 'Found');
+      arrive(testReference);
+      await screen.findByText('Cottage');
+      press('Save');
+      await waitFor(() => expect(changes()).toHaveLength(1));
+      expect(changes()[0]?.body).toMatchObject({
+        name: 'Found',
+        conditions: { accountIds: [testId(1)] },
+        actions: { addTagIds: [testId(30)] },
+      });
+    });
+
+    it('drops nothing when they cannot be loaded', async () => {
+      const { changes, arrive } = await openHeld();
+      arrive(refusal(400, 'invalid', 'Not now'));
+      type('Name', 'Found');
+      press('Save');
+      await waitFor(() => expect(changes()).toHaveLength(1));
+      expect(changes()[0]?.body).toMatchObject({
+        name: 'Found',
+        conditions: { accountIds: [testId(1), testId(99)] },
+        actions: { addTagIds: [testId(97), testId(30)] },
+      });
+    });
+  });
+
   describe('of a rule whose accounts are all gone', () => {
     const conditions = {
       payee: { field: 'original' as const, match: 'contains' as const, groups: [['fuel']] },

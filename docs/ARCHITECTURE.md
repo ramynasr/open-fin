@@ -566,7 +566,8 @@ preview showed. `runRules` does the same for a single row, without the pauses an
 
 In the browser, `src/web/features/rules/` has the page, the form and the preview. `useRuleFrom` opens
 the form for a rule like a transaction, as does `/settings/rules?like=<transaction id>`, and
-`/settings/rules?rule=<id>` opens that of a stored one. Whatever
+`/settings/rules?rule=<id>` opens that of a stored one, unless another dialog was opened meanwhile. The
+form takes out accounts and tags that are gone only once the list of them has loaded. Whatever
 changes existing transactions shows a preview first, and its button states the count; there is no undo.
 
 - Every rule comes with a `version`, which stands for what its form holds. A change, a switch and a move
