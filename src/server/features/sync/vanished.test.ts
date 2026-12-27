@@ -233,7 +233,8 @@ describe('a pending row that the bank no longer has', () => {
       .where(eq(importBatches.status, 'committed'))
       .all();
     const plan: UndoPlan = await ok('GET', `/imports/${batch?.id}/undo`);
-    expect(plan).toMatchObject({ edited: 0, removed: 1, blockedBy: [] });
+    // The one that the sync deleted goes for good too.
+    expect(plan).toMatchObject({ edited: 0, removed: 2, blockedBy: [] });
     await ok('POST', `/imports/${batch?.id}/undo`, {});
     expect(db.select().from(transactions).all()).toEqual([]);
     // It is not remembered as one that the owner deleted.

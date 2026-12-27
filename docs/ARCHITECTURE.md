@@ -1243,8 +1243,10 @@ an entry of a goal names or that are the credit of a refund: `goalEntries` and `
 many. `payments` counts those that pay an occurrence which matching would not give them again
 (`linksToLose`), such as one that was linked by hand to the bill of another payee. A link that the next
 import would make by itself is no reason to ask. All of these count also when the owner had deleted the
-row, because restoring it brings the link back. What the owner changed since on a matched row stays, and
-so does a payee, category or tag they have worked on.
+row, and so does any other work on it, such as a receipt or a note, because restoring it brings all of that
+back. Kept ones stay in the bin. `removed` counts every other row that goes for good, those in the bin
+included. What the owner changed since on a matched row stays, and so does a payee, category or tag they
+have worked on.
 
 Everything else that an import leaves follows from the imports that are still in place: the profile
 (a wrong mapping is a good reason to undo), how far an account is imported, and its numbers. When all

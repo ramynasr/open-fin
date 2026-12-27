@@ -477,7 +477,7 @@ export type ImportUndo = z.infer<typeof importUndo>;
 
 /** What undoing would do. */
 export interface UndoPlan {
-  /** Transactions that go, without the edited ones. */
+  /** Transactions that go for good, also those that were deleted, without the edited ones. */
   removed: number;
   /** Added ones, and ones brought back, that the owner has changed, split or linked since. */
   edited: number;

@@ -655,6 +655,82 @@ describe('a side of a transfer that was deleted', () => {
   });
 });
 
+describe('rows of the import that are in the bin', () => {
+  const planOf = (id: string) => call<UndoPlan>('GET', `/${id}/undo`);
+  const files = () => db.select().from(attachments).all();
+  const attach = (transactionId = '') =>
+    db
+      .insert(attachments)
+      .values({
+        ...{ transactionId, fileName: 'a.pdf', mimeType: 'application/pdf', size: 1 },
+        storageKey: 'a',
+      })
+      .run();
+
+  it('count among those that go when nobody worked on them', async () => {
+    const { id } = await importFile('signed.csv');
+    remove(all()[1]?.id);
+    expect(await planOf(id)).toMatchObject({ removed: 7, edited: 0 });
+    await undo(id);
+    expect(all()).toEqual([]);
+  });
+
+  it('are asked about when the owner worked on them, and stay with their receipt', async () => {
+    const { id } = await importFile('signed.csv');
+    const [, grocer, cafe, , books, hydro] = all().map((row) => row.id) as string[];
+    const worked = [grocer, cafe, books, hydro] as string[];
+    attach(grocer);
+    change(cafe, { notes: 'Mine' });
+    setParts(db, books ?? '', [{ amount: -3000 }, { amount: -120 }], 'manual');
+    change(hydro, { flag: 'red' });
+    for (const one of worked) remove(one);
+    expect(await planOf(id)).toMatchObject({ removed: 3, edited: 4 });
+    expect((await refused('POST', `/${id}/undo`, {}, 409)).code).toBe('edited_since');
+    expect(all().filter((row) => !row.parentId)).toHaveLength(7);
+
+    expect(await undo(id, 'keep')).toMatchObject({ kept: 4 });
+    const kept = all().filter((row) => !row.parentId);
+    expect(kept.map((row) => row.id).toSorted()).toEqual(worked.toSorted());
+    expect(kept.every((row) => row.deletedAt !== null)).toBe(true);
+    expect(files()).toMatchObject([{ transactionId: grocer }]);
+    // They stay deleted for the next file too.
+    expect((await upload('signed.csv')).counts).toMatchObject({ added: 3, deleted: 4 });
+  });
+
+  it('go for good when the owner says so, and are remembered', async () => {
+    const { id } = await importFile('signed.csv');
+    const grocer = all()[1]?.id;
+    attach(grocer);
+    remove(grocer);
+    await undo(id, 'remove');
+    expect([all(), files()]).toEqual([[], []]);
+    expect((await upload('signed.csv')).counts).toMatchObject({ added: 6, deleted: 1 });
+  });
+
+  it('are asked about again when they went there after the question', async () => {
+    const { id } = await importFile('signed.csv');
+    const grocer = all()[1]?.id;
+    change(grocer, { notes: 'Mine' });
+    const { editedPlan } = await planOf(id);
+    remove(grocer);
+    const choice = { edited: 'remove', expect: editedPlan };
+    expect((await refused('POST', `/${id}/undo`, choice, 409)).code).toBe('edited_since');
+  });
+
+  it('are asked about for a transfer that comes back with them, also when both sides are there', async () => {
+    const { id } = await importFile('signed.csv');
+    const row = all().find(({ amount }) => amount === -9640) ?? expect.fail('no such row');
+    const account = addAccount(db, { name: 'Other' }).id;
+    const other = add({ accountId: account, date: row.date, amount: 9640 }).id;
+    db.insert(transfers).values({ outTransactionId: row.id, inTransactionId: other }).run();
+    const send = requester(app, '/api/transactions');
+    await send('DELETE', `/${row.id}`);
+    expect(await planOf(id)).toMatchObject({ removed: 6, edited: 1 });
+    await send('DELETE', `/${other}`);
+    expect(await planOf(id)).toMatchObject({ removed: 6, edited: 1 });
+  });
+});
+
 describe('deleted rows', () => {
   const twice: Parameters<typeof statement>[0] = [
     ['K1', '2026-03-03', '-5.00', 'CAFE'],
