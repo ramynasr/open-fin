@@ -37,7 +37,7 @@ export default defineConfig({
     },
     {
       name: 'phone',
-      testIgnore: '**/serving.spec.ts',
+      testIgnore: ['**/serving.spec.ts', '**/harness.spec.ts'],
       use: { ...devices['Desktop Chrome'], viewport: { width: 390, height: 844 }, hasTouch: true },
     },
   ],

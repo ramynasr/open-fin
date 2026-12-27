@@ -2,7 +2,7 @@ import { join } from 'node:path';
 import { test as base, expect } from '@playwright/test';
 import { createServer } from 'vite';
 import { moveClock, shiftVariable } from './clock';
-import { freePort, startApp, viteCacheFolder } from './server';
+import { onFreePort, startApp, viteCacheFolder } from './server';
 
 interface App {
   url: string;
@@ -25,6 +25,26 @@ interface WorkerFixtures {
   devUrl: string;
 }
 
+/** For a server to start or stop. Longer than the limits in server.ts, which say what went wrong. */
+const timeout = 90_000;
+
+/** Serves the pages through Vite on this port, with the API of a running app behind them. */
+export async function startVite(port: number, api: string, cacheDir: string) {
+  const vite = await createServer({
+    configFile: 'vite.config.ts',
+    cacheDir,
+    logLevel: 'silent',
+    server: { host: '127.0.0.1', port, proxy: { '/api': { target: api } } },
+  });
+  try {
+    await vite.listen();
+  } catch (error) {
+    await vite.close();
+    throw error;
+  }
+  return { url: `http://127.0.0.1:${port}`, stop: () => vite.close() };
+}
+
 /**
  * Playwright's `test` with a private server per worker, so specs that change data can run in
  * parallel. It also fails when a page logs a console error or throws.
@@ -37,23 +57,17 @@ export const test = base.extend<TestFixtures, WorkerFixtures>({
       await use(app);
       await app.stop();
     },
-    { scope: 'worker' },
+    { scope: 'worker', timeout },
   ],
 
   devUrl: [
     async ({ app }, use, { parallelIndex }) => {
-      const port = await freePort();
-      const vite = await createServer({
-        configFile: 'vite.config.ts',
-        cacheDir: join(viteCacheFolder(), String(parallelIndex)),
-        logLevel: 'silent',
-        server: { host: '127.0.0.1', port, proxy: { '/api': { target: app.url } } },
-      });
-      await vite.listen();
-      await use(`http://127.0.0.1:${port}`);
-      await vite.close();
+      const cache = join(viteCacheFolder(), String(parallelIndex));
+      const vite = await onFreePort((port) => startVite(port, app.url, cache));
+      await use(vite.url);
+      await vite.stop();
     },
-    { scope: 'worker' },
+    { scope: 'worker', timeout },
   ],
 
   baseURL: ({ app }, use) => use(app.url),
@@ -64,13 +78,16 @@ export const test = base.extend<TestFixtures, WorkerFixtures>({
     await use(context);
   },
 
-  freshApp: async ({ page }, use) => {
-    const app = await startApp();
-    await use(app);
-    // A page that is still loading something would log that the app is gone.
-    await page.close();
-    await app.stop();
-  },
+  freshApp: [
+    async ({ page }, use) => {
+      const app = await startApp();
+      await use(app);
+      // A page that is still loading something would log that the app is gone.
+      await page.close();
+      await app.stop();
+    },
+    { timeout },
+  ],
 
   consoleErrors: [
     async ({ page }, use) => {
