@@ -23,6 +23,7 @@ import { Input } from '@/web/components/ui/input';
 import { categoryIcon } from '@/web/lib/category-icons';
 import type { SwatchKey } from '@/web/lib/chart-colors';
 import { CardsDemo } from './cards-demo';
+import { ChoiceDemo } from './choice-demo';
 import { demoGroups, demoPeriods, demoTotals, formatCents, formatCentsShort } from './demo-data';
 import { DateDemo, FormDemo, MoneyDemo } from './inputs-demo';
 import { FilterDemo, PickerDemo } from './records-demo';
@@ -65,6 +66,9 @@ export default function Gallery() {
         </Section>
         <Section title="Pickers">
           <PickerDemo />
+        </Section>
+        <Section title="Choice of a transaction">
+          <ChoiceDemo />
         </Section>
         <Section title="Filters">
           <FilterDemo />

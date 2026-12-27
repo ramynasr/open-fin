@@ -212,6 +212,27 @@ test('the label of a target at the top of the axis is not cut off', async ({ pag
   expect(label.y).toBeGreaterThanOrEqual(drawing.y);
 });
 
+test('the choice of a transaction shows each of its states', async ({ page }) => {
+  const state = (name: string) =>
+    page.getByRole('group', { name: 'Choice state' }).getByRole('radio', { name }).check();
+  const list = page.getByRole('group', { name: 'Transactions to link' });
+  const rows = list.getByRole('radio');
+  await expect(rows).toHaveCount(6);
+  await rows.first().check();
+  await page.getByPlaceholder('Payees and notes').fill('bakery');
+  await expect(page.locator('[inert] input[type=radio]')).toHaveCount(6);
+  await expect(page.locator('[inert]')).toHaveCount(0);
+  await expect(rows.first()).toHaveAccessibleName(/^Harbour Bakery, .+ -\$\d+\.\d\d$/);
+  await page.getByPlaceholder('Payees and notes').fill('zebra');
+  await expect(page.getByText('No transaction matches.')).toBeVisible();
+  await state('Error');
+  await expect(
+    page.getByRole('alert').filter({ hasText: 'The list could not load' }),
+  ).toBeVisible();
+  await state('Loading');
+  await expect(page.getByText('The list could not load')).toHaveCount(0);
+});
+
 test('the built app has no gallery', async ({ page }) => {
   await page.goto('/dev/components');
   await expect(page.getByRole('heading', { level: 1, name: 'Page not found' })).toBeVisible();
