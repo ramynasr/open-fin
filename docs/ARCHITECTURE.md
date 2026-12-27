@@ -255,6 +255,15 @@ const totals = totalsOf(lines); // per currency: income, spending, refunds, net 
   every line above zero and out every line below, so a split with both kinds of parts adds to both.
   These are plain sums and not the `countsAs` totals. Transfers and excluded lines are in them, so
   the net at the foot is the net of a report with the same filter only when no excluded line matches.
+- `/transactions/print` is the register on paper, with the same search params as `/transactions`, built like
+  `/reports/print` (a `.paper`, see Reports). The register itself loads 200 rows at a time and draws those in
+  sight, so on its own paper a line says that it has only those and where the whole list is; Print beside Export
+  leads there. `wholeListQuery` in `print-query.ts` reads every page of the list, 500 rows each, and then the
+  totals. When the rows do not add up to those, something changed on the way and it reads them again: the sheet
+  has the whole list or an error, never a part. It has no limit, but the rows are in tables of 1,000, one right
+  after the other, because Chromium crashes when it breaks one table of some 30,000 rows over pages. In
+  headless Chromium 5,117 rows opened in 0.5 s and made 171 pages, and 50,720 in 5 s and made 1,693. In an order
+  other than by date, 50,720 take over half a minute to load, as each page goes through all that match.
 
 **Writing transactions.** Never insert, update or delete `transactions` directly. The exceptions are
 undoing an import, explained under "Importing", and deleting for good from the bin. Use `createTransaction` (`createTransactions` for many),

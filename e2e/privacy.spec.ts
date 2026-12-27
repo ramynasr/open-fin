@@ -31,6 +31,7 @@ const views = [
   '/calendar?view=month',
   '/transactions?amount=1000..500000',
   '/transactions?category=none',
+  '/transactions/print?amount=1000..500000&date=recent-2-month',
   '/spending?view=shares',
   '/spending?view=flow',
   '/spending?view=grid',

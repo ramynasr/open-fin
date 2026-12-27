@@ -71,6 +71,19 @@ const rowOf = async (name: string) => {
   return cell.closest('tr') as HTMLElement;
 };
 
+it('has a way to print the whole list, and says on paper that this page has only a part', async () => {
+  serve({ items: [testRow(100)] });
+  show({ text: 'tea' });
+  await rowOf('Harbour Bakery');
+  const link = () => screen.getByRole('link', { name: 'Print' }).getAttribute('href');
+  expect(link()).toBe('/transactions/print?q=tea');
+  fireEvent.click(screen.getByRole('button', { name: /^Payee/ }));
+  await waitFor(() => expect(link()).toBe('/transactions/print?q=tea&sort=payee&order=asc'));
+  const note = screen.getByText(/^This page prints only the rows that are on screen/);
+  expect(note.className).toContain('hidden');
+  expect(note.className).toContain('print:block');
+});
+
 it('names what each row refers to, and opens it', async () => {
   const row = testRow(100, { tagIds: [testId(30)] });
   serve({ items: [row] });

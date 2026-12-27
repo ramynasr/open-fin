@@ -42,7 +42,14 @@ export interface RegisterSort {
 }
 
 const pageSize = '200';
-const dependsOn = ['accounts', 'categories', 'tags', 'payees', 'transfers', 'attachments'] as const;
+export const dependsOn = [
+  'accounts',
+  'categories',
+  'tags',
+  'payees',
+  'transfers',
+  'attachments',
+] as const;
 
 /** The register's filter as the query of a request. */
 export const paramsOf = ({ view, ...filter }: RegisterFilter) => ({
