@@ -324,10 +324,19 @@ export async function prepare(
 
 const isNoCategory = (path: string) => /^(?:none|-|uncategori[sz]ed)$/i.test(path);
 
-/** An amount that cannot be read leaves the currency open. It is then the one of the other rows. */
+/**
+ * An amount that cannot be read leaves the currency open. It is then the one of the other rows. Marks at
+ * amounts are about their own rows, so with those alone a row that can be read and has none stays open,
+ * and the others with it.
+ */
 function mainCurrencies({ rows }: ParsedSource): Map<string, string> {
   return new Map(
-    rows.toReversed().flatMap((row) => (row.currency ? [[row.accountKey, row.currency]] : [])),
+    [...Map.groupBy(rows, ({ accountKey }) => accountKey)].flatMap(([key, own]) => {
+      const named = own.filter(({ currency }) => currency);
+      const isOpen = own.some(({ currency, amount }) => !currency && amount !== null);
+      const main = named.find(({ isMarked }) => !isMarked) ?? (isOpen ? undefined : named[0]);
+      return main?.currency ? [[key, main.currency]] : [];
+    }),
   );
 }
 
@@ -347,11 +356,15 @@ function findRoutes(
   isOwn: boolean,
 ): ImportRoute[] {
   const known = db.select().from(accounts).all();
-  const isOne = found.size === 1;
   const inFile = [...found].map(([text, { name }]) => {
     const [key, currency] = JSON.parse(text) as [string, string | null];
     return { key, currency, name: nameKey(name ?? '') };
   });
+  // Rows without a currency beside others of the same number are those without a mark at their amount.
+  const isOne =
+    inFile.length === 1 ||
+    (new Set(inFile.map(({ key }) => key)).size === 1 &&
+      inFile.some(({ currency }) => currency === null));
   /**
    * The app's own export from another database: there the accounts have other ids, and one with the
    * same name and currency is the same one. Two in the file with one name are not, nor is one here

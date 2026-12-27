@@ -10,6 +10,8 @@ export interface ParsedRow {
   accountName?: string | null;
   /** Null when the source does not say. */
   currency: string | null;
+  /** Only a mark at its own amount or balance names the currency, which says nothing about other rows. */
+  isMarked?: true;
   /** The day the bank posted it; for a pending row, the day it was made. Null if unreadable. */
   date: string | null;
   /** In minor units, negative for money out. Null if unreadable. */

@@ -329,22 +329,23 @@ describe('reading the rows', () => {
       });
     });
 
-    it('for the rows of its account that name none, so that one balance runs through them', () => {
-      const lines = [
-        '2026-01-02,A,US$5.00,65.00',
-        '2026-01-03,B,-10.00,55.00',
-        '2026-01-04,C,-10.00,45.00',
-      ];
-      expect(read(lines, { balance: 3 })).toMatchObject({
-        rows: [{ currency: 'USD' }, { currency: 'USD' }, { currency: 'USD' }],
-        balances: [{ currency: 'USD', balance: 4500 }],
+    it('and lets the balance of the other rows run on past it', () => {
+      const lines = (...amounts: string[]) =>
+        amounts.map((amount, i) => `2026-01-0${i + 2},A,${amount}`);
+      const { balances, balanceDisagrees } = read(
+        lines('-5.00,95.00', '-US$5.00,90.00', '-10.00,80.00', '30.00,110.00'),
+        { balance: 3 },
+      );
+      expect(balanceDisagrees).toBe(false);
+      expect(balances).toMatchObject([{ currency: null, date: '2026-01-05', balance: 11_000 }]);
+      const last = read(lines('-5.00,95.00', '-10.00,85.00', '-US$5.00,80.00'), { balance: 3 });
+      expect(last).toMatchObject({
+        balanceDisagrees: false,
+        balances: [{ currency: null, date: '2026-01-03', balance: 8500 }],
       });
-      const twoAccounts = ['2026-01-02,A,US$5.00,one', '2026-01-03,B,-10.00,two'];
-      expect(seen(twoAccounts, { accountKey: [3] })).toEqual([
-        ['USD', 500],
-        [null, -1000],
-      ]);
-      // With two currencies in it, nothing tells which of them the others are in.
+    });
+
+    it('for its own row and no other', () => {
       expect(seen(['2026-01-02,A,US$5.00', '2026-01-03,B,C$6.00', '2026-01-03,C,7.00'])).toEqual([
         ...[
           ['USD', 500],

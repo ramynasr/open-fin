@@ -173,6 +173,86 @@ describe('a file whose amounts name their currency', () => {
     expect(await commit(preview.id)).toMatchObject({ counts: { added: 2 } });
   });
 
+  const mixed = (...amounts: string[]) =>
+    `Date,Description,Amount\n${amounts.map((amount, i) => `2026-03-0${i + 2},SHOP ${'ABCDEFG'[i]},${amount}\n`).join('')}`;
+  const amountsIn = (id: string) =>
+    db
+      .select()
+      .from(transactions)
+      .where(eq(transactions.accountId, id))
+      .orderBy(transactions.date)
+      .all()
+      .map(({ amount }) => amount);
+
+  it.each([
+    ['last', ['-$4.75', '-$20.00', '-US$5.00', '$30.00']],
+    ['first', ['-US$5.00', '-$4.75', '-$20.00', '$30.00']],
+  ])('takes no other row along when one amount names another: %s', async (_, amounts) => {
+    const preview = await upload(mixed(...amounts));
+    expect(preview.routes).toHaveLength(2);
+    expect(preview.routes).toContainEqual({
+      ...{ key: '', name: null, currency: null, rows: 3, accountId },
+    });
+    expect(preview.routes).toContainEqual({ key: '', name: null, currency: 'USD', rows: 1 });
+    expect(openIn(preview)).toContain('account missing');
+    await setUp(preview.id, {
+      routes: [
+        { key: '', currency: null, accountId },
+        { key: '', currency: 'USD', accountId: null },
+      ],
+    });
+    expect(await commit(preview.id)).toMatchObject({ counts: { added: 3 } });
+    expect(amountsIn(accountId)).toEqual([-475, -2000, 3000]);
+  });
+
+  it.each([
+    ['US dollars first', ['-US$5.00', '-$4.75', '-$20.00', '-C$6.00', '$30.00']],
+    ['Canadian ones first', ['-C$6.00', '-$4.75', '-$20.00', '-US$5.00', '$30.00']],
+  ])('leaves the rows without one open beside two of them: %s', async (_, amounts) => {
+    const alone = await upload(mixed(...amounts), null);
+    const rowsOf = ({ routes }: ImportPreview) =>
+      Object.fromEntries(routes.map(({ currency, rows }) => [currency ?? 'none', rows]));
+    expect(rowsOf(alone)).toEqual({ USD: 1, CAD: 1, none: 3 });
+    expect(alone.routes.every((route) => !('accountId' in route))).toBe(true);
+    expect(openIn(alone)).toContain('account missing');
+
+    const { id, routes } = await upload(mixed(...amounts), other);
+    const accountOf = (currency: string | null) =>
+      routes.find((route) => route.currency === currency)?.accountId;
+    expect([accountOf(null), accountOf('CAD'), accountOf('USD')]).toEqual([
+      ...[other, other],
+      undefined,
+    ]);
+    const dollars = addAccount(db, { name: 'Dollars', currency: 'USD' }).id;
+    await setUp(id, {
+      routes: routes.map(({ key, currency, accountId = dollars }) => ({
+        key,
+        currency,
+        accountId,
+      })),
+    });
+    expect(await commit(id)).toMatchObject({ counts: { added: 5 } });
+    expect(amountsIn(dollars)).toEqual([-500]);
+    expect(amountsIn(other).toSorted((a, b) => a - b)).toEqual([-2000, -600, -475, 3000]);
+  });
+
+  it('leaves a row that cannot be read with those that have none', async () => {
+    const { routes } = await upload(mixed('-US$5.00', 'x', '-$4.75'));
+    expect(routes).toContainEqual({ key: '', name: null, currency: null, rows: 2, accountId });
+    const marked = await upload(mixed('-US$5.00', 'x'), null);
+    expect(marked.routes).toMatchObject([{ currency: 'USD', rows: 2 }]);
+  });
+
+  it('is no word on blank cells in the column for it, which go with the others', async () => {
+    const lines = ['-US$5.00,', '-4.75,', '-20.00,CAD'];
+    const text = lines.map((line, i) => `2026-03-0${i + 2},SHOP,${line}\n`).join('');
+    const { routes } = await upload(`Date,Description,Amount,Currency\n${text}`, null);
+    expect(routes.map(({ currency, rows }) => [currency, rows]).sort()).toEqual([
+      ['CAD', 2],
+      ['USD', 1],
+    ]);
+  });
+
   it('is not read where its column says another one', async () => {
     const preview = await upload(file('USD ', ',CAD'));
     expect(preview).toMatchObject({ routes: [{ currency: 'CAD', accountId }] });

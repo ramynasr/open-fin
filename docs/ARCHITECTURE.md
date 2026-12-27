@@ -1011,8 +1011,9 @@ proposal. They never prove a sign and never take a question away. What else can 
 
 **An amount can name its currency** (`currenciesIn`): "US$5" and "5 USD" do, and a plain "$" does not. That
 is the currency of the row, as one from a column is, so it only goes to an account in it. A balance names
-that of its account in the same way. Without a column for the currency, a mark at some rows of an account
-goes for its other rows too. A row whose column, amount and balance do not name the same one cannot be read.
+that of its account in the same way. A mark is about its own row alone: the rows of the account that have
+none stay without a currency, go where they would without it, and have a route of their own
+(`mainCurrencies`). A row whose column, amount and balance do not name the same one cannot be read.
 
 The reasons are `missing` and `several` for columns, `unproven` when nothing in the file can check it,
 `contradicted` when the file also says otherwise, `reversal` for single rows that go against their

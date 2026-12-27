@@ -210,6 +210,7 @@ export function readCsv(
       accountKey: keyOf(keys.join(' ')),
       accountName: shown(mapping.accountName),
       currency: money.currency,
+      ...(money.isMarked && { isMarked: true as const }),
       date: parseDate(day, mapping.dateOrder),
       amount: read?.amount ?? null,
       description: bankText.join(' ') || null,
@@ -224,7 +225,6 @@ export function readCsv(
     traces.push({ ...(read?.trace ?? { column: null, way: null, written: 0 }), shape });
     running.push(money.isClear ? parseAmount(balance, mapping.decimal) : null);
   }
-  if (currency === null && mapping.amount?.kind !== 'perCurrency') shareCurrencies(rows);
   if (rows.length > maxFileRows) refuseLong();
   const name = mapping.hasHeader ? (table[mapping.skipRows]?.[mapping.balance ?? -1] ?? '') : '';
   const followed = followAccounts(rows, running, mapping, isAvailable(name));
@@ -244,7 +244,8 @@ export function readCsv(
 
 /**
  * The currency of a row: the one that its cell or column for that gives, or else the one that the texts
- * of its amount and its balance name. When these name two, nothing says which of them the money is in.
+ * of its amount and its balance name (`isMarked`). When these name two, nothing says which of them the
+ * money is in.
  */
 function compareCurrencies(given: string | null, texts: string) {
   const marked = currenciesIn(texts);
@@ -252,15 +253,8 @@ function compareCurrencies(given: string | null, texts: string) {
   const own = given === null ? [] : [currenciesIn(given).values().next().value ?? given];
   const [first = null, ...others] = new Set([...own, ...marked]);
   const isClear = others.length === 0;
-  return { currency: given ?? (isClear ? first : null), isClear };
-}
-
-/** An account is in one currency, so a mark at some of its amounts goes for those without one too. */
-function shareCurrencies(rows: ParsedRow[]) {
-  for (const own of Map.groupBy(rows, ({ accountKey }) => accountKey).values()) {
-    const [currency, ...others] = new Set(own.flatMap((row) => row.currency ?? []));
-    if (currency && others.length === 0) for (const row of own) row.currency = currency;
-  }
+  const isMarked = given === null && isClear && first !== null;
+  return { currency: isMarked ? first : given, isMarked, isClear };
 }
 
 /** A name of what can be spent, which leaves out what is on hold or adds a credit limit. */
@@ -570,7 +564,7 @@ function walk(rows: Step[], sign: 1 | -1, newest: 'first' | 'last') {
 function followAccounts(
   rows: ParsedRow[],
   running: (number | null)[],
-  { amount, balance }: CsvMapping,
+  { amount, balance, currency: currencyColumn }: CsvMapping,
   isAvailable: boolean,
 ): (AccountReading & { closing: ParsedBalance | undefined })[] {
   const currencies = amount?.kind === 'perCurrency' ? Object.keys(amount.columns) : [];
@@ -586,13 +580,29 @@ function followAccounts(
       if (!pending) account.posted.push(place);
     }
   }
+  // Where only marks name a currency, a row with another one stands among those that the balance runs
+  // through. It counts there as one that cannot be read, or the step over it would look wrong.
+  const all =
+    currencyColumn === null && currencies.length === 0
+      ? Map.groupBy(
+          rows.flatMap(({ pending }, place) => (pending ? [] : place)),
+          (place) => rows[place]?.accountKey,
+        )
+      : null;
   return [...accounts.values()].map(({ posted, ...account }) => {
     if (balance === null) return { ...account, run: null, closing: undefined };
-    const own = posted.map((place) => ({
+    const steps = all?.get(account.accountKey) ?? posted;
+    const isOwn = new Set(posted);
+    const read = (place: number) => ({
       ...(rows[place] as ParsedRow),
       balance: running[place] ?? null,
-    }));
-    const run = followBalance(own);
+    });
+    const own = posted.map(read);
+    const run = followBalance(
+      steps.map((place) =>
+        isOwn.has(place) ? read(place) : { ...read(place), amount: null, balance: null },
+      ),
+    );
     // The balance after the newest row has all of them, whatever day that row itself is of.
     const lastDay = own
       .flatMap(({ date }) => date ?? [])
@@ -612,7 +622,8 @@ function followAccounts(
     const isCertain = closings.every(
       (one) => one && one.date === closing?.date && one.balance === closing.balance,
     );
-    const inFile = (some: number[]) => some.map((place) => posted[place] as number);
+    const inFile = (some: number[]) =>
+      some.map((place) => steps[place] as number).filter((place) => isOwn.has(place));
     const { followed, checked, after, failed } = run;
     return {
       ...account,
