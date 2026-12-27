@@ -247,6 +247,7 @@ function Batches() {
           />
         }
         // While the list refreshes, the next page has to wait: asking for it would stop the refresh.
+        // Not `moreRows`, because this says that more could not load after any failed request.
         more={hasNextPage ? (isFetching ? 'loading' : error ? 'error' : 'idle') : undefined}
         onEndReached={() => void fetchNextPage()}
         onRowActivate={({ id }) =>
