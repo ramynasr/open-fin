@@ -1045,10 +1045,12 @@ open:
 - The first reading of such a file still has the signs the wrong way round, until the owner says that it
   went the other way in every account.
 - A saved answer still settles the question when no account has balances that can be followed alone, as with
-  one or two rows, all rows on one day, a row missing among them, a balance that is wrong, or balances from
-  before each row.
+  one or two rows, all rows on one day, a row missing among them, a balance that is wrong, balances from
+  before each row, or amounts that the balance before each row explains as well, such as all of one size.
 - A right file with one shared balance that is sent to two accounts can get the stronger question by
-  chance, and then each time, as "This is right" against a balance is never kept for the next file.
+  chance, and so can one of two accounts whose days run one way and the rows within a day the other, with
+  small amounts that repeat. It then gets it each time, as "This is right" against a balance is never kept
+  for the next file.
 
 The reasons are `missing` and `several` for columns, `unproven` when nothing in the file can check it,
 `contradicted` when the file also says otherwise, `reversal` for single rows that go against their
