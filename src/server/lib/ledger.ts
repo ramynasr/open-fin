@@ -12,7 +12,7 @@ import {
   type SQLWrapper,
   sql,
 } from 'drizzle-orm';
-import { alias, type SQLiteColumn } from 'drizzle-orm/sqlite-core';
+import { alias } from 'drizzle-orm/sqlite-core';
 import type { Db } from '../../db/client.ts';
 import {
   accounts,
@@ -31,7 +31,7 @@ import {
 import type { CategoryKind } from '../../shared/lists.ts';
 import { foldText } from '../../shared/names.ts';
 import { type CategoryTree, readCategoryTree } from './category-tree.ts';
-import { inIds } from './in-ids.ts';
+import { inIds, isAmong } from './in-ids.ts';
 
 export * from '../../shared/ledger.ts';
 
@@ -278,12 +278,9 @@ function isCountedAs(
   );
 }
 
-/** With one id SQLite knows that the rows of an index are in order after it, as those of one account are. */
-const anyOf = (value: SQLWrapper, ids: string[] | undefined) => {
-  const [only, ...others] = ids ?? [];
-  if (only === undefined) return undefined;
-  return others.length === 0 ? sql`${value} = ${only}` : inIds(value, [only, ...others]);
-};
+/** An empty list is no filter. */
+const anyOf = (value: SQLWrapper, ids: string[] | undefined) =>
+  ids?.length ? isAmong(value, ids) : undefined;
 
 function withDescendants(tree: CategoryTree, ids: string[] | undefined): string[] | undefined {
   if (!ids?.length) return undefined;
@@ -314,16 +311,17 @@ export interface AccountBalances {
  * that leaves them out gets those that were still pending when its day ended. Exclusions do not matter.
  */
 export function readBalances(db: Db, accountIds: string[]): Map<string, AccountBalances> {
-  const [only, ...others] = accountIds;
-  // For one account SQLite then reads its own transactions by index, and not those of all.
-  const isAsked = (column: SQLiteColumn) =>
-    only && others.length === 0 ? eq(column, only) : inIds(column, accountIds);
   const anchorsOf = Map.groupBy(
-    db.select().from(anchors).where(isAsked(anchors.accountId)).orderBy(asc(anchors.date)).all(),
+    db
+      .select()
+      .from(anchors)
+      .where(isAmong(anchors.accountId, accountIds))
+      .orderBy(asc(anchors.date))
+      .all(),
     ({ accountId }) => accountId,
   );
   const isOwn = and(
-    isAsked(transactions.accountId),
+    isAmong(transactions.accountId, accountIds),
     isNull(transactions.parentId),
     isNull(transactions.deletedAt),
   );
