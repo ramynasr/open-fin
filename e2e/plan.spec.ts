@@ -197,3 +197,21 @@ test('a one-off counts once the owner says so, and an amount of their own wins',
   await expect(incomes).toContainText('An amount of your own');
   await checkSum(page);
 });
+
+test('says that names could not load instead of calling everything uncategorised', async ({
+  page,
+  consoleErrors,
+}) => {
+  const error = { code: 'down', message: 'The names could not be read' };
+  await page.route('**/api/reference*', (route) => route.fulfill({ status: 400, json: { error } }));
+  await page.goto('/plan');
+  await expect(page.getByRole('alert')).toContainText(error.message);
+  await expect(page.getByText('Uncategorised')).toHaveCount(0);
+  // The browser logs each refusal.
+  const refused = expect.stringContaining('a status of 400');
+  await expect.poll(() => consoleErrors.splice(0)).toContainEqual(refused);
+  await page.unroute('**/api/reference*');
+  await page.getByRole('button', { name: 'Try again' }).click();
+  await expect(summary(page)).toBeVisible();
+  await expect(page.getByRole('alert')).toHaveCount(0);
+});
