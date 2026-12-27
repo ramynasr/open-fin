@@ -178,12 +178,16 @@ function goesApart(
       ...row,
       balance: parseAmount(table[row.line - 1]?.[balance] ?? '', decimal),
     }));
-    // One balance with a row missing can go with the wrong signs by chance once its rows are split. Then
-    // most steps from row to row are the amount of one of the two with its other sign.
+    // One balance through all rows can go with the wrong signs by chance once those are split, be it from
+    // before or after each row. Then most steps from row to row are the amount of one of the two with its
+    // other sign. A day that cannot be read does not say which row is the oldest.
+    const days = steps.flatMap(({ date }) => date ?? []);
+    const isFalling = (days[0] ?? '') > (days.at(-1) ?? '');
     const near = steps.slice(1).filter((row, i) => {
       const [x, y] = [steps[i]?.balance ?? null, row.balance];
       if (x === null || y === null) return false;
-      return y - x === -(row.amount ?? 0) || x - y === -(steps[i]?.amount ?? 0);
+      const moved = isFalling ? x - y : y - x;
+      return moved === -(row.amount ?? 0) || moved === -(steps[i]?.amount ?? 0);
     }).length;
     if (near * 2 > steps.length - 1) return false;
     return currencies.some((unmarked) =>

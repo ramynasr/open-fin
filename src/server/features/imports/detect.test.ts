@@ -1552,6 +1552,33 @@ describe('two accounts that only the marks at their amounts tell apart', () => {
     expect(both([...lines, ...more].map((line) => `2026-01-${line}`))).toEqual([false, false]);
   });
 
+  // Amounts that come again every three rows and add up to zero go with either sign.
+  it.each([
+    [
+      ...['100.00,100.00', '-C$60.00,200.00', '-40.00,140.00'],
+      ...['C$100.00,100.00', '-60.00,200.00', '-C$40.00,140.00'],
+    ],
+    [
+      ...['5.00,100.00', 'C$5.00,105.00', '-10.00,110.00'],
+      ...['C$5.00,100.00', '5.00,105.00', '-C$10.00,110.00'],
+    ],
+  ])(
+    'are not turned round when one balance from before each row runs through all rows: %s',
+    (...lines) => {
+      expect(both(lines.map((line, i) => `2026-01-0${i + 3},SHOP,${line}`))).toEqual([
+        false,
+        false,
+      ]);
+    },
+  );
+
+  it('are not turned round when the newest day cannot be read, and rows of one balance are missing', () => {
+    const lines = ['01,SHOP,6.00,506.00', '02,SHOP,C$10.00,474.00', '03,SHOP,16.00,490.00'];
+    const more = ['04,SHOP,-C$8.00,482.00', '05,SHOP,4.00,486.00', '06,SHOP,-C$2.00,484.00'];
+    const all = [...lines, ...more, '32,SHOP,1.00,485.00'];
+    expect(both(all.map((line) => `2026-01-${line}`))).toEqual([false, false]);
+  });
+
   it('are the only ones that take more readings when no balance goes with the amounts', () => {
     const count = (text: string, kind?: 'cash') => {
       readings.count = 0;
