@@ -23,6 +23,7 @@ import type {
   SavedImport,
 } from '@/shared/imports';
 import { ApiError, api, send } from '@/web/lib/api';
+import { recordsNow } from '@/web/lib/data-version';
 import { featureQuery, invalidate } from '@/web/lib/invalidation';
 import { missingHalf } from './column-roles';
 
@@ -73,9 +74,11 @@ export function useSaveFolder() {
     scope: { id: 'imports.folder' },
     /** Only what the owner changed. The rest is as the change before it left it. */
     mutationFn: async (change: Partial<ImportFolder>) => {
+      // Looking it up can take until others are restored, for which this change is not meant.
+      const records = recordsNow();
       const latest = await client.ensureQueryData(folderQuery);
       const { path, autoSave, moveDone } = { ...latest, ...change };
-      return send(api.imports.folder.$put({ json: { path, autoSave, moveDone } }));
+      return send(api.imports.folder.$put({ json: { path, autoSave, moveDone } }, records));
     },
     onSuccess: async (folder) => {
       // An answer that is still on its way is older than this one.

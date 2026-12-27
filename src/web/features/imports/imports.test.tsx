@@ -1,4 +1,13 @@
-import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import {
+  act,
+  cleanup,
+  fireEvent,
+  renderHook,
+  screen,
+  waitFor,
+  within,
+} from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type {
   CsvMapping,
@@ -20,7 +29,8 @@ import {
   scrollToEnd,
   serveLongList,
 } from '@/web/features/records/testing';
-import { renderWithReference, testId } from '@/web/lib/testing';
+import { renderWithReference, testId, withRestore } from '@/web/lib/testing';
+import { useSaveFolder } from './queries';
 import { Reading } from './setup';
 
 afterEach(() => {
@@ -1661,6 +1671,19 @@ describe('the watched folder', () => {
     await waitFor(() =>
       expect(server.folder).toMatchObject({ path: null, autoSave: false, moveDone: true }),
     );
+  });
+
+  it('is not changed in the records that a restore brings while it is looked up', async () => {
+    vi.stubGlobal('fetch', async () => Response.json({ ...noFolder, path: '/restored' }));
+    const records = await withRestore();
+    const client = new QueryClient();
+    const { result } = renderHook(useSaveFolder, {
+      wrapper: (props) => <QueryClientProvider client={client} {...props} />,
+    });
+    records.restoreWhileReading('/api/imports/folder');
+    act(() => result.current.mutate({ autoSave: true }));
+    await waitFor(() => expect(result.current.error?.message).toMatch(/^Other records were/));
+    expect(records.changed).toEqual([]);
   });
 
   it('says what is wrong with the folder and with single files', async () => {
