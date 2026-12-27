@@ -117,7 +117,7 @@ export function findCredits(db: Db, refundId: string, text: string): RefundCredi
       .get() ?? fail(404, 'No such refund');
   const wanted = foldText(text);
   const { originalDescription, notes, date } = transactions;
-  const found = db
+  const nearest = db
     .select(creditFields(payees))
     .from(transactions)
     .innerJoin(accounts, eq(accounts.id, transactions.accountId))
@@ -133,8 +133,20 @@ export function findCredits(db: Db, refundId: string, text: string): RefundCredi
         ),
       ),
     )
-    .orderBy(sql`abs(julianday(${date}) - julianday(${refund.expectedDate}))`, asc(transactions.id))
-    .all();
-  const moved = transfersAmong(db, found);
-  return found.filter(({ id }) => !moved.has(id)).slice(0, mostFound);
+    .orderBy(
+      sql`abs(julianday(${date}) - julianday(${refund.expectedDate}))`,
+      asc(transactions.id),
+    );
+  // Only a few are transfers, so mostly the first group is enough. Each search goes through the records
+  // again, so where it is not, the next group is much larger.
+  const free: RefundCredit[] = [];
+  let [start, size] = [0, 2 * mostFound];
+  for (let isLast = false; !isLast && free.length < mostFound; size *= 16) {
+    const group = nearest.limit(size).offset(start).all();
+    const moved = transfersAmong(db, group);
+    free.push(...group.filter(({ id }) => !moved.has(id)));
+    isLast = group.length < size;
+    start += size;
+  }
+  return free.slice(0, mostFound);
 }
