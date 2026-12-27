@@ -1,3 +1,4 @@
+import { cn } from 'cn';
 import { Search } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import type { Currency } from '@/shared/money';
@@ -23,6 +24,8 @@ export function useTransactionSearch() {
     typed,
     /** What to ask the server for. It follows what is typed after a pause. */
     text,
+    /** What is typed is not asked for yet, so the list is that of an earlier search. */
+    isAhead: typed.trim() !== text,
     /** Until the new answer is here, the list still shows the earlier one, so nothing stays chosen. */
     type(next: string) {
       setTyped(next);
@@ -43,7 +46,9 @@ interface FoundTransaction {
   name: string | null;
 }
 
-interface TransactionChoiceProps extends Pick<ChoicesProps, 'label' | 'source' | 'empty'> {
+interface TransactionChoiceProps extends Pick<ChoicesProps, 'label' | 'empty'> {
+  /** The query for `search.text`. The rows it keeps from an earlier search cannot be chosen. */
+  source: ChoicesProps['source'] & { isPlaceholderData: boolean };
   search: ReturnType<typeof useTransactionSearch>;
   hint: string;
   found: readonly FoundTransaction[];
@@ -53,6 +58,7 @@ interface TransactionChoiceProps extends Pick<ChoicesProps, 'label' | 'source' |
 /** Chooses the transaction to link something to, out of those that a search finds. */
 export function TransactionChoice({
   search,
+  source,
   hint,
   found,
   currency,
@@ -61,6 +67,7 @@ export function TransactionChoice({
   const { data } = useReference();
   const accountName = (id: string) =>
     data?.accounts.find((account) => account.id === id)?.name ?? '';
+  const isStale = search.isAhead || source.isPlaceholderData;
   return (
     <>
       <Field label="Search" hint={hint}>
@@ -80,19 +87,22 @@ export function TransactionChoice({
           </InputGroup>
         )}
       </Field>
-      <Choices
-        {...list}
-        value={search.chosenOf(found)?.id ?? null}
-        onChange={search.choose}
-        choices={found.map(({ id, date, amount, accountId, name }) => ({
-          value: id,
-          label: `${name ?? 'No payee'}, ${formatDate(date)}`,
-          title: name ?? 'No payee',
-          detail: formatDate(date),
-          account: accountName(accountId),
-          amount: <Money amount={amount} currency={currency} tone="direction" />,
-        }))}
-      />
+      <div inert={isStale} aria-busy={isStale} className={cn(isStale && 'opacity-60')}>
+        <Choices
+          {...list}
+          source={source}
+          value={search.chosenOf(found)?.id ?? null}
+          onChange={search.choose}
+          choices={found.map(({ id, date, amount, accountId, name }) => ({
+            value: id,
+            label: `${name ?? 'No payee'}, ${formatDate(date)}`,
+            title: name ?? 'No payee',
+            detail: formatDate(date),
+            account: accountName(accountId),
+            amount: <Money amount={amount} currency={currency} tone="direction" />,
+          }))}
+        />
+      </div>
     </>
   );
 }

@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, screen } from '@testing-library/react';
+import { cleanup, fireEvent, screen, waitFor } from '@testing-library/react';
 import { afterEach, expect, it } from 'vitest';
 import { renderWithReference, testId } from '@/web/lib/testing';
 import { PrivacyProvider } from './money';
@@ -12,7 +12,12 @@ const bakery = {
 };
 const answered = { isPending: false, error: null, refetch: () => {} };
 
-function Choice({ found }: { found: (typeof bakery)[] }) {
+interface ChoiceProps {
+  found: (typeof bakery)[];
+  isPlaceholderData?: boolean;
+}
+
+function Choice({ found, isPlaceholderData = false }: ChoiceProps) {
   const search = useTransactionSearch();
   return (
     <>
@@ -20,7 +25,7 @@ function Choice({ found }: { found: (typeof bakery)[] }) {
         search={search}
         hint="Every account"
         label="Transactions"
-        source={answered}
+        source={{ ...answered, isPlaceholderData }}
         found={found}
         currency="CAD"
         empty="None"
@@ -53,7 +58,44 @@ it('says no amount in a name while amounts are hidden', () => {
   expect(screen.getByRole('radio', { name })).toBeTruthy();
 });
 
-it('takes the choice back when the search changes, and lets one choose again', () => {
+/** Out of reach of the mouse and the keyboard, and said to be loading. */
+const isLocked = (element: Element) => element.closest('[inert][aria-busy=true]') !== null;
+
+it('holds the rows of before until the new search is sent, and leaves the search field alone', async () => {
+  renderWithReference(<Choice found={[bakery]} />);
+  const radio = screen.getByRole('radio');
+  const field = screen.getByRole<HTMLInputElement>('searchbox');
+  field.focus();
+  expect(isLocked(radio)).toBe(false);
+  fireEvent.change(field, { target: { value: 'b' } });
+  expect(isLocked(radio)).toBe(true);
+  expect(field.closest('[inert]')).toBeNull();
+  expect(document.activeElement).toBe(field);
+  await waitFor(() => expect(isLocked(radio)).toBe(false));
+  // The same search again, so these are its rows.
+  fireEvent.change(field, { target: { value: 'b ' } });
+  expect(isLocked(radio)).toBe(false);
+});
+
+it('holds the rows of before until those of the new search are here', () => {
+  const { rerender } = renderWithReference(<Choice found={[bakery]} isPlaceholderData />);
+  expect(isLocked(screen.getByRole('radio'))).toBe(true);
+  expect(screen.getByRole('searchbox').closest('[inert]')).toBeNull();
+  rerender(<Choice found={[bakery]} />);
+  expect(isLocked(screen.getByRole('radio'))).toBe(false);
+});
+
+it('has nothing chosen once an answer lacks what was chosen', () => {
+  const other = { ...bakery, id: testId(311), name: 'Quiet Otter' };
+  const { rerender } = renderWithReference(<Choice found={[bakery, other]} />);
+  fireEvent.click(screen.getByRole('radio', { name: /^Harbour/ }));
+  expect(screen.getByRole('status').textContent).toBe(bakery.id);
+  rerender(<Choice found={[other]} />);
+  expect(screen.getByRole('status').textContent).toBe('nothing');
+  expect(screen.queryByRole('radio', { checked: true })).toBeNull();
+});
+
+it('takes the choice back when the search changes, and lets one choose again', async () => {
   renderWithReference(<Choice found={[bakery]} />);
   const radio = screen.getByRole<HTMLInputElement>('radio');
   fireEvent.click(radio);
@@ -61,6 +103,7 @@ it('takes the choice back when the search changes, and lets one choose again', (
   fireEvent.change(screen.getByRole('searchbox'), { target: { value: 'b' } });
   expect(radio.checked).toBe(false);
   expect(screen.getByRole('status').textContent).toBe('nothing');
+  await waitFor(() => expect(isLocked(radio)).toBe(false));
   fireEvent.click(radio);
   expect(screen.getByRole('status').textContent).toBe(bakery.id);
 });

@@ -1400,7 +1400,7 @@ invented data in all its states.
 | `DateRangePicker` | The dates a report or filter covers: presets, two dates, or a range that moves |
 | `AccountPicker`, `CategoryPicker`, `PayeePicker` | Choosing one record, or several with `multiple` |
 | `TagPicker`, `SingleTagPicker` | Choosing tags, shown as chips; `onCreate` lets the owner add one, with `useCreateTag()` from `features/tags/api.ts`; the form then blocks its Save with `useIsCreatingTag()`, as the tag is not in it until it is made. Choosing one tag |
-| `TransactionChoice` | Choosing the transaction to link something to, with a search. `useTransactionSearch()` holds what is typed and chosen: a change of the search takes the choice back. The query, and what can be linked, stay with the dialog |
+| `TransactionChoice` | Choosing the transaction to link something to, with a search. `useTransactionSearch()` holds what is typed and chosen: a change of the search takes the choice back, and the rows cannot be used until those of the new search are there. The query, and what can be linked, stay with the dialog |
 | `PayeeInput` | The payee of a transaction: completes known names, accepts new ones |
 | `FilterBar` | The filters of a page, with a chip for each active one. See "Filters" below |
 | `ChipRow` | Chosen things, each with a button to take it off |
