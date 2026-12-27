@@ -80,17 +80,31 @@ export function toDecimal(amount: number): string {
 /** Zero never has a sign, not even an amount that only rounds to zero. */
 const signDisplay = { auto: 'negative', always: 'exceptZero', never: 'never' } as const;
 
-export function formatMoney(
-  amount: number,
+/** Making a formatter takes much longer than using it, and a report can show thousands of amounts. */
+const formatters = new Map<string, Intl.NumberFormat>();
+
+function formatterFor(
   currency: Currency | undefined,
-  { cents = true, sign = 'auto', locale = 'en-CA' }: FormatMoneyOptions = {},
-): string {
+  { cents = true, sign = 'auto', locale = 'en-CA' }: FormatMoneyOptions,
+): Intl.NumberFormat {
+  const key = [locale, currency, cents, sign].join();
+  const known = formatters.get(key);
+  if (known) return known;
   const formatter = new Intl.NumberFormat(locale, {
     ...(currency ? { style: 'currency', currency } : { minimumFractionDigits: 2 }),
     signDisplay: signDisplay[sign],
     ...(cents ? {} : { minimumFractionDigits: 0, maximumFractionDigits: 0 }),
   });
-  return formatter.format(toDecimal(amount) as `${number}`);
+  formatters.set(key, formatter);
+  return formatter;
+}
+
+export function formatMoney(
+  amount: number,
+  currency: Currency | undefined,
+  options: FormatMoneyOptions = {},
+): string {
+  return formatterFor(currency, options).format(toDecimal(amount) as `${number}`);
 }
 
 /**

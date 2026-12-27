@@ -13,7 +13,7 @@ import {
   useState,
 } from 'react';
 import { periodRange } from '@/shared/dates';
-import { formatMoney } from '@/shared/money';
+import { type Currency, formatMoney } from '@/shared/money';
 import { averageOfRow, fullPeriods, type PeriodSpan } from '@/shared/report-table';
 import type { Drill, Figure, Report, ReportGroup } from '@/shared/reports';
 import { hiddenAmount, useAmountsHidden } from '@/web/components/money';
@@ -27,29 +27,57 @@ import { TrendBars } from './trend-bars';
 
 const ROW = 36;
 const TREND = 88;
-/** Wide enough for the longest of some figures: an amount is never cut short. */
-const widthOf = (cells: Cell[]) =>
-  cells.reduce((width, { text }) => Math.max(width, text.length * 7.5 + 22), 84);
 /** The columns before the periods: name, total, average and trend. */
 const FIXED = 4;
 
-/** One figure as text, and what pressing it opens. */
-interface Cell {
-  text: string;
-  drill?: Drill;
-}
+/** The lowest and the highest of some amounts. Zero counts as one of them. */
+type Extent = readonly [low: number, high: number];
+const nothing: Extent = [0, 0];
+const extentOf = (amounts: Iterable<number>): Extent => {
+  let [low, high] = nothing;
+  for (const amount of amounts) {
+    if (amount < low) low = amount;
+    if (amount > high) high = amount;
+  }
+  return [low, high];
+};
+/**
+ * Wide enough for the longest of some figures: an amount is never cut short. That is the lowest or the
+ * highest, as an amount closer to zero has no more digits.
+ */
+const widthOf = (extents: Extent[], format: (amount: number) => string) =>
+  extentOf(extents.flat()).reduce(
+    (width, amount) => Math.max(width, format(amount).length * 7.5 + 22),
+    84,
+  );
+
+/**
+ * A row as numbers. There can be thousands, with a hundred periods each, so amounts become text and
+ * get something to open only in the rows that are drawn.
+ */
 interface MatrixRow {
   key: string;
   name: string;
   depth: number;
   canOpen: boolean;
   leftOut?: number;
-  total: Cell;
-  average: Cell;
-  periods: Cell[];
-  values: (number | null)[];
   colour?: ReportGroup['colour'];
+  total: Figure;
+  average: { amount: number; count: number } | null;
+  periods: readonly (Figure | null)[];
+  amountOf: (figure: Figure) => number;
+  /** What its figures open, but for the period. */
+  drill: Omit<Drill, 'currency'>;
+  /** Of the total and the average, and of the periods. */
+  extents: { figures: Extent; periods: Extent };
 }
+
+/** One figure as text, and what pressing it opens. */
+interface Cell {
+  text: string;
+  drill?: Drill;
+}
+const noFigure: Cell = { text: '–' };
 
 /** Every group against every period, with totals and averages. Each figure opens its lines. */
 export function ReportMatrix({ report, section, onDrill }: FigureProps) {
@@ -64,80 +92,73 @@ export function ReportMatrix({ report, section, onDrill }: FigureProps) {
   const day = dayOf(report);
   const span = useMemo(() => fullPeriods(report, day, report.since ?? null), [report, day]);
 
-  const { rows, foot } = useMemo(() => {
-    const money = (amount: number) => (isHidden ? hiddenAmount : formatMoney(amount, currency));
-    const toRow = (
-      row: Pick<MatrixRow, 'key' | 'name' | 'depth' | 'canOpen' | 'colour'>,
-      total: Figure,
-      periods: readonly (Figure | null)[],
-      drill: Partial<Drill>,
-      amountOf: (figure: Figure) => number = ({ amount }) => amount,
-    ): MatrixRow => {
-      const isApart = drill.part === 'refunds';
-      const cell = (amount: number, count: number, period?: string): Cell => ({
-        text: money(amount),
-        // There is nothing to open behind a figure without lines.
-        drill:
-          (isApart ? amount : count) > 0
-            ? { currency, ...drill, ...(period && { period }) }
-            : undefined,
-      });
-      const average = span && averageOfRow(periods, report.periods, span, amountOf);
-      return {
-        ...row,
-        leftOut: isApart ? total.leftOutRefunds : total.leftOut,
-        total: cell(amountOf(total), total.count),
-        average: average ? cell(average.amount, average.count, span.key) : { text: '–' },
-        periods: periods.map((figure, index) =>
-          figure ? cell(amountOf(figure), figure.count, report.periods[index]) : { text: '–' },
-        ),
-        values: periods.map((figure) => figure && amountOf(figure)),
-      };
+  /** Gives the row of a group, which stays the same one when others open. */
+  const rowOf = useMemo(() => {
+    const made = new Map<ReportGroup, MatrixRow>();
+    return (group: ReportGroup, depth: number): MatrixRow => {
+      const { key, name, colour, children, periods } = group;
+      const known = made.get(group);
+      if (known) return known;
+      const row = toRow(
+        {
+          key,
+          name,
+          colour,
+          depth,
+          canOpen: children.length > 0,
+          drill: { group: { keys: [key] } },
+        },
+        { total: group, periods },
+        { report, span },
+      );
+      made.set(group, row);
+      return row;
     };
+  }, [report, span]);
+  const rows = useMemo(() => {
     const rowsIn = (groups: readonly ReportGroup[], depth: number): MatrixRow[] =>
-      groups.flatMap((group) => {
-        const { key, name, colour, children, periods } = group;
-        const row = { key, name, colour, depth, canOpen: children.length > 0 };
-        return [
-          toRow(row, group, periods, { group: { keys: [key] } }),
-          ...(opened.has(key) ? rowsIn(children, depth + 1) : []),
-        ];
-      });
+      groups.flatMap((group) => [
+        rowOf(group, depth),
+        ...(opened.has(group.key) ? rowsIn(group.children, depth + 1) : []),
+      ]);
+    return rowsIn(groups, 0);
+  }, [groups, opened, rowOf]);
+  const foot = useMemo(() => {
     const last = { depth: 0, canOpen: false };
     const isApart = report.type === 'spending' && report.refunds === 'separate';
-    return {
-      rows: rowsIn(groups, 0),
-      foot: [
-        ...(isApart
-          ? [
-              toRow(
-                { ...last, key: 'refunds-row', name: 'Refunds' },
-                section.total,
-                section.periods,
-                { part: 'refunds' },
-                ({ refunds }) => refunds,
-              ),
-            ]
-          : []),
-        toRow({ ...last, key: 'total-row', name: 'Total' }, section.total, section.periods, {}),
-      ],
+    const refunds = {
+      ...last,
+      key: 'refunds-row',
+      name: 'Refunds',
+      drill: { part: 'refunds' as const },
+      amountOf: (figure: Figure) => figure.refunds,
     };
-  }, [report, section, groups, currency, isHidden, opened, span]);
+    const total = { ...last, key: 'total-row', name: 'Total', drill: {} };
+    return [...(isApart ? [refunds] : []), total].map((row) =>
+      toRow(row, section, { report, span }),
+    );
+  }, [report, section, span]);
 
   const all = useMemo(() => [...rows, ...foot], [rows, foot]);
-  const at = all.findIndex(({ key }) => key === active.row);
-  const activeRow = Math.max(at, 0);
+  const places = useMemo(() => new Map(all.map(({ key }, index) => [key, index])), [all]);
+  const activeRow = places.get(active.row) ?? 0;
   const columnCount = FIXED + report.periods.length;
   const activeColumn = Math.min(active.column, columnCount - 1);
   const nameWidth = isNarrow ? 128 : 208;
   const canOpen = groups.some(({ children }) => children.length > 0);
-  const [figureWidth, periodWidth] = useMemo(
-    () => [
-      widthOf(all.flatMap(({ total, average }) => [total, average])),
-      widthOf(all.flatMap(({ periods }) => periods)),
-    ],
-    [all],
-  );
+  const [figureWidth, periodWidth] = useMemo(() => {
+    const format = (amount: number) => textOf(amount, currency, isHidden);
+    return [
+      widthOf(
+        all.map(({ extents }) => extents.figures),
+        format,
+      ),
+      widthOf(
+        all.map(({ extents }) => extents.periods),
+        format,
+      ),
+    ];
+  }, [all, currency, isHidden]);
 
   const virtualizer = useVirtualizer({
     count: rows.length,
@@ -194,7 +215,15 @@ export function ReportMatrix({ report, section, onDrill }: FigureProps) {
     drillRef.current = onDrill;
   });
   const open = useCallback((drill: Drill) => drillRef.current(drill), []);
-  const shared = { periods: report.periods, hasArrows: canOpen, onOpen: open, onToggle: toggle };
+  const shared = {
+    currency,
+    isHidden,
+    periods: report.periods,
+    averageOver: span?.key,
+    hasArrows: canOpen,
+    onOpen: open,
+    onToggle: toggle,
+  };
   const columnOf = (key: string) => (all[activeRow]?.key === key ? activeColumn : null);
 
   const headings = ['Total', 'Average', 'Trend', ...report.periods.map(periodLabel)];
@@ -298,6 +327,32 @@ export function ReportMatrix({ report, section, onDrill }: FigureProps) {
   );
 }
 
+const textOf = (amount: number, currency: Currency, isHidden: boolean) =>
+  isHidden ? hiddenAmount : formatMoney(amount, currency);
+
+type RowLook = Pick<MatrixRow, 'key' | 'name' | 'depth' | 'canOpen' | 'colour' | 'drill'> &
+  Partial<Pick<MatrixRow, 'amountOf'>>;
+
+function toRow(
+  { amountOf = ({ amount }) => amount, ...look }: RowLook,
+  { total, periods }: Pick<MatrixRow, 'total' | 'periods'>,
+  { report, span }: { report: Report; span: PeriodSpan | null },
+): MatrixRow {
+  const average = span && averageOfRow(periods, report.periods, span, amountOf);
+  return {
+    ...look,
+    total,
+    average,
+    periods,
+    amountOf,
+    leftOut: look.drill.part === 'refunds' ? total.leftOutRefunds : total.leftOut,
+    extents: {
+      figures: extentOf([amountOf(total), average?.amount ?? 0]),
+      periods: extentOf(periods.map((figure) => (figure ? amountOf(figure) : 0))),
+    },
+  };
+}
+
 /** What the averages cover, and how lines with several tags count. */
 export function MatrixNotes({ report, span }: { report: Report; span: PeriodSpan | null }) {
   const { type, by, bucket, periods, since } = report;
@@ -320,7 +375,11 @@ export function MatrixNotes({ report, span }: { report: Report; span: PeriodSpan
 
 interface RowProps {
   row: MatrixRow;
+  currency: Currency;
+  isHidden: boolean;
   periods: readonly string[];
+  /** The periods that the average is of. */
+  averageOver?: string;
   /** Whether any name has an arrow, for the others to stay in line with. */
   hasArrows: boolean;
   position: number;
@@ -337,7 +396,19 @@ const buttonLook =
   'w-full truncate rounded-sm px-1.5 py-1 text-right underline decoration-input underline-offset-3 outline-none hover:decoration-current focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset';
 
 const Row = memo(function Row(props: RowProps) {
-  const { row, periods, hasArrows, position, isOpen, stop, bottom, onOpen, onToggle } = props;
+  const { row, currency, isHidden, periods, averageOver, hasArrows, position } = props;
+  const { isOpen, stop, bottom, onOpen, onToggle } = props;
+  const { amountOf } = row;
+  const isApart = row.drill.part === 'refunds';
+  const toCell = (amount: number, count: number, period?: string): Cell => ({
+    text: textOf(amount, currency, isHidden),
+    // There is nothing to open behind a figure without lines.
+    drill:
+      (isApart ? amount : count) > 0
+        ? { currency, ...row.drill, ...(period && { period }) }
+        : undefined,
+  });
+  const values = row.periods.map((figure) => figure && amountOf(figure));
   const isTotal = bottom !== undefined;
   const look = cn(
     'h-9 border-border/60 p-0 group-hover/row:bg-muted',
@@ -411,8 +482,12 @@ const Row = memo(function Row(props: RowProps) {
           <span className={cn('flex items-center', hasArrows && 'pl-4.5')}>{name}</span>
         )}
       </th>
-      {cell(1, 'total', row.total)}
-      {cell(2, 'average', row.average)}
+      {cell(1, 'total', toCell(amountOf(row.total), row.total.count))}
+      {cell(
+        2,
+        'average',
+        row.average ? toCell(row.average.amount, row.average.count, averageOver) : noFigure,
+      )}
       <td
         data-column={3}
         tabIndex={tabIndex(3)}
@@ -422,11 +497,15 @@ const Row = memo(function Row(props: RowProps) {
         )}
         style={{ bottom }}
       >
-        <TrendBars values={row.values} color={row.colour ?? undefined} />
-        <span className="sr-only">{highest(row.values, periods)}</span>
+        <TrendBars values={values} color={row.colour ?? undefined} />
+        <span className="sr-only">{highest(values, periods)}</span>
       </td>
       {row.periods.map((figure, index) =>
-        cell(FIXED + index, periodLabel(periods[index] ?? ''), figure),
+        cell(
+          FIXED + index,
+          periodLabel(periods[index] ?? ''),
+          figure ? toCell(amountOf(figure), figure.count, periods[index]) : noFigure,
+        ),
       )}
     </tr>
   );
