@@ -7,7 +7,7 @@ import { type DataColumn, DataTable } from '@/web/components/data-table';
 import { DeltaBadge, type DeltaBadgeProps } from '@/web/components/delta-badge';
 import { hiddenAmount, Money, useAmountsHidden } from '@/web/components/money';
 import { StatCard } from '@/web/components/stat-card';
-import { type ChartGroup, foldGroups } from '@/web/lib/chart-groups';
+import { type ChartGroup, foldGroups, keysOutside } from '@/web/lib/chart-groups';
 import { describeRange, formatDate } from '@/web/lib/date-text';
 import { LeftOutMark, leftOutInBoth } from './left-out';
 import { type FigureProps, shownGroups, toSeries } from './report-chart';
@@ -145,8 +145,7 @@ export function ComparisonChart({ report, section, onDrill }: FigureProps) {
     if (isNet) return { currency, ...(key !== 'amount' && { part: key as ReportPart }) };
     if (key !== rest?.key) return { currency, group: { keys: [key] } };
     // By the groups left out, which are few, and which the chart may not show at all.
-    const keys = groups.map((group) => group.key).filter((id) => !rest.members.includes(id));
-    return { currency, group: { keys, except: true } };
+    return { currency, group: { keys: keysOutside(rest, groups), except: true } };
   };
   const what = isNet
     ? 'Income, spending and net income'

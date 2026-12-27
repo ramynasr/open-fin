@@ -9,7 +9,7 @@ import {
 import type { ChartKind } from '@/shared/saved-reports';
 import { BarSeries, Donut, LineSeries, StackedBars } from '@/web/components/charts/charts';
 import { hiddenAmount, useAmountsHidden } from '@/web/components/money';
-import { type ChartGroup, type FoldedGroup, foldGroups } from '@/web/lib/chart-groups';
+import { type ChartGroup, type FoldedGroup, foldGroups, keysOutside } from '@/web/lib/chart-groups';
 import { canBeDonut, groupingLabels, periodLabel, typeLabels } from './report-search';
 
 /** As many as have a colour of their own beside "Everything else". */
@@ -75,9 +75,7 @@ export function ReportChart({
   const label = `${typeLabels[report.type]} by ${groupingLabels[report.by].toLowerCase()}`;
   const select = (group: ChartGroup | FoldedGroup, period?: string) => {
     // By the groups left out, which are few, and which the chart may not show at all.
-    const rest =
-      'members' in group &&
-      groups.map(({ key }) => key).filter((key) => !group.members.includes(key));
+    const rest = 'members' in group && keysOutside(group, groups);
     onDrill({
       currency,
       period,
