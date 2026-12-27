@@ -22,7 +22,8 @@ import {
   type TransactionRow,
   type TransactionUpdate,
 } from '@/shared/transactions';
-import { ApiError, api, send, sendForFile } from '@/web/lib/api';
+import { ApiError, api, isForReplaced, send, sendForFile } from '@/web/lib/api';
+import type { Records } from '@/web/lib/data-version';
 import { featureQuery, invalidate, invalidateExcept } from '@/web/lib/invalidation';
 import { today } from '@/web/lib/today';
 import { useOfferRule } from '../rules/offer';
@@ -131,6 +132,12 @@ function updateRows(client: QueryClient, update: (rows: TransactionRow[]) => Tra
   );
 }
 
+interface Save {
+  json: TransactionCreate | TransactionUpdate;
+  /** Those it is about, when something was looked up for it before. */
+  records?: Records;
+}
+
 /**
  * Adds a transaction, or changes the one with this id. `onError` also runs when the form has gone
  * meanwhile.
@@ -139,11 +146,11 @@ export function useSaveTransaction(id: string | undefined, onError: (error: Erro
   const client = useQueryClient();
   const offerRule = useOfferRule();
   return useMutation({
-    mutationFn: (json: TransactionCreate | TransactionUpdate) =>
+    mutationFn: ({ json, records }: Save) =>
       id
-        ? send(api.transactions[':id'].$patch({ param: { id }, json }))
-        : send(api.transactions.$post({ json: json as TransactionCreate })),
-    onSuccess: (saved, json) => {
+        ? send(api.transactions[':id'].$patch({ param: { id }, json }, records))
+        : send(api.transactions.$post({ json: json as TransactionCreate }, records)),
+    onSuccess: (saved, { json }) => {
       noteUnfinished(client);
       if (id) noteEdit(client, json);
       else noteOutdated(client, () => true);
@@ -287,9 +294,12 @@ export function useEditRow() {
       if (underWay(row.id) === 1) showSaved(client, saved);
     },
     onError(error, { row, changes }) {
-      // The row may be gone, or changed elsewhere.
-      noteOutdated(client, () => true);
-      show(row.id, reverse(row, changes));
+      // Else the restored row would show a value of before.
+      if (!isForReplaced(error)) {
+        // The row may be gone, or changed elsewhere.
+        noteOutdated(client, () => true);
+        show(row.id, reverse(row, changes));
+      }
       toast.error(`${nameOf(row)} is not changed. ${error.message}`);
     },
     onSettled() {
@@ -311,7 +321,7 @@ export const undoTime = 10_000;
 
 /**
  * Undoes a deletion or a change. `restore` gives what the owner should know about it, if anything.
- * When it fails it can be tried again, without a way through the bin.
+ * When it fails it can be tried again, without a way through the bin, unless other records are there.
  */
 async function undo(client: QueryClient, restore: () => Promise<string | false | undefined>) {
   try {
@@ -320,13 +330,16 @@ async function undo(client: QueryClient, restore: () => Promise<string | false |
   } catch (error) {
     toast.error((error as Error).message, {
       duration: undoTime,
-      action: { label: 'Try again', onClick: () => void undo(client, restore) },
+      action: isForReplaced(error)
+        ? undefined
+        : { label: 'Try again', onClick: () => void undo(client, restore) },
     });
   }
   await refresh(client);
 }
 
 const nothingLeft = 'Nothing was left to restore';
+const nothingToDelete = 'Nothing was left to delete';
 
 /** Brings transactions back from the bin, and gives what the owner should know about it, if anything. */
 export async function restoreAll(ids: string[]) {
@@ -357,13 +370,34 @@ interface Deletion {
 export function useDeleteTransaction() {
   const client = useQueryClient();
 
-  async function restore({ transaction, alsoIds = [] }: Deletion) {
+  /**
+   * Takes the balances out of the accounts that it changes, until the refresh has the new ones: only the
+   * server can work those out.
+   */
+  function hideBalances({ transaction, alsoIds = [] }: Deletion) {
+    const { accountId, transfer, parts } = transaction;
+    const links = [transfer, ...parts.map((part) => part.transfer)];
+    const others = links.filter((link) => link && alsoIds.includes(link.transactionId));
+    const accounts = new Set([accountId, ...others.map((link) => link?.accountId)]);
+    updateRows(client, (rows) =>
+      rows.map((row) =>
+        row.balance !== null && accounts.has(row.accountId) ? { ...row, balance: null } : row,
+      ),
+    );
+  }
+
+  /** `ids` are those that the deletion removed. Another side can have been deleted before it. */
+  async function restore(deletion: Deletion, ids: string[]) {
+    const { transaction, alsoIds = [] } = deletion;
     if (alsoIds.length > 0) {
-      return (await restoreAll([transaction.id, ...alsoIds])).note;
+      const { changed, note } = await restoreAll(ids);
+      if (changed > 0) hideBalances(deletion);
+      return note;
     }
     const param = { id: transaction.id };
     try {
       const { unlinked } = await send(api.transactions[':id'].restore.$post({ param }));
+      hideBalances(deletion);
       return (
         unlinked &&
         `${nameOf(transaction)} is back, but no longer linked to its transfer: one of its sides has changed since.`
@@ -376,25 +410,29 @@ export function useDeleteTransaction() {
   }
 
   return useMutation({
-    // In one request, so that never only one of them goes.
+    // In one request, so that never only one of them goes. Gives the ids of those that it removed.
     async mutationFn({ transaction: { id }, alsoIds = [] }: Deletion) {
       if (alsoIds.length === 0) {
         await send(api.transactions[':id'].$delete({ param: { id } }));
-        return;
+        return [id];
       }
       const json = { target: { kind: 'rows' as const, ids: [id, ...alsoIds] } };
-      await send(api.transactions.bulk.delete.$post({ json }));
+      return (await send(api.transactions.bulk.delete.$post({ json }))).ids;
     },
-    onSuccess: (_, deletion) => {
+    onSuccess: (ids, deletion) => {
       const { transaction, alsoIds = [], note } = deletion;
       const isAlone = alsoIds.length === 0;
-      toast(isAlone ? `${nameOf(transaction)} is deleted` : 'The whole transfer is deleted', {
-        description: describeAfter(isAlone, note),
-        duration: undoTime,
-        action: { label: 'Undo', onClick: () => void undo(client, () => restore(deletion)) },
-      });
+      if (ids.length === 0) toast(nothingToDelete);
+      else {
+        toast(isAlone ? `${nameOf(transaction)} is deleted` : 'The whole transfer is deleted', {
+          description: describeAfter(isAlone, note),
+          duration: undoTime,
+          action: { label: 'Undo', onClick: () => void undo(client, () => restore(deletion, ids)) },
+        });
+      }
       const gone = new Set([transaction.id, ...alsoIds]);
       updateRows(client, (rows) => rows.filter(({ id }) => !gone.has(id)));
+      hideBalances(deletion);
       void refresh(client);
     },
   });
@@ -512,7 +550,7 @@ export function useBulkDelete() {
     mutationFn: ({ target }: BulkCallbacks & { target: BulkTarget }) =>
       send(api.transactions.bulk.delete.$post({ json: { target } })),
     async onSuccess({ ids, transferSides }, { onSaved }) {
-      if (ids.length === 0) toast('Nothing was left to delete');
+      if (ids.length === 0) toast(nothingToDelete);
       else {
         toast(`${countRows(ids.length)} deleted`, {
           description: describeAfter(ids.length === 1, describeLeftSides(transferSides)),

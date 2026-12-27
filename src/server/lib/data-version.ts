@@ -1,5 +1,5 @@
 import type { MiddlewareHandler } from 'hono';
-import { changesHeader, dataVersionHeader } from '../../shared/data.ts';
+import { changesHeader, dataReplaced, dataVersionHeader } from '../../shared/data.ts';
 import { fail } from './errors.ts';
 
 /**
@@ -12,9 +12,8 @@ export const onlyCurrentData: MiddlewareHandler = async (c, next) => {
   const seen = c.req.header(dataVersionHeader);
   if (seen && seen !== live.version && !['GET', 'HEAD'].includes(c.req.method)) {
     c.header(dataVersionHeader, live.version);
-    fail(409, 'Other records were restored since this page was opened. Nothing was changed.', {
-      code: 'data_replaced',
-    });
+    const { status, message, code } = dataReplaced;
+    fail(status, message, { code });
   }
   await next();
   c.header(dataVersionHeader, live.version);

@@ -31,6 +31,7 @@ import { Button } from '@/web/components/ui/button';
 import { Switch } from '@/web/components/ui/switch';
 import { Textarea } from '@/web/components/ui/textarea';
 import { ApiError } from '@/web/lib/api';
+import { recordsNow } from '@/web/lib/data-version';
 import { useDefaultCurrency } from '@/web/lib/preferences';
 import { useReference } from '@/web/lib/reference';
 import { today } from '@/web/lib/today';
@@ -305,6 +306,8 @@ export function TransactionDialog({
     const another = addsAnother.current;
     event.preventDefault();
     if (isBusy) return;
+    // Looking for the other sides can take until others are restored, for which this is not meant.
+    const records = recordsNow();
     const accounts = reference?.accounts ?? [];
     const pressed = JSON.stringify(getValues());
     const shown = shownLines(client, sidesOf(getValues()), accounts);
@@ -319,7 +322,7 @@ export function TransactionDialog({
       }
       const json = checked as TransactionCreate | TransactionUpdate;
       try {
-        const others = await readTransfers(client, sidesOf(values), { accounts, shown });
+        const others = await readTransfers(client, sidesOf(values), { accounts, shown, records });
         if (JSON.stringify(getValues()) !== pressed) {
           // Saving what it was would lose the change, and nobody checked what it is now.
           toast.error(
@@ -349,13 +352,16 @@ export function TransactionDialog({
         return;
       }
       if (Object.keys(json).length === 0) return onOpenChange(false);
-      save.mutate(json, {
-        onSuccess: () => {
-          if (!another) return onOpenChange(false);
-          toast.success('The transaction is added');
-          startAgain();
+      save.mutate(
+        { json, records },
+        {
+          onSuccess: () => {
+            if (!another) return onOpenChange(false);
+            toast.success('The transaction is added');
+            startAgain();
+          },
         },
-      });
+      );
     })(event);
   }
 

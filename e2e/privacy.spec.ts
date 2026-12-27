@@ -217,6 +217,34 @@ test('the switch hides amounts at once, stays after a reload, and shows them aga
   await expect(page.getByText('Amount hidden')).toHaveCount(0);
 });
 
+test('amounts stay hidden while a choice from before is still being saved', async ({
+  page,
+  freshApp,
+}) => {
+  await page.goto(`${freshApp.url}/accounts`);
+  await settle(page);
+  expect((await amountsOn(page)).length).toBeGreaterThan(0);
+  const holds = [Promise.withResolvers<void>(), Promise.withResolvers<void>()];
+  const waiting = holds.map(({ promise }) => promise);
+  await page.route('**/api/data/preferences', async (route) => {
+    await waiting.shift();
+    await route.continue();
+  });
+  await page.getByRole('button', { name: 'Use dark theme' }).click();
+  await page.getByRole('button', { name: 'Hide amounts' }).click();
+  await expect(page.getByText('Amount hidden').first()).toBeAttached();
+  for (const { resolve } of holds) {
+    const saved = page.waitForResponse('**/api/data/preferences');
+    resolve();
+    await (await saved).finished();
+    await page.evaluate(() => new Promise((done) => setTimeout(done, 100)));
+    expect(await amountsOn(page)).toEqual([]);
+  }
+  await page.reload();
+  await settle(page);
+  expect(await amountsOn(page)).toEqual([]);
+});
+
 test('another open browser hides and shows amounts too, without being touched', async ({
   page,
   browser,

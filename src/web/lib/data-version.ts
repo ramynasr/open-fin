@@ -1,7 +1,7 @@
 import type { Query, QueryClient } from '@tanstack/react-query';
 import { useEffect, useReducer } from 'react';
 import { toast } from 'sonner';
-import { changesHeader, dataVersionHeader } from '@/shared/data';
+import { changesHeader, dataReplaced, dataVersionHeader } from '@/shared/data';
 import { todayHeader } from '@/shared/dates';
 import { currentVisit, isSignedOut, signedOut } from './sign-in';
 import { knownDay, learnToday } from './today';
@@ -9,6 +9,26 @@ import { knownDay, learnToday } from './today';
 /** Which set of records this page shows. Null until the server has answered once. */
 let version: string | null = null;
 const listeners = new Set<() => void>();
+
+/** Which records an operation is about, for the options of its requests. */
+export interface Records {
+  headers: Record<string, string>;
+}
+
+/**
+ * The records that are shown now. An operation of several requests takes this as it begins and gives it
+ * with each of them, those that only look something up included. Else the ones after a restore would be
+ * meant for the restored records.
+ */
+export const recordsNow = (): Records => ({
+  headers: version ? { [dataVersionHeader]: version } : {},
+});
+
+/** The answer to what was meant for records that others took the place of. */
+function refuseReplaced(): Response {
+  const { status, code, message } = dataReplaced;
+  return Response.json({ error: { code, message } }, { status });
+}
 
 /** Up to which change of the records the page is, as the server calls it. Null until it has answered once. */
 let state: string | null = null;
@@ -40,16 +60,23 @@ function noteChanges(said: string | null) {
 /**
  * `fetch` for the API. It notes what day it is to the server, and whether the records changed. It also
  * notices an answer from another set of records, and sends along with each change which one it is meant
- * for, so that the server can refuse one meant for the records of before. And it notices when the
- * server wants a password.
+ * for, so that the server can refuse one meant for the records of before. An answer that comes from
+ * those after others took their place counts as such a refusal: what it says is not so any more. So does
+ * no answer at all by then, or it would be offered to be sent again. And it notices when the server wants
+ * a password.
  */
 export async function fetchData(input: RequestInfo | URL, init: RequestInit = {}) {
   const shown = version;
   const known = knownDay();
   const visit = currentVisit();
   const headers = new Headers(init.headers);
-  if (shown && (init.method ?? 'GET') !== 'GET') headers.set(dataVersionHeader, shown);
-  const response = await fetch(input, { ...init, headers });
+  const named = headers.get(dataVersionHeader);
+  if (shown && !named && (init.method ?? 'GET') !== 'GET') headers.set(dataVersionHeader, shown);
+  const meant = named ?? shown;
+  const response = await fetch(input, { ...init, headers }).catch((error: unknown) => {
+    if (meant && meant !== version && !init.signal?.aborted) return refuseReplaced();
+    throw error;
+  });
   if (response.status === 401) signedOut(visit);
   const day = response.headers.get(todayHeader);
   // One that took over midnight still says the day before.
@@ -65,7 +92,20 @@ export async function fetchData(input: RequestInfo | URL, init: RequestInit = {}
     version = found;
     if (shown) for (const listener of listeners) listener();
   }
+  if (meant && meant !== version && (named || found === meant)) return refuseReplaced();
   return response;
+}
+
+/**
+ * Takes away the messages with a button, which would do something to other records than they are about.
+ * The button goes first: it could still be pressed while the message fades out.
+ */
+function removeOffers() {
+  for (const message of toast.getToasts()) {
+    if (!('action' in message) || !message.action) continue;
+    toast(message.title, { ...message, action: undefined });
+    toast.dismiss(message.id);
+  }
 }
 
 /** How often a page looks whether its records are still there, still the same, and still open to it. */
@@ -84,6 +124,7 @@ export function useReplacements(client: QueryClient): number {
   useEffect(() => {
     const onReplaced = () => {
       client.clear();
+      removeOffers();
       add();
       toast.success('The records on this page are those that were just restored', {
         id: 'data-replaced',

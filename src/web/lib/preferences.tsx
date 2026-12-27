@@ -1,7 +1,7 @@
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { type QueryClient, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { createContext, type ReactNode, useContext, useLayoutEffect, useState } from 'react';
 import { toast } from 'sonner';
-import type { PreferencesUpdate } from '@/shared/data';
+import type { Preferences, PreferencesUpdate } from '@/shared/data';
 import { type Currency, defaultCurrency } from '@/shared/money';
 import { PrivacyProvider, useAmountsHidden } from '@/web/components/money';
 import { Opening } from '@/web/components/opening';
@@ -11,10 +11,21 @@ import { featureQuery } from './invalidation';
 import { loadPreferences } from './load-preferences';
 import { setTheme, showTheme } from './theme';
 
+const savingKey = ['data', 'preferences', 'save'];
+
+/**
+ * What the server answered, with the choices over it that are still being saved. It can be from before
+ * those, and amounts that were just hidden must not show again until it knows.
+ */
+function withUnsaved(client: QueryClient, answer: Preferences): Preferences {
+  const saving = client.getMutationCache().findAll({ mutationKey: savingKey, status: 'pending' });
+  return Object.assign({ ...answer }, ...saving.map(({ state }) => state.variables));
+}
+
 export const preferencesQuery = featureQuery({
   queryKey: ['data', 'preferences'],
   dependsOn: [],
-  queryFn: loadPreferences,
+  queryFn: async ({ client }) => withUnsaved(client, await loadPreferences()),
 });
 
 const CurrencyContext = createContext<Currency>(defaultCurrency);
@@ -59,6 +70,7 @@ export function useSavePreferences() {
   const client = useQueryClient();
   const { queryKey } = preferencesQuery;
   return useMutation({
+    mutationKey: savingKey,
     // One after another, so that the last press counts.
     scope: { id: 'preferences' },
     mutationFn: (json: PreferencesUpdate) => send(api.data.preferences.$patch({ json })),
@@ -67,8 +79,10 @@ export function useSavePreferences() {
       await client.cancelQueries({ queryKey });
       client.setQueryData(queryKey, (old) => old && { ...old, ...changes });
     },
-    onSuccess(saved, changes) {
-      client.setQueryData(queryKey, saved);
+    async onSuccess(saved, changes) {
+      // An answer that is still on its way can be from before this was saved.
+      await client.cancelQueries({ queryKey });
+      client.setQueryData(queryKey, withUnsaved(client, saved));
       // It decides the order in most answers with figures.
       if (changes.currency) void client.invalidateQueries();
     },

@@ -5,7 +5,8 @@ import type { Reference } from '@/shared/reference';
 import type { RuleOffer } from '@/shared/rule-offer';
 import type { RuleConditions, RuleItem } from '@/shared/rules';
 import type { Transaction } from '@/shared/transactions';
-import { api, send } from '@/web/lib/api';
+import { api, isForReplaced, send } from '@/web/lib/api';
+import { type Records, recordsNow } from '@/web/lib/data-version';
 import { referenceQueryOptions } from '@/web/lib/reference';
 import { type Lookup, toLookup } from '../transactions/lookup';
 import { refreshAfterChange } from './queries';
@@ -103,11 +104,13 @@ function focusTable() {
     ?.focus({ preventScroll: true });
 }
 
-async function save(offer: Tried): Promise<string> {
-  if (offer.kind === 'add') return (await send(api.rules.$post({ json: offer.rule }))).id;
+async function save(offer: Tried, records: Records): Promise<string> {
+  if (offer.kind === 'add') {
+    return (await send(api.rules.$post({ json: offer.rule }, records))).id;
+  }
   const { id, version } = offer.rule;
   const json = { actions: offer.actions, version };
-  await send(api.rules[':id'].$patch({ param: { id }, json }));
+  await send(api.rules[':id'].$patch({ param: { id }, json }, records));
   return id;
 }
 
@@ -141,7 +144,8 @@ export async function offerRule(client: QueryClient, saved: Transaction, pages: 
   if (!reference || !category) return;
   const names: Names = { payee: payeeName, category, lookup: toLookup(reference) };
 
-  const plan = () => send(api.rules.offer.$get({ query: { transactionId, categoryId } }));
+  const plan = (records: Records) =>
+    send(api.rules.offer.$get({ query: { transactionId, categoryId } }, records));
 
   function show(offer: RuleOffer) {
     const options = { id: nameOffer(number), duration: offerTime };
@@ -163,15 +167,16 @@ export async function offerRule(client: QueryClient, saved: Transaction, pages: 
 
   async function accept(offer: Tried) {
     focusTable();
+    const records = recordsNow();
     try {
       // The rules may have changed since the offer was made.
-      const now = await plan();
+      const now = await plan(records);
       if (now && !isSameOffer(offer, now)) {
         // Others by now, so this asks once more.
         void offerRule(client, saved, pages);
         return;
       }
-      const ruleId = now && (await save(offer));
+      const ruleId = now && (await save(offer, records));
       // Before the message, whose button leads to the list.
       void refreshAfterChange(client);
       toast.success(now ? confirm(offer, names) : 'Your rules do that already', {
@@ -182,13 +187,15 @@ export async function offerRule(client: QueryClient, saved: Transaction, pages: 
       void refreshAfterChange(client);
       toast.error((error as Error).message, {
         duration: offerTime,
-        action: { label: 'Try again', onClick: () => void accept(offer) },
+        action: isForReplaced(error)
+          ? undefined
+          : { label: 'Try again', onClick: () => void accept(offer) },
       });
     }
   }
 
   try {
-    const offer = await plan();
+    const offer = await plan(recordsNow());
     if (offer && number === latest) show(offer);
   } catch {
     // The category is saved, so that is nothing to bother the owner with.

@@ -5,7 +5,7 @@ import type { TransactionRow, TransferLink } from '@/shared/transactions';
 import type { TransferCandidate } from '@/shared/transfers';
 import { createQueryClient } from '@/web/lib/api';
 import { referenceQueryOptions } from '@/web/lib/reference';
-import { renderWithReference, testId, testReference } from '@/web/lib/testing';
+import { renderWithReference, testId, testReference, withRestore } from '@/web/lib/testing';
 import { refusal, type SentRequest, stubServer, testPart, testRow } from '../transactions/testing';
 import { TransactionDialog } from '../transactions/transaction-dialog';
 
@@ -646,3 +646,33 @@ it('can be made whole once its part is unlinked', async () => {
   press('Unlink of part 1');
   await waitFor(() => expect(remove.disabled).toBe(false));
 });
+
+it.each([
+  ['a new transaction', 'as it asks', 'Add transaction', undefined],
+  ['a new transaction', 'as it reads the answer', 'Add transaction', undefined],
+  ['an edit', 'as it asks', 'Save', testRow(100)],
+  ['an edit', 'as it reads the answer', 'Save', testRow(100)],
+])(
+  'keeps %s out of the records that a restore brings %s about the other side',
+  async (_, moment, button, row) => {
+    // A refused lookup is said in a message, a refused change in the form.
+    render(<Toaster />);
+    let restore = () => {};
+    const { asked } = open(row, () => {
+      restore();
+      return [];
+    });
+    const server = await withRestore();
+    type('Amount', '40');
+    press('Transfer to another account');
+    await choose('Transfer to', /^Rainy day/);
+    await screen.findByText(/Adds the other side to Rainy day/);
+    const before = asked().length;
+    if (moment === 'as it asks') restore = server.restore;
+    else server.restoreWhileReading('/api/transfers/candidates');
+    press(button);
+    expect(await screen.findByText(/^Other records were restored/)).toBeTruthy();
+    expect(asked().length).toBeGreaterThan(before);
+    expect(server.changed).toEqual([]);
+  },
+);

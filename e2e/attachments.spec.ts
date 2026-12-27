@@ -1,5 +1,7 @@
 import { readFileSync } from 'node:fs';
 import type { Page } from '@playwright/test';
+import { backupType } from '../src/shared/data';
+import { withDatabase } from './register';
 import { expect, test } from './test';
 
 const png = Buffer.from(
@@ -59,6 +61,42 @@ test('a file is attached by keyboard, downloaded, restored from a backup and del
       () => document.documentElement.scrollWidth - document.documentElement.clientWidth,
     );
   expect(await width()).toBeLessThanOrEqual(0);
+});
+
+test('no file is attached to the records that are restored while it waits', async ({
+  page,
+  freshApp,
+  context,
+}) => {
+  const { url, databasePath } = freshApp;
+  await page.goto(url);
+  const backup = await (await page.request.get(`${url}/api/data/backup`)).body();
+  const other = await context.newPage();
+  const dialog = await openFirst(other, url);
+  const { promise: held, resolve: release } = Promise.withResolvers<void>();
+  await other.route('**/api/attachments?*', async (route) => {
+    if (route.request().method() === 'POST') await held;
+    await route.continue();
+  });
+  const files = ['One.png', 'Two.png', 'Three.png'];
+  await dialog
+    .getByLabel('Files to attach')
+    .setInputFiles(files.map((name) => ({ name, mimeType: 'image/png', buffer: png })));
+  await expect(dialog.getByRole('button', { name: 'Attaching 3 files…' })).toBeVisible();
+
+  const checked = await page.request.post(`${url}/api/data/restore`, {
+    headers: { 'content-type': backupType },
+    data: backup,
+  });
+  const { id } = await checked.json();
+  expect((await page.request.post(`${url}/api/data/restore/${id}`)).ok()).toBe(true);
+  release();
+  await expect(other.getByText(/were just restored/)).toBeVisible();
+  await expect(other.getByText(/^Three\.png: Other records were restored/)).toBeAttached();
+  const count = withDatabase(databasePath, (db) =>
+    db.$client.prepare('select count(*) as count from attachments').get(),
+  );
+  expect(count).toEqual({ count: 0 });
 });
 
 test('a page that calls itself an image is refused', async ({ page, freshApp, consoleErrors }) => {

@@ -1336,7 +1336,8 @@ rule about writing transactions, and there because the helper keeps from happeni
   an old transaction can name them: leave those out wherever something new is chosen.
 - What the owner chose under Settings → Preferences is on the server, for every browser. The web app
   reads it with `useDefaultCurrency()` for the currency of something new and `useAmountsHidden()`; the
-  calendars know the first day of the week themselves (`useWeekStart()` for anything else). Each browser keeps
+  calendars know the first day of the week themselves (`useWeekStart()` for anything else). A choice shows
+  from the press on: those still being saved go over every answer that comes meanwhile. Each browser keeps
   the theme for its next first paint, by the script in `index.html`. One that has none yet stays blank until the
   preferences are there, for 1.5 s at most (the class `theme-unknown`). On the server it is `readPreferences(db)`. In an
   answer with several currencies the default one comes first: sort with `byCurrency`.
@@ -2180,8 +2181,13 @@ transactions that are not saved yet have none. They are added and deleted at onc
   the start, deletes what a server that was cut off left there, and nothing that another copy of the app has in use.
 - **No name from an upload is ever used as a path**, and an id in a request is only looked up in a list.
 - **Open pages.** Every answer has the header `Open-Fin-Data`, which changes with a restore. A page that
-  sees another value forgets everything it loaded and starts again. A change sent by a page that has not
-  seen it yet is refused with a 409 and the code `data_replaced`.
+  sees another value forgets everything it loaded and starts again, and takes away the messages with a
+  button, such as "Undo". A change sent by a page that has not
+  seen it yet is refused with a 409 and the code `data_replaced`. An operation of several requests takes
+  `recordsNow()` as it begins and gives that with each of them (`send(api.….$post({ json }, records))`), or those
+  after a restore would change the restored records. `fetchData` makes the same refusal of an answer that
+  comes from the records of before once others are there, and of a request that got none by then. After it
+  (`isForReplaced`), offer no "Try again", and put no value of before back into a list.
 - **A new table** needs nothing for the backup. The JSON export has every table by itself; leave out what is secret in
   `export.ts`, and add the table to the list in `docs/data-export.md`.
 

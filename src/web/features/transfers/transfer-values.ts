@@ -2,6 +2,7 @@ import type { QueryClient } from '@tanstack/react-query';
 import { daysInRange } from '@/shared/dates';
 import type { AccountRef, CategoryRef } from '@/shared/reference';
 import { suggestedWithin, type TransferCandidate, type TransferInput } from '@/shared/transfers';
+import type { Records } from '@/web/lib/data-version';
 import { candidatesQuery, type OwnSide, readCandidates } from './api';
 
 /** The other side of a transfer in a form. */
@@ -79,9 +80,15 @@ export type TransferProblem = 'needs_amount' | 'check_line';
 export async function readTransfers(
   client: QueryClient,
   sides: FormSide[],
-  { accounts, shown }: { accounts: AccountRef[]; shown: (string | null)[] },
+  {
+    accounts,
+    shown,
+    records,
+  }: { accounts: AccountRef[]; shown: (string | null)[]; records: Records },
 ): Promise<(TransferInput | TransferProblem | null)[]> {
-  await Promise.all(sides.map(({ own, value }) => readCandidates(client, own, value.accountId)));
+  await Promise.all(
+    sides.map(({ own, value }) => readCandidates(client, own, value.accountId, records)),
+  );
   const lines = shownLines(client, sides, accounts);
   const currencyOf = (id: string | null) => accounts.find((one) => one.id === id)?.currency;
   return sides.map(({ own, value: { accountId, amount } }, index) => {
