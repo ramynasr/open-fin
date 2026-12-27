@@ -99,8 +99,16 @@ export async function uploadStatement(page: Page, url: string) {
 export const standStill = (page: Page) =>
   page.evaluate(async () => {
     // What has just opened stands where it starts from for a moment, before anything moves.
-    while (document.querySelector('[data-starting-style]'))
+    const start = performance.now();
+    for (;;) {
+      const waiting = document.querySelector('[data-starting-style]');
+      if (!waiting) break;
+      if (performance.now() - start > 5000) {
+        const { outerHTML } = waiting.cloneNode() as Element;
+        throw new Error(`This has not started to move after 5 seconds: ${outerHTML}`);
+      }
       await new Promise(requestAnimationFrame);
+    }
     await Promise.allSettled(
       document
         .getAnimations()
