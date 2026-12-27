@@ -466,6 +466,8 @@ describe('the hand-over to the import', () => {
     expect(nextHandover(db, connection.id)).toEqual({
       runId: (await now()).runs[0]?.id,
       idSource: 'simplefin:bridge.example',
+      asAnother: [],
+      asked: [],
       eitherSign: [],
       routes: [{ key, currency: 'CAD', rows: 2, accountId: chequing.id }],
       readings: { [key]: expect.any(String) },

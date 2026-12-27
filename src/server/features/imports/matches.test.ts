@@ -18,6 +18,7 @@ import { registerListener } from '../../lib/hooks.ts';
 import { addAccount, addCategory, addTag, testApp } from '../../lib/testing.ts';
 import { createTransaction, setParts, updateTransactions } from '../../lib/transactions.ts';
 import { createRule } from '../rules/service.ts';
+import { contentKey } from './dedupe.ts';
 import { importCalls, statement } from './testing.ts';
 
 let { app, db } = testApp();
@@ -103,6 +104,120 @@ describe('a match', () => {
     await changed(() => db.update(accounts).set({ currency: 'USD' }).run());
     expect(new Set(plans).size).toBe(plans.length);
     expect(await planOf(id), 'the same as long as nothing changes').toBe(plans.at(-1));
+  });
+});
+
+describe('a row for a transaction that is in another account by now', () => {
+  const file = (day: string, amount: string) => statement([['P1', day, amount, 'CAFE']]);
+  /** A sync or an earlier file had it as pending, and the owner moved it. */
+  const pendingIn = (currency: 'CAD' | 'USD') => {
+    const id = add({
+      ...{ amount: -5000, status: 'pending', originalDescription: 'CAFE' },
+      externalIds: [{ source: 'file', externalId: 'P1' }],
+    });
+    updateTransactions(
+      db,
+      [id],
+      { accountId: addAccount(db, { name: 'Moved to', currency }).id },
+      'manual',
+    );
+    return id;
+  };
+  const all = () => db.select().from(transactions).all();
+
+  it('leaves one in another currency alone, and is shown for the owner to decide', async () => {
+    const id = pendingIn('USD');
+    const before = read(id);
+    const { id: batchId, notedRows } = await upload(file('2026-03-04', '-60.00'));
+    expect(notedRows).toBe(1);
+    expect(await rowsOf(batchId)).toMatchObject([
+      {
+        ...{ accountId, amount: -6000, proposal: 'match', rowNotes: ['other_currency'] },
+        ...{ action: 'skip', actions: ['skip', 'add'], existing: { id } },
+      },
+    ]);
+    expect((await commit(batchId)).counts).toMatchObject({ added: 0, matched: 0, skipped: 1 });
+    expect(read(id)).toEqual(before);
+    const again = await upload(file('2026-03-04', '-60.00'));
+    expect(await rowsOf(again.id)).toMatchObject([{ action: 'skip', existing: { id } }]);
+    expect((await commit(again.id)).counts).toMatchObject({ added: 0, matched: 0, skipped: 1 });
+    expect(read(id)).toEqual(before);
+    expect(all()).toHaveLength(1);
+  });
+
+  it.each([
+    ['another amount', '2026-03-04', '-60.00'],
+    ['the same content', '2026-03-03', '-50.00'],
+  ])('is known in the next file once it was added, with %s', async (_, day, amount) => {
+    const id = pendingIn('USD');
+    // A bank's row has its content, too.
+    const key = contentKey({ accountId, date: '2026-03-03', amount: -5000, description: 'CAFE' });
+    db.update(transactions)
+      .set({ fingerprint: `${key}:0` })
+      .run();
+    const before = read(id);
+    const { id: batchId } = await upload(file(day, amount));
+    await decide(batchId, { action: 'add', rows: { lines: [1] } });
+    expect((await commit(batchId)).counts).toMatchObject({ added: 1 });
+    expect(await rowsOf((await upload(file(day, amount))).id)).toMatchObject([
+      { proposal: 'duplicate', rowNotes: [], action: 'skip' },
+    ]);
+    expect((await importFile(file(day, amount))).counts).toMatchObject({ added: 0, duplicate: 1 });
+    expect(read(id)).toEqual(before);
+    expect(all()).toHaveLength(2);
+  });
+
+  it('says so of a correction too', async () => {
+    const id = pendingIn('USD');
+    updateTransactions(db, [id], { status: 'cleared' }, 'manual');
+    const { id: batchId, reusedIds } = await upload(file('2026-03-03', '-60.00'));
+    expect(reusedIds).toBe(1);
+    expect(await rowsOf(batchId)).toMatchObject([
+      { proposal: 'duplicate', rowNotes: ['other_currency'], action: 'skip', existing: { id } },
+    ]);
+  });
+
+  it('asks also when the owner gave the amount there and the text is another one', async () => {
+    const id = pendingIn('USD');
+    updateTransactions(db, [id], { amount: -3600 }, 'manual');
+    const { id: batchId } = await upload(file('2026-03-14', '-60.00').replace('CAFE', 'PIER 9'));
+    expect(await rowsOf(batchId)).toMatchObject([
+      { proposal: 'match', rowNotes: ['other_currency'], action: 'skip', existing: { id } },
+    ]);
+  });
+
+  it.each(['CAD', 'USD'] as const)('of one deleted in %s adds or restores it', async (currency) => {
+    const { id: batchId } = await importFile(file('2026-03-03', '-50.00'));
+    const [{ id } = expect.fail()] = all();
+    expect(batchId).toBeTruthy();
+    const { id: to } = addAccount(db, { name: 'Moved to', currency });
+    updateTransactions(db, [id], { accountId: to }, 'manual');
+    updateTransactions(db, [id], { deletedAt: '2026-03-20T00:00:00.000Z' }, 'manual');
+    const before = read(id);
+    const again = await upload(file('2026-03-03', '-50.00'));
+    expect(again.notedRows).toBe(0);
+    expect(await rowsOf(again.id)).toMatchObject([
+      { proposal: 'deleted', action: 'skip', existing: { inOtherCurrency: currency === 'USD' } },
+    ]);
+    await decide(again.id, { action: 'add', rows: { lines: [1] } });
+    const { counts } = await commit(again.id);
+    if (currency === 'CAD') {
+      expect(counts).toMatchObject({ added: 0, restored: 1 });
+      expect(read(id)).toMatchObject({ accountId: to, deletedAt: null });
+      return;
+    }
+    expect(counts).toMatchObject({ added: 1, restored: 0 });
+    expect(read(id)).toEqual(before);
+    expect(all().filter((row) => row.id !== id)).toMatchObject([{ accountId, amount: -5000 }]);
+    const next = await importFile(file('2026-03-03', '-50.00'));
+    expect(next.counts).toMatchObject({ added: 0, duplicate: 1 });
+  });
+
+  it('posts one in the same currency as before', async () => {
+    const id = pendingIn('CAD');
+    expect((await importFile(file('2026-03-04', '-60.00'))).counts).toMatchObject({ matched: 1 });
+    expect(read(id)).toMatchObject({ amount: -6000, status: 'cleared' });
+    expect(all()).toHaveLength(1);
   });
 });
 

@@ -147,9 +147,14 @@ export async function createFromSource(
     idSource,
     routes,
     eitherSign = [],
-  }: { source: Source } & Pick<PreviewState, 'idSource' | 'routes' | 'eitherSign'>,
+    asAnother = [],
+    asked = [],
+  }: { source: Source } & Pick<
+    PreviewState,
+    'idSource' | 'routes' | 'eitherSign' | 'asAnother' | 'asked'
+  >,
 ): Promise<string> {
-  const state = { ...emptyState(idSource), routes, eitherSign };
+  const state = { ...emptyState(idSource), routes, eitherSign, asAnother, asked };
   Object.assign(state, facts(parsed), await prepare(db, parsed, state));
   return saveNew(db, source, state, {});
 }

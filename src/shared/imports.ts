@@ -178,6 +178,7 @@ export type RowProblem = 'date' | 'amount' | 'currency';
 /**
  * `amount_changed`: the match will get the bank's amount. `split`, `transfer`: the amount differs
  * but is not changed, because it is split or mirrored in another account; the owner has to.
+ * `other_currency`: the transaction is in an account of another currency by now, so it is left alone.
  * `id_repeated`: the bank's id also belongs to another transaction, so it was not used. `id_reused`:
  * it was used and the row is skipped, but its day, text or amount could be of another transaction.
  * Only in the app's own export: `differs`, the transaction with its id has another day, amount or
@@ -188,6 +189,7 @@ export type RowNote =
   | 'amount_changed'
   | 'split'
   | 'transfer'
+  | 'other_currency'
   | 'id_repeated'
   | 'id_reused'
   | 'differs'
@@ -226,6 +228,8 @@ export interface ImportRow {
     payeeName: string | null;
     pending: boolean;
     byHand: boolean;
+    /** It is in an account of another currency than the row is for. */
+    inOtherCurrency: boolean;
   } | null;
 }
 

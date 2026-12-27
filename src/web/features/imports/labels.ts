@@ -29,13 +29,17 @@ export const proposalLabels: Record<Proposal, string> = {
 
 export const actionLabel = (
   action: ImportAction,
-  { proposal, rowNotes }: Pick<ImportRow, 'proposal' | 'rowNotes'>,
+  {
+    proposal,
+    rowNotes,
+    existing,
+  }: Pick<ImportRow, 'proposal' | 'rowNotes'> & Partial<Pick<ImportRow, 'existing'>>,
 ) =>
   action === 'match'
     ? 'Match'
     : action === 'skip'
       ? 'Leave out'
-      : proposal === 'deleted' && !rowNotes.includes('id_reused')
+      : proposal === 'deleted' && !rowNotes.includes('id_reused') && !existing?.inOtherCurrency
         ? 'Bring back'
         : proposal === 'new'
           ? 'Add'
@@ -51,6 +55,8 @@ export const problemLabels: Record<RowProblem, string> = {
 export const noteLabels: Record<Exclude<RowNote, 'amount_changed'>, string> = {
   split: 'You split it, and the amount is different now. Change the split yourself.',
   transfer: 'It is linked to a transfer, and the amount is different now. Change it yourself.',
+  other_currency:
+    'You moved it to an account in another currency, so it stays as it is. Add this row if it is another one.',
   id_repeated: 'The bank gave its id to another row too, so the id is not used.',
   id_reused:
     'It has the id of a transaction that is already here, but not all else is the same. Add it if it is another one.',

@@ -12,6 +12,7 @@ import {
   outcomeOf,
   plural,
   useFindAccounts,
+  useSettleOtherCurrency,
   useSettlePosted,
   useSettleVanished,
   useSync,
@@ -237,6 +238,28 @@ function Posted({ link: { id, currency, posted } }: { link: SyncLink }) {
   );
 }
 
+/** What the bank sent for a transaction that is in another currency now, where it was not applied. */
+function OtherCurrency({ link: { id, currency, account, otherCurrency } }: { link: SyncLink }) {
+  const { mutate, isPending } = useSettleOtherCurrency(id);
+  const isOne = otherCurrency.length === 1;
+  return (
+    <YourCall
+      title="Moved to another currency"
+      rows={otherCurrency}
+      currency={currency}
+      actions={{ add: 'Add', leave: 'Leave out' }}
+      disabled={isPending}
+      onDecide={(transactionId, action) => mutate({ transactionId, action })}
+    >
+      Your bank posted or corrected {isOne ? 'this' : 'these'} for {account?.name}, but you moved
+      the
+      {isOne ? ' transaction' : ' transactions'} to an account in another currency. Nothing was
+      changed there. Add {isOne ? 'it' : 'them'} here only if {isOne ? 'it is' : 'they are'}{' '}
+      something else.
+    </YourCall>
+  );
+}
+
 /** Transactions about which only the owner can decide, each with two answers. */
 function YourCall<Action extends string>({
   title,
@@ -347,6 +370,7 @@ function LinkRow({ link, ask }: { link: SyncLink; ask: Ask }) {
       )}
       {link.vanished.length > 0 && <Vanished link={link} />}
       {link.posted.length > 0 && <Posted link={link} />}
+      {link.otherCurrency.length > 0 && <OtherCurrency link={link} />}
     </li>
   );
 }

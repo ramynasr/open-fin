@@ -20,6 +20,7 @@ const link = (id: number, name: string, rest: Partial<SyncLink> = {}): SyncLink 
     importedOtherwise: [],
     undoneImports: [],
     posted: [],
+    otherCurrency: [],
     lastSyncedAt: null,
     ...rest,
   },
@@ -210,6 +211,8 @@ describe('a connection', () => {
     ['Keep', 'keep', 'vanished', 'No longer at the bank'],
     ['Add', 'add', 'posted', 'Posted after you deleted it'],
     ['Leave deleted', 'leave', 'posted', 'Posted after you deleted it'],
+    ['Add', 'add', 'otherCurrency', 'Moved to another currency'],
+    ['Leave out', 'leave', 'otherCurrency', 'Moved to another currency'],
   ] as const)(
     'lets the owner say %s (%s) to one that is %s',
     async (label, action, list, title) => {
@@ -217,6 +220,7 @@ describe('a connection', () => {
       const connections = [
         connection({ links: [link(81, 'Day to Day', { account: everyday, [list]: rows })] }),
       ];
+      const path = list === 'vanished' ? 'vanished' : 'posted';
       const changes = open(connections, () => {
         connections[0] = connection();
         return connection();
@@ -227,7 +231,7 @@ describe('a connection', () => {
       await waitFor(() => expect(screen.queryByText('Hotel')).toBeNull());
       expect(changes).toEqual([
         {
-          ...{ method: 'POST', path: `/api/sync/links/${testId(81)}/${list}` },
+          ...{ method: 'POST', path: `/api/sync/links/${testId(81)}/${path}` },
           body: { transactionId: testId(95), action },
         },
       ]);

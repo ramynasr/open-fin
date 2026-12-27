@@ -902,6 +902,20 @@ app never asks for a bank password and never signs in to a bank by itself.
   the row is another purchase. The import looks a week around a row, but for a deleted one `findLate` looks up to 31 days
   (`HOLD_DAYS`) after its day, because holds of hotels and car rentals last that long. Each is asked about once: after the
   answer, or once it posts under its own id, it is no longer pending.
+- **What the bank posts or corrects for a transaction that is in an account of another currency by now** is held
+  back in `posted` as well (`findInOtherCurrency`), before the import or `correctRows` can touch the transaction, which
+  stays as it is. The bank's id says which transaction it is, also when the row looks the same as another purchase by now.
+  The owner is asked in the same place (`SyncLink.otherCurrency`) and answers through the same call.
+  - "Add" gives the bank's id to the row, which comes in as another transaction (`asAnother`). It is compared with
+    nothing, so it never takes the place of one that looks the same. "Leave out" has the transaction known by that id
+    and content, so the row does not come as a new one later, nor from another host. Either way the question is over, and
+    only another change of the bank asks again, when the row was left out.
+  - While it is open, only a later form of the same row, or that row from another host, takes the place of the earlier
+    one. Another purchase that looks the same comes in for itself (`Handover.asked`). When the bank takes a correction
+    back (`takeBack`), there is nothing to ask any more.
+  - When the owner moves the transaction back, or deletes it, the question goes and the import takes the row as any
+    other, in the last form that the bank sent. `before` keeps what the bank had sent until then, so a correction still
+    counts as one. When the account at the bank is mapped to another account here, the question goes along.
 - **Not done yet**: a bank that writes some purchases above zero and others below it cannot be read. When purchases of nearly the same amount at one shop are
   pending just while the owner moves to another host, one can be taken for the other, and then one can be there twice. With
   three amounts at one shop, one can also be lost: in 2 of 200 made-up histories. A transaction that the owner
@@ -1183,6 +1197,15 @@ the preview until someone chooses another one.
 
 - A match fills in what is empty and never replaces what the owner entered. A pending row gets the
   posted amount, unless it is split or linked to a transfer: then the owner decides.
+- **What the bank sends for a transaction that is in an account of another currency by now changes nothing
+  on it.** The bank's id or content still finds the transaction after the owner moved it, but an amount in
+  one currency says nothing in the other. `compareRows` compares the currency of the account that the
+  transaction is in now with that of the account the row is for (`inOtherCurrency`). Such a match has the note
+  `other_currency` and is left out unless the owner adds the row as another transaction. A row that only
+  corrects the amount of one that has posted has the note too. A file keeps no answer, so the next one with the
+  row shows it again, unless it was added: then its content is found first. One that was deleted there is not
+  brought back for a row of this account: whoever adds the row gets a new transaction. A move between two accounts of
+  one currency changes nothing here. For a sync, see `SyncLink.otherCurrency` above.
 - `transactions.fingerprint` holds the content key and how many equal rows came before it. A
   transaction that was seen with another content too has that key in `transaction_external_ids`,
   under the source `content`.

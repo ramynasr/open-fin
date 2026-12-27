@@ -170,7 +170,7 @@ function remove(db: Db, connectionId: string, ids: string[]): string[] {
 export function noteVanished(db: Db, connectionId: string, seen: Seen[], day: string) {
   return inOneStep(db, (tx) => {
     const connection = findConnection(tx, connectionId);
-    const { missing: before } = stateOf(connection);
+    const { missing: before, posted } = stateOf(connection);
     const missing = { ...before };
     const gone: Transaction[] = [];
     let asked = 0;
@@ -184,7 +184,8 @@ export function noteVanished(db: Db, connectionId: string, seen: Seen[], day: st
       );
       for (const { row, ids } of pending) {
         const known = missing[row.id];
-        if (ids.some((id) => there.has(id))) delete missing[row.id];
+        // One question at a time: the owner is asked about a row of the bank for it.
+        if (posted[row.id] || ids.some((id) => there.has(id))) delete missing[row.id];
         else if (!known) missing[row.id] = { linkId, since: day, is: 'missing' };
         else if (known.is === 'missing' && day > known.since) {
           // An earlier host may have had it of an account that nothing leads to any more.

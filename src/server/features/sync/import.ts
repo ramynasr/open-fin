@@ -10,6 +10,7 @@ import {
 import { toIsoDate } from '../../../shared/dates.ts';
 import type { SyncRow } from '../../../shared/sync.ts';
 import { saveAnchor } from '../../lib/anchors.ts';
+import { fail } from '../../lib/errors.ts';
 import { emit } from '../../lib/hooks.ts';
 import { checkNotices } from '../../lib/notices.ts';
 import { type TransactionChanges, updateEach } from '../../lib/transactions.ts';
@@ -22,7 +23,7 @@ import { saveTombstones } from '../imports/tombstones.ts';
 import { readLinked } from '../transactions/links.ts';
 import { finishHandover, type Handover, nextHandover } from './handover.ts';
 import { syncFailure } from './notices.ts';
-import { hasParts, holdPosted, nextPrint, settleRestored } from './posted.ts';
+import { findInOtherCurrency, hasParts, holdPosted, nextPrint, settleRestored } from './posted.ts';
 import { syncDaily } from './run.ts';
 import { asHere, noteOtherwise, noteTurned, signed } from './signs.ts';
 import {
@@ -81,7 +82,7 @@ export async function importWaiting(db: Db, connectionId: string): Promise<void>
 }
 
 async function importOne(db: Db, connectionId: string, handover: Handover) {
-  const { runId, idSource, routes, parsed, known } = handover;
+  const { runId, idSource, routes, parsed, known, eitherSign, asAnother, asked } = handover;
   // An import without any rows would only fill the list of imports, once a day.
   if (parsed.rows.length === known.rows) {
     inOneStep(db, (tx) => {
@@ -92,19 +93,17 @@ async function importOne(db: Db, connectionId: string, handover: Handover) {
     return;
   }
   const batchId = await createFromSource(db, parsed, {
-    ...{ source: 'sync', idSource, eitherSign: handover.eitherSign },
+    ...{ source: 'sync', idSource, eitherSign, asAnother, asked },
     routes: routes.map((route) => ({ ...route, name: null })),
   });
   let own: ReturnType<typeof saveOwn> = { corrected: [], leftOut: 0, notes: [] };
   try {
     noteOtherwise(db, connectionId, handover, batchId);
     const held = holdPosted(db, connectionId, handover, batchId);
-    if (held > 0) {
+    if (held.deleted + held.otherCurrency > 0) {
       dropPreview(db, batchId);
-      const [what, them] = held === 1 ? ['a transaction', 'it'] : [`${held} transactions`, 'them'];
-      const message = `Your bank posted ${what} that you had deleted while pending. Say above whether to add ${them}.`;
       // What is left goes on without them.
-      addProblem(db, runId, { code: 'notice', message });
+      for (const message of sayHeld(held)) addProblem(db, runId, { code: 'notice', message });
       return;
     }
     const counts = await commitBatch(db, batchId, {
@@ -141,6 +140,10 @@ function saveOwn(
   batchId: string,
   reviewed: ReviewedRow[],
 ) {
+  // Moved to another currency just now, by another copy of the app: that is a question for the owner.
+  if (findInOtherCurrency(tx, findConnection(tx, connectionId), handover, reviewed).size > 0) {
+    fail(409, 'A transaction was moved since.', { code: 'handover_outdated' });
+  }
   noteIds(tx, reviewed, handover.idSource);
   const posted = postBlocked(tx, reviewed, handover.idSource);
   const corrections = correctRows(tx, connectionId, handover, reviewed);
@@ -151,6 +154,26 @@ function saveOwn(
     leftOut: corrections.leftOut,
     notes: [...corrections.notes, ...settled.notes],
   };
+}
+
+/** What the run says of rows that wait for the owner's answer. */
+function sayHeld({ deleted, otherCurrency }: ReturnType<typeof holdPosted>): string[] {
+  const of = (count: number) =>
+    count === 1 ? ['a transaction', 'it'] : [`${count} transactions`, 'them'];
+  const [what, them] = of(deleted);
+  const [moved, those] = of(otherCurrency);
+  return [
+    ...(deleted > 0
+      ? [
+          `Your bank posted ${what} that you had deleted while pending. Say above whether to add ${them}.`,
+        ]
+      : []),
+    ...(otherCurrency > 0
+      ? [
+          `Your bank posted or corrected ${moved} that you had moved to an account in another currency. Nothing was changed there. Say above whether to add ${those}.`,
+        ]
+      : []),
+  ];
 }
 
 function countImported(
@@ -423,6 +446,8 @@ function postBlocked(db: Db, reviewed: ReviewedRow[], source: string): string[] 
     const existing = verdict?.existing;
     if (!existing?.pending || row.pending) return [];
     const isBlocked = proposal === 'match' && action === 'skip';
+    // Of one in another currency not even a deleted one changes.
+    if (verdict?.inOtherCurrency) return [];
     const isOwn = existing.externalIds.includes(`${row.accountId}|${row.externalId}`);
     return isBlocked || (existing.deleted && isOwn) ? [{ row, id: existing.id }] : [];
   });

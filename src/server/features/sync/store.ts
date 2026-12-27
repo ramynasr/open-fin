@@ -65,6 +65,8 @@ export interface WaitingAccount {
    * are only here beside rows that are new.
    */
   stillThere?: SyncRow[];
+  /** The ids of rows that the owner adds beside the transaction they were taken for; see posted.ts. */
+  asAnother?: string[];
   /** Only for a complete answer with rows. See `Seen` in vanished.ts. */
   seen?: { reach: string; present: string[] };
 }
@@ -117,7 +119,10 @@ type ConnectionState = {
   importedBothWays: Record<string, string[]>;
   /** For each link, the undone imports whose rows a sync was already told to bring again. */
   broughtBack: Record<string, string[]>;
-  /** What posted for pending transactions that the owner had deleted, until they decide. */
+  /**
+   * What posted for pending transactions that the owner had deleted, and what the bank sent for ones that
+   * are in an account of another currency by now, until they decide.
+   */
   posted: Posted;
 };
 

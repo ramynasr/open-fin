@@ -23,6 +23,8 @@ export interface Incoming {
 export interface Stored {
   id: string;
   accountId: string;
+  /** That of the account it is in now. */
+  currency?: string;
   date: string;
   amount: number;
   payeeName: string | null;
@@ -58,6 +60,8 @@ export interface Known {
   idsUnstable: boolean;
   /** Accounts that can have the rows of a bank with the other sign, from before the owner changed it. */
   eitherSign?: string[];
+  /** The currency of each account that the rows are for. */
+  currencies?: Map<string, string>;
 }
 
 export interface Verdict {
@@ -68,6 +72,8 @@ export interface Verdict {
   tombstone?: Tombstone;
   /** The bank used the id of a deleted transaction again, for something else. */
   isOther?: true;
+  /** The transaction is in an account of another currency by now, so nothing of the row is for it. */
+  inOtherCurrency?: true;
 }
 
 /** What makes two rows the same when there is no id: account, day, amount and text. */
@@ -103,13 +109,14 @@ const wordsOf = (...texts: (string | null)[]) =>
   );
 
 /** Whether both texts say something, and not the same. */
-function saysOther(row: Incoming, { payeeName, text }: Stored) {
+function saysOther(row: Pick<Incoming, 'text'>, { payeeName, text }: Stored) {
   const [own, other] = [row.text, text ?? payeeName].map((value) => foldText(value ?? '').trim());
   if (!own || !other || own === other) return false;
   return !sharesWords(wordsOf(row.text), wordsOf(payeeName, text));
 }
 
-const isElsewhere = (row: Incoming, item: Stored) =>
+/** Whether the day or the text says that a row is something else. */
+export const isElsewhere = (row: Pick<Incoming, 'date' | 'text'>, item: Stored) =>
   daysBetween(item.date, row.date) > matchDays || saysOther(row, item);
 
 const hasPrint = (row: Incoming, { fingerprints }: Pick<Stored, 'fingerprints'>) =>
@@ -177,14 +184,22 @@ export function compareRows(rows: Incoming[], known: Known): Verdict[] {
     (a, b) => order(a.fingerprints[0] ?? '', b.fingerprints[0] ?? '') || order(a.id, b.id),
   );
 
+  /** The owner moved it since, and an amount of the row's currency says nothing about it there. */
+  const isInOtherCurrency = ({ accountId }: Incoming, { currency }: Stored) => {
+    const own = known.currencies?.get(accountId);
+    return own !== undefined && currency !== undefined && currency !== own;
+  };
+
   const settle = (row: Incoming, existing: Stored) => {
     claimed.add(existing);
+    const inOtherCurrency = isInOtherCurrency(row, existing);
     const notes: RowNote[] = distrusted.has(row) ? ['id_repeated'] : [];
     const isPosting = existing.pending && !row.pending;
     let proposal: Verdict['proposal'] = 'duplicate';
     if (existing.deleted) proposal = 'deleted';
     else if (isPosting || existing.byHand || !isKnown(row, existing)) proposal = 'match';
-    if (proposal === 'match' && existing.amount !== row.amount) {
+    if (proposal === 'match' && inOtherCurrency) notes.unshift('other_currency');
+    else if (proposal === 'match' && existing.amount !== row.amount) {
       const reason = existing.hasParts
         ? 'split'
         : existing.isLinked
@@ -193,8 +208,15 @@ export function compareRows(rows: Incoming[], known: Known): Verdict[] {
       notes.unshift(reason);
     }
     const isOther = existing.deleted && isOtherPurchase(row, existing);
-    if (isOther || (proposal === 'duplicate' && isReused(row, existing))) notes.push('id_reused');
-    verdicts.set(row, { proposal, existing, notes, ...(isOther && { isOther }) });
+    if (isOther || (proposal === 'duplicate' && isReused(row, existing))) {
+      const isCorrected = !isOther && inOtherCurrency && existing.amount !== row.amount;
+      notes.push(isCorrected ? 'other_currency' : 'id_reused');
+    }
+    verdicts.set(row, {
+      ...{ proposal, existing, notes },
+      ...(isOther && { isOther }),
+      ...(inOtherCurrency && { inOtherCurrency }),
+    });
   };
   /**
    * Whether only the id says that they are the same, while the day, the text or the amount says
@@ -203,8 +225,16 @@ export function compareRows(rows: Incoming[], known: Known): Verdict[] {
   const isReused = (row: Incoming, existing: Stored) =>
     !hasPrint(row, existing) &&
     (isElsewhere(row, existing) || (row.amount !== existing.amount && !row.pending));
+  /** Whether the owner added the row beside one that is in another currency, whose id and content it has. */
+  const isAddedBeside = (row: Incoming, existing: Stored) =>
+    isInOtherCurrency(row, existing) &&
+    stored.some(
+      (item) =>
+        item.externalIds.length === 0 && !isInOtherCurrency(row, item) && hasPrint(row, item),
+    );
   const isNotThis = (row: Incoming, existing: Stored) =>
-    existing.deleted ? isOtherPurchase(row, existing) : isReused(row, existing);
+    isAddedBeside(row, existing) ||
+    (existing.deleted ? isOtherPurchase(row, existing) : isReused(row, existing));
   const isKnown = (row: Incoming, existing: Stored) =>
     (!known.idsUnstable &&
       row.externalId !== null &&
@@ -246,8 +276,12 @@ export function compareRows(rows: Incoming[], known: Known): Verdict[] {
       const existing = byId.get(id);
       const isTurned = (row: Incoming, item: Stored) =>
         item.amount === -row.amount && !!known.eitherSign?.includes(row.accountId);
+      // Two amounts in different currencies say nothing about each other.
       const isOther = (row: Incoming, item: Stored) =>
-        item.amount !== row.amount && !isTurned(row, item) && isElsewhere(row, item);
+        item.amount !== row.amount &&
+        !isTurned(row, item) &&
+        isElsewhere(row, item) &&
+        (item.deleted || !isInOtherCurrency(row, item));
       if (!row) continue;
       // Several removed rows can have had the id. The one with the same content is this one.
       const gone = (buried.get(id) ?? []).map(({ item }) => item);
@@ -279,6 +313,12 @@ export function compareRows(rows: Incoming[], known: Known): Verdict[] {
     ),
   ].sort((a, b) => occurrenceOf(a.print) - occurrenceOf(b.print));
   const byKey = Map.groupBy(prints, ({ print }) => keyOf(print));
+  // One that is still in an account of the row's currency comes first. A key is of one account only.
+  for (const [key, [row]] of Map.groupBy(open(), ({ key }) => key)) {
+    const isLast = ({ item }: (typeof prints)[number]) =>
+      Number(!!row && !!item && isInOtherCurrency(row, item));
+    byKey.get(key)?.sort((a, b) => isLast(a) - isLast(b));
+  }
   for (const row of open()) {
     const same = byKey.get(row.key) ?? [];
     // Two prints of one transaction count once.

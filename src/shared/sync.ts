@@ -148,6 +148,11 @@ export interface SyncLink {
   undoneImports: UndoneImport[];
   /** What posted after the owner had deleted it as pending. It is in no figure until they decide. */
   posted: PostedRow[];
+  /**
+   * What the bank posted or corrected for a transaction that is in an account of another currency by
+   * now. That one is left alone, and the row is in no figure until the owner decides.
+   */
+  otherCurrency: PostedRow[];
   lastSyncedAt: string | null;
 }
 
@@ -175,10 +180,13 @@ export const vanishedUpdate = z.object({
 });
 export type VanishedUpdate = z.infer<typeof vanishedUpdate>;
 
-/** `id` is that of the deleted transaction. All else is what the bank posted. */
+/** `id` is that of the transaction here. All else is what the bank sent. */
 export type PostedRow = VanishedRow;
 
-/** `POST /api/sync/links/:id/posted`: whether one comes back, or stays deleted. */
+/**
+ * `POST /api/sync/links/:id/posted`: whether one comes back, or stays deleted. For one of
+ * `otherCurrency`: whether the row is added as another transaction, or left out.
+ */
 export const postedUpdate = z.object({ transactionId: idSchema, action: z.enum(['add', 'leave']) });
 export type PostedUpdate = z.infer<typeof postedUpdate>;
 
