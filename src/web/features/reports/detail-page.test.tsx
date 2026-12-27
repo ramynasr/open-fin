@@ -195,6 +195,24 @@ describe('a category', () => {
     expect(screen.getByText(/That list shows splits whole/)).toBeTruthy();
   });
 
+  it('leaves no comma after the date of a line whose category has no known name', async () => {
+    serve([
+      line('2026-04-10', -10000, [food, groceries]),
+      line('2026-04-11', -9000, [food, testId(19)]),
+      line('2026-04-12', -8000, []),
+    ]);
+    open(`/reports/payee/${bakery}?date=last-1-month`);
+    const largest = await screen.findByRole('list', { name: 'Largest lines, CAD' });
+    const details = within(largest)
+      .getAllByRole('listitem')
+      .map((item) => item.querySelector('.text-xs')?.textContent);
+    expect(details).toEqual([
+      'Apr 10, 2026, Groceries',
+      'Apr 11, 2026',
+      'Apr 12, 2026, Uncategorised',
+    ]);
+  });
+
   it('covers twelve full months and the one in progress without dates', async () => {
     const asked = serve(base);
     openFood('');
