@@ -78,9 +78,28 @@ const filters: Record<string, Asked> = {
   'in the reports, of an account': { inReports: true, accountIds: ['everyday'] },
 };
 
-/** Says how many rows there are and what is in them, in this order. */
-const tell = (rows: unknown[]) =>
-  `${rows.length} rows, ${createHash('sha256').update(JSON.stringify(rows)).digest('hex').slice(0, 16)}`;
+const names = (...lines: string[]) => lines.flatMap((line) => line.split(' '));
+/*
+ * The fields that the recorded answers are made of, in the order they had. One that is added to a row
+ * later is not among them, so that it leaves the answers as they are.
+ */
+const lineFields = names(
+  'id parentId accountId currency date amount payeeId payeeName categoryId tagIds notes',
+  'originalDescription status reviewed flag recurringOccurrenceId planSection inPlan inReports',
+  'transactionId rootCategoryId categoryPath kind countsAs',
+);
+const matchedFields = names('id matchedAmount matchedIn matchedOut matchedPartIds');
+/** With those of the parts and of the other side of a transfer, as the list is for every level. */
+const rowFields = names(
+  'id transactionId partId amount categoryId notes tagIds excludeFromPlan excludeFromReports',
+  'derivedExclusions transfer accountId mirrorsAmount currency date payeeId payeeName',
+  'originalDescription status reviewed flag recurringOccurrenceId files parts matchedAmount',
+  'matchedPartIds balance',
+);
+
+/** Says how many rows there are and what is in these fields of them, in this order. */
+const tell = (rows: unknown[], fields: string[]) =>
+  `${rows.length} rows, ${createHash('sha256').update(JSON.stringify(rows, fields)).digest('hex').slice(0, 16)}`;
 
 /** The subquery promises no order, neither of its rows nor of the parts in one. */
 function readMatched(filter: LedgerFilter) {
@@ -118,14 +137,22 @@ const listed = ({ from, to, ...filter }: Asked): Listed => ({
   }),
 });
 
-it('gives the same lines, transactions, pages and totals as before', async () => {
+/** It asks for hundreds of answers, which takes a slow machine most of the usual limit. */
+const patience = 120_000;
+
+it('gives the same lines, transactions, pages and totals as before', {
+  timeout: patience,
+}, async () => {
   const answers: string[] = [];
   const note = (what: string, answer: string) => answers.push(`${what}: ${answer}`);
 
   for (const [name, filter] of Object.entries(filters)) {
     for (const scope of ['all', 'reports', 'plan'] as const) {
-      note(`${name} | lines, ${scope}`, tell(ledgerLines(db, { ...filter, scope })));
-      note(`${name} | transactions, ${scope}`, tell(readMatched({ ...filter, scope })));
+      note(`${name} | lines, ${scope}`, tell(ledgerLines(db, { ...filter, scope }), lineFields));
+      note(
+        `${name} | transactions, ${scope}`,
+        tell(readMatched({ ...filter, scope }), matchedFields),
+      );
     }
     for (const view of [undefined, 'review'] as const) {
       const shown = { ...listed(filter), view };
@@ -134,13 +161,13 @@ it('gives the same lines, transactions, pages and totals as before', async () =>
       note(`${name} | totals, ${view ?? 'all'}`, `${count}, ${partly} partly, ${sums.join(', ')}`);
       for (const order of sortOrders) {
         const pages = readPages(shown, { sort: 'date', order, limit: 500 });
-        note(`${name} | pages by date ${order}, ${view ?? 'all'}`, tell(pages));
+        note(`${name} | pages by date ${order}, ${view ?? 'all'}`, tell(pages, rowFields));
       }
     }
     for (const sort of sortKeys) {
       for (const order of sortOrders) {
         const pages = readPages(listed(filter), { sort, order, limit: 7 }, 6);
-        note(`${name} | first pages by ${sort} ${order}`, tell(pages));
+        note(`${name} | first pages by ${sort} ${order}`, tell(pages, rowFields));
       }
     }
   }
@@ -153,10 +180,10 @@ it('gives the same lines, transactions, pages and totals as before', async () =>
     .filter((id) => id !== undefined);
   for (const transactionIds of [some, some.slice(0, 1), []]) {
     const filter = { scope: 'all', transactionIds } as const;
-    note(`${transactionIds.length} ids | lines`, tell(ledgerLines(db, filter)));
-    note(`${transactionIds.length} ids | transactions`, tell(readMatched(filter)));
+    note(`${transactionIds.length} ids | lines`, tell(ledgerLines(db, filter), lineFields));
+    note(`${transactionIds.length} ids | transactions`, tell(readMatched(filter), matchedFields));
   }
-  note('recent', tell([recentTransactions(db).items]));
+  note('recent', tell([recentTransactions(db).items], rowFields));
 
   await expect(`${answers.join('\n')}\n`).toMatchFileSnapshot('./ledger-answers.txt');
 });
