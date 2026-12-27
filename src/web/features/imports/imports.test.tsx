@@ -109,7 +109,7 @@ const row = (line: number, payeeName: string, rest: Partial<ImportRow> = {}): Im
 });
 const existing = {
   ...{ id: testId(80), date: '2026-03-04', amount: -400, payeeName: 'Bistro' },
-  ...{ pending: true, byHand: false },
+  ...{ pending: true, byHand: false, inOtherCurrency: false },
 };
 const rows = [
   row(2, 'Tiny Kettle'),
@@ -439,6 +439,16 @@ describe('a waiting import', () => {
       isRows(request) ? { items, nextCursor: null, plan: preview.plan } : undefined,
     );
     expect(await screen.findByText(/to an account in another currency, so it stays/)).toBeTruthy();
+  });
+
+  it('does not offer to bring back a deleted one that is in another currency', async () => {
+    const moved = { ...existing, inOtherCurrency: true };
+    const items = [row(4, 'Cafe', { proposal: 'deleted', action: 'add', existing: moved })];
+    open(preview, (request) =>
+      isRows(request) ? { items, nextCursor: null, plan: preview.plan } : undefined,
+    );
+    const choice = await screen.findByRole('combobox', { name: /^What to do with Cafe/ });
+    expect(choice.textContent).toContain('Add as another');
   });
 
   it('compares the balance of the file with the records, when there are any', async () => {

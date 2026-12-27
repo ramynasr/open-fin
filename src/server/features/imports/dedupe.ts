@@ -109,13 +109,14 @@ const wordsOf = (...texts: (string | null)[]) =>
   );
 
 /** Whether both texts say something, and not the same. */
-function saysOther(row: Incoming, { payeeName, text }: Stored) {
+function saysOther(row: Pick<Incoming, 'text'>, { payeeName, text }: Stored) {
   const [own, other] = [row.text, text ?? payeeName].map((value) => foldText(value ?? '').trim());
   if (!own || !other || own === other) return false;
   return !sharesWords(wordsOf(row.text), wordsOf(payeeName, text));
 }
 
-const isElsewhere = (row: Incoming, item: Stored) =>
+/** Whether the day or the text says that a row is something else. */
+export const isElsewhere = (row: Pick<Incoming, 'date' | 'text'>, item: Stored) =>
   daysBetween(item.date, row.date) > matchDays || saysOther(row, item);
 
 const hasPrint = (row: Incoming, { fingerprints }: Pick<Stored, 'fingerprints'>) =>
@@ -232,9 +233,8 @@ export function compareRows(rows: Incoming[], known: Known): Verdict[] {
         item.externalIds.length === 0 && !isInOtherCurrency(row, item) && hasPrint(row, item),
     );
   const isNotThis = (row: Incoming, existing: Stored) =>
-    existing.deleted
-      ? isOtherPurchase(row, existing)
-      : isReused(row, existing) || isAddedBeside(row, existing);
+    isAddedBeside(row, existing) ||
+    (existing.deleted ? isOtherPurchase(row, existing) : isReused(row, existing));
   const isKnown = (row: Incoming, existing: Stored) =>
     (!known.idsUnstable &&
       row.externalId !== null &&
@@ -276,8 +276,12 @@ export function compareRows(rows: Incoming[], known: Known): Verdict[] {
       const existing = byId.get(id);
       const isTurned = (row: Incoming, item: Stored) =>
         item.amount === -row.amount && !!known.eitherSign?.includes(row.accountId);
+      // Two amounts in different currencies say nothing about each other.
       const isOther = (row: Incoming, item: Stored) =>
-        item.amount !== row.amount && !isTurned(row, item) && isElsewhere(row, item);
+        item.amount !== row.amount &&
+        !isTurned(row, item) &&
+        isElsewhere(row, item) &&
+        (item.deleted || !isInOtherCurrency(row, item));
       if (!row) continue;
       // Several removed rows can have had the id. The one with the same content is this one.
       const gone = (buried.get(id) ?? []).map(({ item }) => item);

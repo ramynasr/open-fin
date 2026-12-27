@@ -28,11 +28,12 @@ export const removedRow = sql<string>`coalesce(${importTombstones.rowId}, ${impo
 
 const parseList = (text: string): string[] => JSON.parse(text);
 
-/** Everything the rows could be the same as: by id, by content, and around their days. */
+/** Everything the rows could be the same as: by id, by content, and around their days, and the given transactions. */
 export function loadKnown(
   db: Db,
   rows: Incoming[],
   idSource: string,
+  transactionIds: string[] = [],
 ): { stored: Stored[]; tombstones: Tombstone[]; currencies: Map<string, string> } {
   if (rows.length === 0) return { stored: [], tombstones: [], currencies: new Map() };
   const accountIds = [...new Set(rows.map((row) => row.accountId))];
@@ -105,6 +106,7 @@ export function loadKnown(
           hasKey(fingerprint),
           isOwn ? inIds(id, externalIds) : undefined,
           sql`${id} in ${isFound}`,
+          transactionIds.length > 0 ? inIds(id, transactionIds) : undefined,
         ),
       ),
     )

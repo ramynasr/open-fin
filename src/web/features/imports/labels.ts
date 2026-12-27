@@ -29,13 +29,17 @@ export const proposalLabels: Record<Proposal, string> = {
 
 export const actionLabel = (
   action: ImportAction,
-  { proposal, rowNotes }: Pick<ImportRow, 'proposal' | 'rowNotes'>,
+  {
+    proposal,
+    rowNotes,
+    existing,
+  }: Pick<ImportRow, 'proposal' | 'rowNotes'> & Partial<Pick<ImportRow, 'existing'>>,
 ) =>
   action === 'match'
     ? 'Match'
     : action === 'skip'
       ? 'Leave out'
-      : proposal === 'deleted' && !rowNotes.includes('id_reused')
+      : proposal === 'deleted' && !rowNotes.includes('id_reused') && !existing?.inOtherCurrency
         ? 'Bring back'
         : proposal === 'new'
           ? 'Add'

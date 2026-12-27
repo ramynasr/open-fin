@@ -228,6 +228,8 @@ export interface ImportRow {
     payeeName: string | null;
     pending: boolean;
     byHand: boolean;
+    /** It is in an account of another currency than the row is for. */
+    inOtherCurrency: boolean;
   } | null;
 }
 

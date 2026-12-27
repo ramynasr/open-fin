@@ -170,10 +170,47 @@ describe('a row for a transaction that is in another account by now', () => {
   it('says so of a correction too', async () => {
     const id = pendingIn('USD');
     updateTransactions(db, [id], { status: 'cleared' }, 'manual');
-    const { id: batchId } = await upload(file('2026-03-03', '-60.00'));
+    const { id: batchId, reusedIds } = await upload(file('2026-03-03', '-60.00'));
+    expect(reusedIds).toBe(1);
     expect(await rowsOf(batchId)).toMatchObject([
       { proposal: 'duplicate', rowNotes: ['other_currency'], action: 'skip', existing: { id } },
     ]);
+  });
+
+  it('asks also when the owner gave the amount there and the text is another one', async () => {
+    const id = pendingIn('USD');
+    updateTransactions(db, [id], { amount: -3600 }, 'manual');
+    const { id: batchId } = await upload(file('2026-03-14', '-60.00').replace('CAFE', 'PIER 9'));
+    expect(await rowsOf(batchId)).toMatchObject([
+      { proposal: 'match', rowNotes: ['other_currency'], action: 'skip', existing: { id } },
+    ]);
+  });
+
+  it.each(['CAD', 'USD'] as const)('of one deleted in %s adds or restores it', async (currency) => {
+    const { id: batchId } = await importFile(file('2026-03-03', '-50.00'));
+    const [{ id } = expect.fail()] = all();
+    expect(batchId).toBeTruthy();
+    const { id: to } = addAccount(db, { name: 'Moved to', currency });
+    updateTransactions(db, [id], { accountId: to }, 'manual');
+    updateTransactions(db, [id], { deletedAt: '2026-03-20T00:00:00.000Z' }, 'manual');
+    const before = read(id);
+    const again = await upload(file('2026-03-03', '-50.00'));
+    expect(again.notedRows).toBe(0);
+    expect(await rowsOf(again.id)).toMatchObject([
+      { proposal: 'deleted', action: 'skip', existing: { inOtherCurrency: currency === 'USD' } },
+    ]);
+    await decide(again.id, { action: 'add', rows: { lines: [1] } });
+    const { counts } = await commit(again.id);
+    if (currency === 'CAD') {
+      expect(counts).toMatchObject({ added: 0, restored: 1 });
+      expect(read(id)).toMatchObject({ accountId: to, deletedAt: null });
+      return;
+    }
+    expect(counts).toMatchObject({ added: 1, restored: 0 });
+    expect(read(id)).toEqual(before);
+    expect(all().filter((row) => row.id !== id)).toMatchObject([{ accountId, amount: -5000 }]);
+    const next = await importFile(file('2026-03-03', '-50.00'));
+    expect(next.counts).toMatchObject({ added: 0, duplicate: 1 });
   });
 
   it('posts one in the same currency as before', async () => {

@@ -110,6 +110,13 @@ export interface PreviewState {
   idSource: string;
   /** See `Known`. Only for a sync. */
   eitherSign?: string[];
+  /** Only for a sync: the ids of rows that the owner adds, whatever they look the same as. */
+  asAnother?: string[];
+  /**
+   * Only for a sync: the transactions that the owner is asked about already, each with the id of the row
+   * that it is about. No other row is taken for one of them for what it holds.
+   */
+  asked?: { transactionId: string; externalId: string }[];
   mapping: ImportMapping | null;
   mappingFrom: 'detected' | 'profile' | 'owner';
   profileName: string | null;
@@ -453,13 +460,28 @@ export function review(db: Db, state: PreviewState): ReviewedRow[] {
       return [accountId, { from: days[0] ?? '', to: days.at(-1) ?? '' }];
     }),
   );
-  const known = loadKnown(db, incoming, state.idSource);
+  const isAnother = ({ externalId }: Incoming) =>
+    externalId !== null && !!state.asAnother?.includes(externalId);
+  const compared = incoming.filter((row) => !isAnother(row));
+  const askedFor = new Map(
+    (state.asked ?? []).map(({ transactionId, externalId }) => [transactionId, externalId]),
+  );
+  const known = loadKnown(db, compared, state.idSource, [...askedFor.keys()]);
+  const stored = known.stored.map((item) => {
+    const rowId = askedFor.get(item.id);
+    if (rowId === undefined) return item;
+    const own = compared.filter(({ externalId }) => externalId === rowId);
+    const ids = own.map(({ accountId }) => `${accountId}|${rowId}`);
+    return { ...item, fingerprints: [], externalIds: [...item.externalIds, ...ids] };
+  });
   const compare = isOwn ? compareOwn : compareRows;
-  const verdicts = compare(incoming, {
-    ...{ ...known, periods, idsUnstable },
+  const verdicts = compare(compared, {
+    ...{ ...known, stored, periods, idsUnstable },
     eitherSign: state.eitherSign ?? [],
   });
-  const byLine = new Map(incoming.map((row, index) => [row.line, verdicts[index]]));
+  const another: Verdict = { proposal: 'new', existing: null, notes: [] };
+  const byLine = new Map(incoming.map((row): [number, Verdict | undefined] => [row.line, another]));
+  for (const [index, { line }] of compared.entries()) byLine.set(line, verdicts[index]);
   const decisions = new Map(state.decisions.map((decision) => [decision.line, decision]));
   return state.rows.map((row) => {
     const verdict = byLine.get(row.line) ?? null;
@@ -524,9 +546,15 @@ export function countRows(rows: ReviewedRow[]): ImportCounts {
   return counts;
 }
 
-/** A row that is only marked as deleted comes back as it was, unless this is another one. */
+/**
+ * A row that is only marked as deleted comes back as it was, unless this is another one, or it is in an
+ * account of another currency and so would not come back where the row is for.
+ */
 export const isRestored = (proposal: Proposal, verdict: Verdict | null) =>
-  proposal === 'deleted' && verdict?.existing != null && !verdict.isOther;
+  proposal === 'deleted' &&
+  verdict?.existing != null &&
+  !verdict.isOther &&
+  !verdict.inOtherCurrency;
 
 /** What the whole preview says besides its rows. */
 export function summarise(db: Db, state: PreviewState, rows: ReviewedRow[]) {
@@ -558,7 +586,10 @@ export function summarise(db: Db, state: PreviewState, rows: ReviewedRow[]) {
     balances: readBalances(db, state),
     balancesLeftOut: state.balancesLeftOut ?? [],
     reusedIds: rows.filter(
-      ({ action, verdict }) => action === 'skip' && verdict?.notes.includes('id_reused'),
+      ({ action, proposal, verdict }) =>
+        action === 'skip' &&
+        (verdict?.notes.includes('id_reused') ||
+          (proposal === 'duplicate' && verdict?.notes.includes('other_currency'))),
     ).length,
     splitParts: rows.filter(
       ({ action, verdict }) => action === 'add' && verdict?.notes.includes('split_part'),
@@ -661,6 +692,7 @@ export function viewRow(
           payeeName: existing.payeeName,
           pending: existing.pending,
           byHand: existing.byHand,
+          inOtherCurrency: !!verdict?.inOtherCurrency,
         }
       : null,
   };
