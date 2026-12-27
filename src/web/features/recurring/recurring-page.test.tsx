@@ -206,7 +206,7 @@ describe('one date', () => {
     const transaction = {
       ...{ id: testId(301), date: '2026-03-06', amount: -120_000, accountId: testId(1) },
     };
-    const linked = { lines: [], isRejected: false };
+    const linked = { transferId: testId(900), lines: [], isRejected: false };
     const undo = { addedIds: [testId(302)], linked };
     const { changes } = open('/recurring', {}, ({ path }) =>
       path.endsWith('/pay') ? { ...late, status: 'paid', transaction, undo } : null,

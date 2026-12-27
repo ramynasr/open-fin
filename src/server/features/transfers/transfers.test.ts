@@ -296,7 +296,28 @@ describe('taking back a link', () => {
     expect([out, into].map(withoutTime)).toEqual(before);
     expect(pairs()).toEqual([]);
     expect(await suggested()).toEqual([[out, into]]);
-    await call('POST', 'transfers/undo', undo, 404);
+    await call('POST', 'transfers/undo', undo, 409);
+  });
+
+  it('leaves a newer link of the same two alone', async () => {
+    const [out, into] = [add(everyday, -500, { categoryId: food }), add(savings, 500)];
+    const undo = await link(out, into);
+    await call('POST', 'transfers/undo', undo, 204);
+    const again = await link(out, into);
+    const before = [await read(out), await read(into)];
+    const { error } = await call<{ error: { code: string; message: string } }>(
+      'POST',
+      'transfers/undo',
+      undo,
+      409,
+    );
+    expect(error).toEqual({
+      code: 'link_gone',
+      message: 'That link is no longer there, so there is nothing to undo',
+    });
+    expect([await read(out), await read(into)]).toEqual(before);
+    await call('POST', 'transfers/undo', again, 204);
+    expect(pairs()).toEqual([]);
   });
 
   it('brings back a refusal, and leaves a category alone that was changed since', async () => {

@@ -310,9 +310,10 @@ added, and leaves their categories as they are. Never insert into `transfers` di
   from then on, like moving the transaction there by hand does.
 - `transfer_rejections` holds the pairs that the owner turned down or unlinked, in the order they
   had then. `undoLink` takes a link back without that, and is only for Undo. It brings the categories
-  back too, unless one was changed since. `linkWithUndo` links and returns what `undoLink` needs: the
-  category each line had, and the one that linking gave it, which cannot be worked out later because
-  the amounts may have turned round.
+  back too, unless one was changed since. `linkWithUndo` links and returns what `undoLink` needs: the id
+  of the link, the category each line had, and the one that linking gave it, which cannot be worked out
+  later because the amounts may have turned round. Once that link is gone it answers 409 `link_gone`, also
+  when the two are linked anew.
 - `suggestTransfers` offers opposite amounts in one currency, on two accounts and at most five days
   apart, that are not linked and have no other category set by hand. Each line is in one suggestion
   at most: that of the closest date, whichever side came first, and then of the older line, which is
