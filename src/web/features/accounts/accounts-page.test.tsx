@@ -115,6 +115,22 @@ it('asks for closed and hidden accounts only when told to', async () => {
   );
 });
 
+it('takes the accounts out of use until the closed and hidden ones are here too', async () => {
+  let answer: (all: AccountList) => void = () => {};
+  open(({ path }) =>
+    path.includes('include=hidden')
+      ? new Promise((resolve) => (answer = resolve as typeof answer))
+      : list,
+  );
+  const toggle = await screen.findByRole('switch', { name: 'Show closed and hidden (1)' });
+  fireEvent.click(toggle);
+  const everyday = await row('Everyday');
+  await waitFor(() => expect(everyday.closest('[inert]')?.className).toContain('opacity-60'));
+  expect(toggle.closest('[inert]')).toBeNull();
+  answer(list);
+  await waitFor(() => expect(everyday.closest('[inert]')).toBeNull());
+});
+
 it('moves an account with the arrow keys, inside its group only', async () => {
   let saved: SentRequest | undefined;
   open((request) => {

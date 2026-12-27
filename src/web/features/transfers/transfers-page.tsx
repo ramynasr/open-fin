@@ -6,9 +6,10 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react
 import { formatMoney } from '@/shared/money';
 import type { AccountRef } from '@/shared/reference';
 import type { TransferSide, TransferSuggestion } from '@/shared/transfers';
+import { FailedRefresh, FirstLoad } from '@/web/components/figures';
 import { Money, useAmountsHidden } from '@/web/components/money';
 import { PageShell } from '@/web/components/page-shell';
-import { EmptyState, ErrorState, LoadingState } from '@/web/components/states';
+import { EmptyState } from '@/web/components/states';
 import { Badge } from '@/web/components/ui/badge';
 import { Button, buttonVariants } from '@/web/components/ui/button';
 import { formatDate } from '@/web/lib/date-text';
@@ -139,13 +140,12 @@ export function TransfersPage() {
         </Link>
       }
     >
-      {suggestions.isPending ? (
-        <LoadingState label="Loading suggestions" />
-      ) : suggestions.isError ? (
-        <ErrorState
+      <FailedRefresh of={[suggestions]} />
+      {!suggestions.data ? (
+        <FirstLoad
+          of={[suggestions]}
           title="The suggestions could not load"
-          description={suggestions.error.message}
-          onRetry={() => void suggestions.refetch()}
+          label="Loading suggestions"
         />
       ) : items.length === 0 ? (
         <div ref={emptyRef} tabIndex={-1} className={focusStyle}>

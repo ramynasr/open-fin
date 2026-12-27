@@ -10,9 +10,10 @@ import {
   summaryPeriod,
   summaryUnits,
 } from '@/shared/summary';
+import { Figures } from '@/web/components/figures';
 import { PageShell } from '@/web/components/page-shell';
 import { SegmentedControl } from '@/web/components/segmented-control';
-import { EmptyState, ErrorState, LoadingState } from '@/web/components/states';
+import { EmptyState } from '@/web/components/states';
 import { Button, buttonVariants } from '@/web/components/ui/button';
 import { PeriodSwitcher } from '@/web/features/spending/period-switcher';
 import { PeriodToCome } from '@/web/features/spending/period-to-come';
@@ -49,14 +50,11 @@ export function SummaryPage() {
   const answered = summary.isPlaceholderData ? undefined : summary.data?.period;
   const period = answered ?? summaryPeriod(query, on);
   const reference = useReference();
+  const names = reference.data;
   // Both, so that nothing moves when the names arrive.
-  const data = reference.data && summary.data;
+  const data = names && summary.data;
   const { title, description } = texts[unit];
 
-  function retry() {
-    if (summary.isError) void summary.refetch();
-    if (reference.isError) void reference.refetch();
-  }
   function switchTo(next: SummaryUnit) {
     // The last month that this year reaches has often only just begun.
     const isThisYear = next === 'month' && period === periodOf(on, 'year');
@@ -96,30 +94,30 @@ export function SummaryPage() {
         </Setting>
       </section>
       <PeriodToCome asked={query.period} shown={answered} />
-      {data ? (
-        <div
-          // What is still shown belongs to the period from before.
-          inert={summary.isPlaceholderData}
-          aria-busy={summary.isPlaceholderData}
-          className={cn('space-y-10', summary.isPlaceholderData && 'opacity-60')}
-        >
-          {data.currencies.length > 0 && <ComparisonNote report={reportIn(data, 'net')} />}
-          {data.currencies.map((section) => (
-            <SummarySection
-              key={section.currency}
-              summary={data}
-              section={section}
-              reference={reference.data}
-              onDrill={(drill, isOther) => set(openFigure(drill, isOther))}
-            />
-          ))}
-          {data.currencies.length === 0 && <Nothing summary={data} onGoTo={goTo} />}
-        </div>
-      ) : summary.isError || reference.isError ? (
-        <ErrorState title="The summary could not load" onRetry={retry} />
-      ) : (
-        <LoadingState label="Loading the summary" />
-      )}
+      <Figures
+        of={summary}
+        needs={[reference]}
+        data={data && { data, names }}
+        title="The summary could not load"
+        label="Loading the summary"
+        className="space-y-10"
+      >
+        {({ data, names }) => (
+          <>
+            {data.currencies.length > 0 && <ComparisonNote report={reportIn(data, 'net')} />}
+            {data.currencies.map((section) => (
+              <SummarySection
+                key={section.currency}
+                summary={data}
+                section={section}
+                reference={names}
+                onDrill={(drill, isOther) => set(openFigure(drill, isOther))}
+              />
+            ))}
+            {data.currencies.length === 0 && <Nothing summary={data} onGoTo={goTo} />}
+          </>
+        )}
+      </Figures>
       {data && !summary.isPlaceholderData && (
         <SummaryLines summary={data} open={open} onClose={() => set(nothingOpen)} />
       )}

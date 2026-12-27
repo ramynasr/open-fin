@@ -3,9 +3,10 @@ import { Link, useNavigate, useRouter } from '@tanstack/react-router';
 import { ArrowLeft, CalendarX, SearchX, TriangleAlert } from 'lucide-react';
 import { type ReactNode, useMemo, useRef } from 'react';
 import type { Occurrence, Series } from '@/shared/recurring';
+import { FailedRefresh, FirstLoad } from '@/web/components/figures';
 import { Money } from '@/web/components/money';
 import { PageShell } from '@/web/components/page-shell';
-import { EmptyState, ErrorState, LoadingState } from '@/web/components/states';
+import { EmptyState, ErrorState } from '@/web/components/states';
 import { Badge } from '@/web/components/ui/badge';
 import { Button, buttonVariants } from '@/web/components/ui/button';
 import { ApiError } from '@/web/lib/api';
@@ -78,9 +79,7 @@ export function SeriesPage({ seriesId }: { seriesId: string }) {
   if (!series) {
     return (
       <PageShell title="Recurring">
-        {list.isPending ? (
-          <LoadingState />
-        ) : list.data ? (
+        {list.data ? (
           <EmptyState
             icon={SearchX}
             title="No such series"
@@ -92,11 +91,7 @@ export function SeriesPage({ seriesId }: { seriesId: string }) {
             }
           />
         ) : (
-          <ErrorState
-            title="The series could not load"
-            description={list.error?.message}
-            onRetry={() => void list.refetch()}
-          />
+          <FirstLoad of={[list]} title="The series could not load" label="Loading" />
         )}
       </PageShell>
     );
@@ -118,6 +113,7 @@ export function SeriesPage({ seriesId }: { seriesId: string }) {
         </>
       }
     >
+      <FailedRefresh of={[list, occurrences]} />
       {series.problem && (
         <p
           role="alert"
@@ -149,7 +145,7 @@ export function SeriesPage({ seriesId }: { seriesId: string }) {
             !occurrences.data && (
               <ErrorState
                 title="Its dates could not load"
-                description={occurrences.error.message}
+                error={occurrences.error}
                 onRetry={() => void occurrences.refetch()}
               />
             )

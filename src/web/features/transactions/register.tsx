@@ -18,6 +18,7 @@ import {
   type TransactionRow,
 } from '@/shared/transactions';
 import { DataTable, type SortState } from '@/web/components/data-table';
+import { FailedRefresh } from '@/web/components/figures';
 import { type ExtraFilter, FilterBar } from '@/web/components/filter-bar';
 import { EmptyState, ErrorState } from '@/web/components/states';
 import { Button, buttonVariants } from '@/web/components/ui/button';
@@ -234,12 +235,8 @@ export function Register({
   };
 
   return (
-    <div
-      ref={box}
-      aria-busy={isPlaceholderData}
-      style={edges}
-      className={cn('space-y-3', isPlaceholderData && '**:[tbody]:opacity-60')}
-    >
+    <div ref={box} style={edges} className="space-y-3">
+      <FailedRefresh of={[list, totals]} />
       <PartOnPaper />
       {savedOnes && <PinnedFilters {...savedOnes} />}
       <DataTable<RegisterRow>
@@ -275,7 +272,7 @@ export function Register({
           !data && (
             <ErrorState
               title="The transactions could not load"
-              description={list.error.message}
+              error={list.error}
               onRetry={() => void list.refetch()}
             />
           )

@@ -372,22 +372,30 @@ it.each(['a press', 'a link'])(
   },
 );
 
+it('says how a transfer counts of which only one side is recorded', async () => {
+  serve('/calendar');
+  await rows();
+  expect(document.body.textContent).toContain(
+    'A transfer paid ahead with only one side recorded counts in one account until you enter the other.',
+  );
+});
+
+const oldFigures = 'These figures could not be refreshed, so they may be out of date.';
 it('says so when it cannot refresh, and keeps the figures and the focus', async () => {
   const { state } = serve('/calendar');
   const before = await rows();
-  expect(screen.queryByRole('alert')).toBeNull();
+  expect(screen.queryByText(oldFigures)).toBeNull();
   state.refusal = refusal(500, 'internal', 'Something went wrong on the server');
   comeBack();
-  const note = await screen.findByRole('alert');
-  expect(note.textContent).toMatch(/could not refresh, so what it shows may be out of date/);
+  await screen.findByText(oldFigures);
   expect(await rows()).toEqual(before);
   state.refusal = null;
   state.events = [];
-  const retry = within(note).getByRole('button', { name: 'Try again' });
+  const retry = screen.getByRole('button', { name: 'Try again' });
   retry.focus();
   fireEvent.click(retry);
-  await waitFor(() => expect(screen.queryByRole('alert')).toBeNull());
-  expect(document.activeElement?.textContent).toMatch(/^At the end of each day/);
+  await waitFor(() => expect(screen.queryByText(oldFigures)).toBeNull());
+  expect(document.activeElement, 'the button is gone').toBe(screen.getByRole('main'));
 });
 
 it('no longer counts what was overdue in an account that is gone', async () => {

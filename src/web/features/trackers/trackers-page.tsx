@@ -3,9 +3,10 @@ import { Link } from '@tanstack/react-router';
 import { Gauge, Plus } from 'lucide-react';
 import { type ReactNode, useRef, useState } from 'react';
 import type { Tracker } from '@/shared/trackers';
+import { FailedRefresh, FirstLoad } from '@/web/components/figures';
 import { Money } from '@/web/components/money';
 import { PageShell } from '@/web/components/page-shell';
-import { EmptyState, ErrorState, LoadingState } from '@/web/components/states';
+import { EmptyState } from '@/web/components/states';
 import { Button } from '@/web/components/ui/button';
 import { RowAction, RowMenu } from '@/web/features/records/parts';
 import { TrendBars } from '@/web/features/reports/trend-bars';
@@ -19,7 +20,8 @@ import { averageNote, itemNames, projectionNote, shortList } from './words';
 
 /** Every tracker with how this month goes. */
 export function TrackersPage() {
-  const { data, isError, refetch } = useQuery(trackersQuery(useToday()));
+  const list = useQuery(trackersQuery(useToday()));
+  const { data } = list;
   const addButton = useRef<HTMLButtonElement>(null);
   const { ask, dialogs } = useTrackerDialogs({ afterDelete: () => addButton.current });
   const [moved, setMoved] = useState<string | null>(null);
@@ -36,6 +38,7 @@ export function TrackersPage() {
       description="Follow what you spend on a few things, with a target for the month if you like."
       actions={add}
     >
+      <FailedRefresh of={[list]} />
       {data ? (
         trackers.length > 0 ? (
           <ul aria-label="Your trackers" className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
@@ -79,10 +82,8 @@ export function TrackersPage() {
             description="Choose a few categories, payees or tags, and see what you spend on them this month, where the month is heading, and what is usual."
           />
         )
-      ) : isError ? (
-        <ErrorState title="Your trackers could not load" onRetry={() => void refetch()} />
       ) : (
-        <LoadingState label="Loading your trackers" />
+        <FirstLoad of={[list]} title="Your trackers could not load" label="Loading your trackers" />
       )}
       {dialogs}
     </PageShell>

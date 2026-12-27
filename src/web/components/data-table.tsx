@@ -141,8 +141,8 @@ export interface DataTableProps<T extends object> {
   onEndReached?: () => void;
 
   /**
-   * The rows are still those of the query before, and nothing can be done with them. The headings stay
-   * in use, and so does what is in `toolbar`.
+   * The rows are still those of the query before. They are faded, and nothing can be done with them. The
+   * headings stay in use, and so does what is in `toolbar`.
    */
   stale?: boolean;
   /** The first load. Keep showing the old rows while they are only being refreshed. */
@@ -585,7 +585,7 @@ export function DataTable<T extends object>({
     ));
   if (replacement) {
     return (
-      <div className="space-y-3">
+      <div aria-busy={stale || undefined} className="space-y-3">
         {toolbarRow}
         {replacement}
       </div>
@@ -605,7 +605,7 @@ export function DataTable<T extends object>({
   const minWidth = visible.reduce((sum, { width = 140 }) => sum + width, 0);
 
   return (
-    <div className="space-y-3">
+    <div aria-busy={stale || undefined} className="space-y-3">
       {toolbarRow}
       <p id={`${gridId}help`} className="sr-only">
         {help.filter(Boolean).join(' ')}
@@ -693,7 +693,11 @@ export function DataTable<T extends object>({
               </tr>
             </thead>
             {/* New rows for each layout: only cards carry the index that measuring them needs. */}
-            <tbody key={asCards ? 'cards' : 'rows'} inert={stale}>
+            <tbody
+              key={asCards ? 'cards' : 'rows'}
+              inert={stale}
+              className={cn(stale && 'opacity-60')}
+            >
               <RowGap height={virtualItems[0]?.start ?? 0} />
               {virtualItems.map(({ index }) => {
                 const item = items[index];

@@ -13,10 +13,11 @@ import {
   spendingConfig,
   type Unsettled,
 } from '@/shared/spending';
+import { Figures } from '@/web/components/figures';
 import { Money } from '@/web/components/money';
 import { PageShell } from '@/web/components/page-shell';
 import { StatCard } from '@/web/components/stat-card';
-import { EmptyState, ErrorState, LoadingState } from '@/web/components/states';
+import { EmptyState } from '@/web/components/states';
 import { buttonVariants } from '@/web/components/ui/button';
 import { useOpenDetail, wholeGroup } from '@/web/features/reports/detail-search';
 import { LinesPanel, LinesTable } from '@/web/features/reports/lines-panel';
@@ -81,35 +82,34 @@ export function SpendingPage() {
         asked={search.period}
         shown={spending.isPlaceholderData ? undefined : data?.period}
       />
-      {shown ? (
-        <div
-          // What is still shown belongs to the settings from before.
-          inert={spending.isPlaceholderData}
-          aria-busy={spending.isPlaceholderData}
-          className={cn('space-y-10', spending.isPlaceholderData && 'opacity-60')}
-        >
-          {shown.current.currencies.map((section) => (
-            <CurrencySection
-              key={section.currency}
-              state={state}
-              spending={shown}
-              section={section}
-              show={show}
-            />
-          ))}
-          {shown.current.currencies.length === 0 && (
-            <EmptyState
-              icon={ShoppingBasket}
-              title="Nothing spent"
-              description="No spending matches this period and these filters, nor the eleven periods before. Try another period or fewer filters."
-            />
-          )}
-        </div>
-      ) : spending.isError ? (
-        <ErrorState title="Spending could not load" onRetry={() => void spending.refetch()} />
-      ) : (
-        <LoadingState label="Loading your spending" />
-      )}
+      <Figures
+        of={spending}
+        data={shown}
+        title="Spending could not load"
+        label="Loading your spending"
+        className="space-y-10"
+      >
+        {(shown) => (
+          <>
+            {shown.current.currencies.map((section) => (
+              <CurrencySection
+                key={section.currency}
+                state={state}
+                spending={shown}
+                section={section}
+                show={show}
+              />
+            ))}
+            {shown.current.currencies.length === 0 && (
+              <EmptyState
+                icon={ShoppingBasket}
+                title="Nothing spent"
+                description="No spending matches this period and these filters, nor the eleven periods before. Try another period or fewer filters."
+              />
+            )}
+          </>
+        )}
+      </Figures>
       <LinesPanel
         title={open ? titleOf(open.drill, data) : ''}
         config={open?.drill.part ? incomeConfig(query) : spendingConfig(query)}

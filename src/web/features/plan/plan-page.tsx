@@ -1,14 +1,14 @@
-import { useQuery } from '@tanstack/react-query';
+import { type UseQueryResult, useQuery } from '@tanstack/react-query';
 import { useSearch } from '@tanstack/react-router';
-import { cn } from 'cn';
 import { CalendarX, Plus, TriangleAlert } from 'lucide-react';
 import { type ReactNode, useMemo, useRef } from 'react';
 import type { MonthPlan, PlanAnswer } from '@/shared/plan-api';
+import { FailedRefresh, FirstLoad, Kept } from '@/web/components/figures';
 import { Money } from '@/web/components/money';
 import { MonthSwitcher } from '@/web/components/month-switcher';
 import { PageShell } from '@/web/components/page-shell';
 import { SegmentedControl } from '@/web/components/segmented-control';
-import { EmptyState, ErrorState, LoadingState } from '@/web/components/states';
+import { EmptyState } from '@/web/components/states';
 import { Button } from '@/web/components/ui/button';
 import { currencyNames } from '@/web/features/reports/report-search';
 import { ApiError } from '@/web/lib/api';
@@ -43,16 +43,11 @@ export function PlanPage() {
   const plan = useQuery(planQuery(useToday(), search.month));
   // Without the names of categories, everything would look uncategorised.
   const reference = useReference();
-  const { data, isPlaceholderData } = plan;
-  const error = plan.error ?? reference.error;
+  const { data, error } = plan;
   // A link can be older than the year that has a plan.
   const isOutOfReach = error instanceof ApiError && error.code === 'out_of_reach';
   if (data && !isOutOfReach && reference.data) {
-    return <Plan {...{ data, search, isPlaceholderData }} />;
-  }
-  function retry() {
-    if (plan.isError) void plan.refetch();
-    if (reference.isError) void reference.refetch();
+    return <Plan {...{ data, search, query: plan }} />;
   }
   return (
     <PageShell title="Plan" description={description}>
@@ -67,10 +62,12 @@ export function PlanPage() {
             </Button>
           }
         />
-      ) : error ? (
-        <ErrorState description={error.message} onRetry={retry} />
       ) : (
-        <LoadingState label="Loading the plan" />
+        <FirstLoad
+          of={[plan, reference]}
+          title="The plan could not load"
+          label="Loading the plan"
+        />
       )}
     </PageShell>
   );
@@ -79,12 +76,13 @@ export function PlanPage() {
 function Plan({
   data,
   search,
-  isPlaceholderData,
+  query,
 }: {
   data: PlanAnswer;
   search: PlanSearch;
-  isPlaceholderData: boolean;
+  query: UseQueryResult<PlanAnswer>;
 }) {
+  const { isPlaceholderData } = query;
   const change = usePlanSearch();
   const { data: reference } = useReference();
   const names = useMemo(
@@ -136,13 +134,8 @@ function Plan({
         </>
       }
     >
-      <div
-        // What is still shown belongs to the month from before.
-        inert={isPlaceholderData}
-        aria-busy={isPlaceholderData}
-        {...keptPlace}
-        className={cn('space-y-5', isPlaceholderData && 'opacity-60')}
-      >
+      <FailedRefresh of={[query]} />
+      <Kept isStale={isPlaceholderData} {...keptPlace} className="space-y-5">
         {currencies.length > 1 && (
           <SegmentedControl
             label="Currency"
@@ -167,7 +160,7 @@ function Plan({
             <GoalsSection {...sections} />
           </div>
         </div>
-      </div>
+      </Kept>
       {!isPlaceholderData && (
         <LinesPanel
           opened={openedIn(data, plan, search, names)}

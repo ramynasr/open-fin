@@ -8,9 +8,10 @@ import { readDates, writeDates } from '@/shared/filters';
 import { formatMoney } from '@/shared/money';
 import { LineSeries } from '@/web/components/charts/charts';
 import { DateRangePicker } from '@/web/components/date-range-picker';
+import { FailedRefresh, FirstLoad, Kept } from '@/web/components/figures';
 import { hiddenAmount, Money, useAmountsHidden } from '@/web/components/money';
 import { PageShell } from '@/web/components/page-shell';
-import { EmptyState, ErrorState, LoadingState } from '@/web/components/states';
+import { EmptyState, ErrorState } from '@/web/components/states';
 import { Badge } from '@/web/components/ui/badge';
 import { Button, buttonVariants } from '@/web/components/ui/button';
 import { ApiError } from '@/web/lib/api';
@@ -36,7 +37,8 @@ export function AccountPage({ accountId }: { accountId: string }) {
   const spec = wanted && !isAhead ? wanted : defaultPeriod;
   const { from, to } = resolveRange(spec, today);
   const range = { to, ...(from && { from }) };
-  const { data, error, refetch } = useQuery(accountQuery(accountId, range));
+  const found = useQuery(accountQuery(accountId, range));
+  const { data, error } = found;
   // Stays on the page while another period loads, or when it cannot.
   const lastRange = useRef(range);
   if (data) lastRange.current = range;
@@ -79,10 +81,8 @@ export function AccountPage({ accountId }: { accountId: string }) {
               </Link>
             }
           />
-        ) : error ? (
-          <ErrorState description={error.message} onRetry={() => void refetch()} />
         ) : (
-          <LoadingState label="Loading the account" />
+          <FirstLoad of={[found]} title="The account could not load" label="Loading the account" />
         )}
       </PageShell>
     );
@@ -112,13 +112,11 @@ export function AccountPage({ accountId }: { accountId: string }) {
         </>
       }
     >
+      {/* The balance is of the last period that loaded, when this one did not. */}
+      <FailedRefresh of={[found, last]} />
       <div className="grid gap-4 lg:grid-cols-[1fr_20rem] lg:items-start">
         <div className="min-w-0">
-          <section
-            aria-label="Balance"
-            aria-busy={!data && !error}
-            className="space-y-4 rounded-xl border bg-card p-4 sm:p-5"
-          >
+          <section aria-label="Balance" className="space-y-4 rounded-xl border bg-card p-4 sm:p-5">
             <div className="flex flex-wrap items-end justify-between gap-3">
               <div>
                 <h2 className="text-sm font-normal text-muted-foreground">Balance today</h2>
@@ -137,14 +135,17 @@ export function AccountPage({ accountId }: { accountId: string }) {
                 />
               </div>
             </div>
-            {error ? (
+            {error && !data ? (
               <ErrorState
                 title="This period could not load"
-                description={error.message}
-                onRetry={() => void refetch()}
+                error={error}
+                onRetry={() => void found.refetch()}
               />
             ) : (
-              <BalanceChart account={account} series={series} />
+              // The rest of the page does not go by the period.
+              <Kept isStale={!data}>
+                <BalanceChart account={account} series={series} />
+              </Kept>
             )}
           </section>
         </div>

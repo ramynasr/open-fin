@@ -1,13 +1,13 @@
 import { useSearch } from '@tanstack/react-router';
-import { cn } from 'cn';
 import { ChartColumn } from 'lucide-react';
 import { useRef } from 'react';
 import { type Drill, drillToParams } from '@/shared/reports';
 import type { ChartKind, ReportView } from '@/shared/saved-reports';
+import { Figures } from '@/web/components/figures';
 import { Money, useAmountsHidden } from '@/web/components/money';
 import { PageShell } from '@/web/components/page-shell';
 import { StatCard } from '@/web/components/stat-card';
-import { EmptyState, ErrorState, LoadingState } from '@/web/components/states';
+import { EmptyState } from '@/web/components/states';
 import { describeRange } from '@/web/lib/date-text';
 import { useReference } from '@/web/lib/reference';
 import { useUrlFilter } from '@/web/lib/url-filter';
@@ -122,38 +122,37 @@ export function ReportsPage() {
           No donut here: a group below zero has no share of the whole.
         </p>
       )}
-      {report.data ? (
-        <div
-          // What is still shown belongs to the settings from before.
-          inert={report.isPlaceholderData}
-          aria-busy={report.isPlaceholderData}
-          className={cn('space-y-10', report.isPlaceholderData && 'opacity-60')}
-        >
-          {report.data.excluded === 'show' && <LeftOutNotice report={report.data} />}
-          <ComparisonNote report={report.data} />
-          {report.data.currencies.map((section) => (
-            <CurrencySection
-              key={section.currency}
-              report={report.data}
-              section={section}
-              chart={chart}
-              view={state.view}
-              onDrill={open}
-            />
-          ))}
-          {report.data.currencies.length === 0 && (
-            <EmptyState
-              icon={ChartColumn}
-              title="Nothing to report"
-              description="No lines match these dates and filters. Try a longer period or fewer filters."
-            />
-          )}
-        </div>
-      ) : report.isError ? (
-        <ErrorState title="The report could not load" onRetry={() => void report.refetch()} />
-      ) : (
-        <LoadingState label="Loading the report" />
-      )}
+      <Figures
+        of={report}
+        data={report.data}
+        title="The report could not load"
+        label="Loading the report"
+        className="space-y-10"
+      >
+        {(data) => (
+          <>
+            {data.excluded === 'show' && <LeftOutNotice report={data} />}
+            <ComparisonNote report={data} />
+            {data.currencies.map((section) => (
+              <CurrencySection
+                key={section.currency}
+                report={data}
+                section={section}
+                chart={chart}
+                view={state.view}
+                onDrill={open}
+              />
+            ))}
+            {data.currencies.length === 0 && (
+              <EmptyState
+                icon={ChartColumn}
+                title="Nothing to report"
+                description="No lines match these dates and filters. Try a longer period or fewer filters."
+              />
+            )}
+          </>
+        )}
+      </Figures>
       <LinesPanel
         title={drill ? drillTitle(drill, report.data, typeLabels[config.type]) : ''}
         config={config}

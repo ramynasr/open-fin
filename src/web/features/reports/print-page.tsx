@@ -13,8 +13,8 @@ import {
 } from '@/shared/report-table';
 import type { CurrencyReport, Report, ReportGroup } from '@/shared/reports';
 import type { ReportView } from '@/shared/saved-reports';
+import { FailedRefresh, FirstLoad, RefreshNotices } from '@/web/components/figures';
 import { Money, useAmountsHidden } from '@/web/components/money';
-import { ErrorState, LoadingState } from '@/web/components/states';
 import { Button, buttonVariants } from '@/web/components/ui/button';
 import { describeRange, formatDate } from '@/web/lib/date-text';
 import { referenceQueryOptions } from '@/web/lib/reference';
@@ -61,62 +61,71 @@ export function PrintPage() {
           <Printer aria-hidden /> Print or save as PDF
         </Button>
       </div>
-      {/* As wide as the paper, so that what is on screen is what comes out. */}
-      <section
-        // biome-ignore lint/a11y/noNoninteractiveTabindex: it scrolls sideways on a narrow screen
-        tabIndex={0}
-        aria-label="Sheet to print"
-        className="overflow-x-auto outline-none focus-visible:ring-2 focus-visible:ring-ring print:overflow-visible"
-      >
-        <article className="paper mx-auto w-[60rem] space-y-6 border p-4 print:border-0 print:p-0">
-          <header className="space-y-1">
-            <h1 className="text-2xl leading-tight">{title}</h1>
-            {saved && <p>{describeReport(settings)}</p>}
-            <p>
-              {describeRange(filter.dates)}
-              {report.data && <>: {datesOf(report.data)}</>}
-            </p>
-            <p className="text-muted-foreground">
-              {`${describeFilter(filter, reference.data, isHidden)}. Printed ${formatDate(today)}.`}
-            </p>
-          </header>
-          {report.data ? (
-            <>
-              {report.data.excluded === 'show' && <LeftOutNotice report={report.data} />}
-              <ComparisonNote report={report.data} />
-              {report.data.currencies.length === 0 && (
-                <p>No lines match these dates and filters.</p>
-              )}
-              {report.data.currencies.map((section) => (
-                <section
-                  key={section.currency}
-                  aria-label={currencyNames[section.currency]}
-                  className="space-y-5"
-                >
-                  <h2 className="text-lg">{currencyNames[section.currency]}</h2>
-                  <div inert className="break-inside-avoid">
-                    {report.data.comparison?.other ? (
-                      <ComparisonChart report={report.data} section={section} onDrill={() => {}} />
-                    ) : (
-                      <ReportChart
-                        report={report.data}
-                        section={section}
-                        chart={chart}
-                        onDrill={() => {}}
-                      />
-                    )}
-                  </div>
-                  <PaperTables report={report.data} section={section} view={view} />
-                </section>
-              ))}
-            </>
-          ) : report.isError ? (
-            <ErrorState title="The report could not load" onRetry={() => void report.refetch()} />
-          ) : (
-            <LoadingState label="Loading the report" />
-          )}
-        </article>
-      </section>
+      <RefreshNotices>
+        <FailedRefresh of={[report]} />
+        {/* As wide as the paper, so that what is on screen is what comes out. */}
+        <section
+          // biome-ignore lint/a11y/noNoninteractiveTabindex: it scrolls sideways on a narrow screen
+          tabIndex={0}
+          aria-label="Sheet to print"
+          className="overflow-x-auto outline-none focus-visible:ring-2 focus-visible:ring-ring print:overflow-visible"
+        >
+          <article className="paper mx-auto w-[60rem] space-y-6 border p-4 print:border-0 print:p-0">
+            <header className="space-y-1">
+              <h1 className="text-2xl leading-tight">{title}</h1>
+              {saved && <p>{describeReport(settings)}</p>}
+              <p>
+                {describeRange(filter.dates)}
+                {report.data && <>: {datesOf(report.data)}</>}
+              </p>
+              <p className="text-muted-foreground">
+                {`${describeFilter(filter, reference.data, isHidden)}. Printed ${formatDate(today)}.`}
+              </p>
+            </header>
+            {report.data ? (
+              <>
+                {report.data.excluded === 'show' && <LeftOutNotice report={report.data} />}
+                <ComparisonNote report={report.data} />
+                {report.data.currencies.length === 0 && (
+                  <p>No lines match these dates and filters.</p>
+                )}
+                {report.data.currencies.map((section) => (
+                  <section
+                    key={section.currency}
+                    aria-label={currencyNames[section.currency]}
+                    className="space-y-5"
+                  >
+                    <h2 className="text-lg">{currencyNames[section.currency]}</h2>
+                    <div inert className="break-inside-avoid">
+                      {report.data.comparison?.other ? (
+                        <ComparisonChart
+                          report={report.data}
+                          section={section}
+                          onDrill={() => {}}
+                        />
+                      ) : (
+                        <ReportChart
+                          report={report.data}
+                          section={section}
+                          chart={chart}
+                          onDrill={() => {}}
+                        />
+                      )}
+                    </div>
+                    <PaperTables report={report.data} section={section} view={view} />
+                  </section>
+                ))}
+              </>
+            ) : (
+              <FirstLoad
+                of={[report]}
+                title="The report could not load"
+                label="Loading the report"
+              />
+            )}
+          </article>
+        </section>
+      </RefreshNotices>
     </div>
   );
 }

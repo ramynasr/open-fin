@@ -6,6 +6,7 @@ import { useMemo, useRef, useState } from 'react';
 import type { DeletedTransaction } from '@/shared/transactions';
 import { ConfirmDialog } from '@/web/components/confirm-dialog';
 import { type DataColumn, DataTable } from '@/web/components/data-table';
+import { FailedRefresh } from '@/web/components/figures';
 import { Money } from '@/web/components/money';
 import { PageShell } from '@/web/components/page-shell';
 import { EmptyState, ErrorState } from '@/web/components/states';
@@ -51,7 +52,8 @@ const Amount = ({ row: { amount, currency } }: { row: DeletedTransaction }) => (
 
 /** What was deleted, for the owner to restore or to delete for good. */
 export function BinPage() {
-  const { data: rows = none, isPending, isError, error, refetch } = useQuery(deletedQuery);
+  const bin = useQuery(deletedQuery);
+  const { data: rows = none, isPending, isError, error, refetch } = bin;
   const lookup = useLookup();
   const restore = useRestoreDeleted();
   const purge = usePurge();
@@ -154,6 +156,7 @@ export function BinPage() {
         className="outline-none"
         {...keepsFocus}
       >
+        <FailedRefresh of={[bin]} />
         <DataTable
           label="Deleted transactions"
           rows={rows}
@@ -192,7 +195,7 @@ export function BinPage() {
             rows === none && (
               <ErrorState
                 title="The deleted transactions could not load"
-                description={error.message}
+                error={error}
                 onRetry={() => void refetch()}
               />
             )

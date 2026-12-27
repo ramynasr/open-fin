@@ -478,6 +478,23 @@ it('says when the list could not load, and tries again', async () => {
   await rowOf('Harbour Bakery');
 });
 
+it('asks again for totals that could not load', async () => {
+  let isBroken = true;
+  stubServer(({ path }) => {
+    if (path === 'transactions') return { items: [testRow(100)], nextCursor: null };
+    return isBroken ? refusal(400, 'validation', 'No') : noTotals;
+  });
+  show();
+  const totals = await screen.findByRole('group', { name: 'Totals' });
+  const again = await within(totals).findByRole('button', { name: 'Try again' });
+  expect(totals.textContent).toContain('The totals could not load');
+  isBroken = false;
+  again.focus();
+  fireEvent.click(again);
+  await waitFor(() => expect(totals.textContent).toBe('0 transactions'));
+  expect(document.activeElement, 'the button that had it is gone').toBe(totals);
+});
+
 it('shows cards on a phone, with a choice of order', async () => {
   setWidth(390);
   const sent = serve({ items: [testRow(100, { status: 'pending', flag: 'red' })] });

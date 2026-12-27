@@ -130,8 +130,8 @@ function BalanceChart({
         className="text-xs text-muted-foreground outline-none"
       >
         At the end of each day, from what is known to come. Everyday spending is not in it. A
-        transfer that you mark as paid ahead counts in one account until you enter its other side.
-        Press a day with something on it to see what that is.
+        transfer paid ahead with only one side recorded counts in one account until you enter the
+        other. Press a day with something on it to see what that is.
       </p>
     </div>
   );

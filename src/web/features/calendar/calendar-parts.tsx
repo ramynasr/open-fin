@@ -1,14 +1,13 @@
-import { cn } from 'cn';
 import { SearchX, TriangleAlert } from 'lucide-react';
-import { type ReactNode, useLayoutEffect, useMemo, useRef } from 'react';
+import { type ReactNode, useMemo } from 'react';
 import { accountIdsText } from '@/shared/calendar';
 import { AccountPicker } from '@/web/components/account-picker';
-import { EmptyState, ErrorState, LoadingState } from '@/web/components/states';
+import { type Asked, Figures } from '@/web/components/figures';
+import { EmptyState } from '@/web/components/states';
 import { Button } from '@/web/components/ui/button';
 import { formatDate } from '@/web/lib/date-text';
 import { useReference } from '@/web/lib/reference';
 import { type CalendarSearch, noDay, type OnChange } from './calendar-search';
-import { findRest } from './day-sheet';
 
 /** The accounts of the app by their id. */
 export function useAccounts() {
@@ -42,12 +41,8 @@ export function ChosenAccounts({ search, placeholder, onChange }: ChosenAccounts
 }
 
 interface AnswerProps<T> {
-  data: T | undefined;
-  error: Error | null;
-  refetch: () => unknown;
-  isPlaceholderData: boolean;
-  /** One of the accounts is gone. */
-  isMissing: boolean;
+  /** What was asked for. */
+  answer: Asked & { data: T | undefined; isMissing: boolean };
   /** For screen readers, while the first answer is loading. */
   label: string;
   onChange: OnChange;
@@ -56,18 +51,9 @@ interface AnswerProps<T> {
 }
 
 /** What the server answered, or what is the matter. */
-export function Answer<T>({
-  data,
-  error,
-  refetch,
-  isPlaceholderData,
-  isMissing,
-  label,
-  onChange,
-  children,
-}: AnswerProps<T>) {
+export function Answer<T>({ answer, label, onChange, children }: AnswerProps<T>) {
   // Before the data: what was shown of an account must not stay when the account is gone.
-  if (isMissing) {
+  if (answer.isMissing) {
     return (
       <EmptyState
         icon={SearchX}
@@ -81,46 +67,10 @@ export function Answer<T>({
       />
     );
   }
-  if (data) {
-    return (
-      <div
-        inert={isPlaceholderData}
-        aria-busy={isPlaceholderData}
-        className={cn(isPlaceholderData && 'opacity-60')}
-      >
-        {error && <Outdated onRetry={() => void refetch()} />}
-        {children(data, isPlaceholderData)}
-      </div>
-    );
-  }
-  if (error) return <ErrorState description={error.message} onRetry={() => void refetch()} />;
-  return <LoadingState label={label} />;
-}
-
-/** Says that the figures are from before, because the server did not answer since. */
-function Outdated({ onRetry }: { onRetry: () => void }) {
-  const note = useRef<HTMLDivElement>(null);
-  useLayoutEffect(() => {
-    const own = note.current;
-    // The button goes once it has worked, and would take the focus with it.
-    return () => {
-      if (own?.contains(document.activeElement)) findRest(own.parentElement)?.focus();
-    };
-  }, []);
   return (
-    <div
-      ref={note}
-      role="alert"
-      className="mb-6 flex items-start gap-2.5 rounded-lg border px-3 py-2"
-    >
-      <TriangleAlert aria-hidden className="mt-0.5 size-4 shrink-0 text-destructive" />
-      <div className="space-y-2">
-        <p>The calendar could not refresh, so what it shows may be out of date.</p>
-        <Button variant="outline" onClick={onRetry}>
-          Try again
-        </Button>
-      </div>
-    </div>
+    <Figures of={answer} data={answer.data} title="The calendar could not load" label={label}>
+      {children}
+    </Figures>
   );
 }
 
