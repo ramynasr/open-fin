@@ -9,7 +9,8 @@ fi
 # Wait for that checkout before taking a slot from the other worktrees.
 temp=$(getconf DARWIN_USER_TEMP_DIR)
 if [ "$1" != --in-checkout ]; then
-  checkout=$(pwd -P | cksum | awk '{print $1}')
+  # The shell builtin can preserve alternate capitalization of the same path.
+  checkout=$(/bin/pwd -P | cksum | awk '{print $1}')
   echo "Queuing $1 (one per checkout, two per Mac user)." >&2
   exec lockf -k "${temp:?}/simplyopen-checkout-$checkout.lock" sh "$0" --in-checkout "$@"
 fi

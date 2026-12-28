@@ -23,6 +23,7 @@ stub getconf 'echo "$queue"'
 stub iostat 'echo "90 0 0 0"'
 stub sysctl 'echo 1'
 stub taskpolicy 'test "$1" = -b && test "$GOMAXPROCS:$RAYON_NUM_THREADS" = 2:2 || exit 1
+  if ( : >&8 ) 2>/dev/null || ( : >&9 ) 2>/dev/null; then exit 1; fi
   shift
   exec "$@"'
 export PATH="$queue/bin:$PATH"
@@ -46,7 +47,10 @@ job() {
 
 job a first &
 wait_for first.started
-job a same &
+# On case-insensitive volumes, both spellings must take the same lock.
+alias_dir=a
+if [ -d "$queue/A" ]; then alias_dir=A; fi
+job "$alias_dir" same &
 job b second &
 wait_for second.started
 job c third &
@@ -75,3 +79,11 @@ stub sleep 'test "$1" = 15 || exit 1
   printf x >>"$queue/retry"'
 sh "$check" true
 test "$(cat "$queue/retry")" = xx
+
+# A fatal lock error must stop the check, not try the other slot or run the tool.
+stub lockf 'if [ "$1" = -k ]; then shift 2; exec "$@"; fi
+  exit 64'
+status=0
+sh "$check" touch "$queue/unlocked" || status=$?
+test "$status" -eq 64
+test ! -f "$queue/unlocked"
