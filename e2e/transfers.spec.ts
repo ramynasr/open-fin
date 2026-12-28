@@ -47,6 +47,17 @@ const save = async (page: Page) => {
   await editor(page).getByRole('button', { name: 'Save' }).click();
   await expect(editor(page)).toHaveCount(0);
 };
+/**
+ * Opens the side that the money leaves, the second of the two rows, with the keyboard: on a phone the
+ * message about the link lies over it, or moves there just before a tap.
+ */
+const openOutgoing = async (page: Page) => {
+  await register(page).focus();
+  await page.keyboard.press('Home');
+  await page.keyboard.press('ArrowDown');
+  await expect(row(page, '-$80.00')).toHaveAttribute('data-active');
+  await page.keyboard.press('Enter');
+};
 
 test('a transfer is made with the keyboard, and shows on both sides', async ({ page, app }) => {
   const { from, to, date, payee } = twoAccounts(app.databasePath, 'Harbour');
@@ -402,7 +413,7 @@ test('two rows with different amounts are not linked, and the message says why',
 });
 
 test('deleting one side asks about the other', async ({ page, app }) => {
-  const { from, to, date, payee, payeeId } = twoAccounts(app.databasePath, 'Orchard');
+  const { from, to, date, payeeId } = twoAccounts(app.databasePath, 'Orchard');
   changeDatabase(app.databasePath, (db) =>
     addTransaction(db, { accountId: to.id, date: addDays(date, 1), amount: 8000, payeeId }),
   );
@@ -418,7 +429,7 @@ test('deleting one side asks about the other', async ({ page, app }) => {
 
   const question = page.getByRole('alertdialog');
   const remove = async (choice: string) => {
-    await row(page, '-$80.00').getByText(payee).click();
+    await openOutgoing(page);
     await editor(page).getByRole('button', { name: 'Delete' }).click();
     await expect(question).toContainText(`This is linked to a transfer in ${to.name}.`);
     await expectNoSidewaysScroll(page, question);
@@ -443,7 +454,7 @@ test('the undo of deleting both sides leaves one alone that was deleted before',
   page,
   app,
 }) => {
-  const { from, to, date, payee, payeeId } = twoAccounts(app.databasePath, 'Quarry');
+  const { from, to, date, payeeId } = twoAccounts(app.databasePath, 'Quarry');
   const otherId = changeDatabase(
     app.databasePath,
     (db) => addTransaction(db, { accountId: to.id, date, amount: 8000, payeeId }).id,
@@ -453,7 +464,7 @@ test('the undo of deleting both sides leaves one alone that was deleted before',
   await page.getByRole('button', { name: 'More' }).click();
   await page.getByRole('menuitem', { name: 'Link as transfer' }).click();
   await expect(page.getByText('Linked as a transfer')).toBeVisible();
-  await row(page, '-$80.00').getByText(payee).click();
+  await openOutgoing(page);
   await editor(page).getByRole('button', { name: 'Delete' }).click();
   // As in another tab, while the question is open.
   expect((await page.request.delete(`/api/transactions/${otherId}`)).ok()).toBe(true);

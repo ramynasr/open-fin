@@ -24,9 +24,12 @@ interface TapArea {
   taker: string | null;
 }
 
-/** Every control that can be seen in `area`, with how far from its middle a tap still finds it. */
+/**
+ * Every control that can be seen in `area`, with how far from its middle a tap still finds it, up to
+ * what is enough for any of them.
+ */
 const tapAreas = (page: Page, area = 'body') =>
-  page.locator(area).evaluateAll((roots) => {
+  page.locator(area).evaluateAll((roots, enough) => {
     const controls =
       'a[href], button, input, textarea, summary, [role=switch], [role=checkbox], [role=tab], [role^=menuitem], [role=option], [role=combobox]';
     const main =
@@ -34,9 +37,16 @@ const tapAreas = (page: Page, area = 'body') =>
     const describe = (element: Element) =>
       `${element.role ?? element.tagName.toLowerCase()} "${(element.ariaLabel ?? element.textContent ?? '').trim()}"`;
 
-    /** The control that a tap here is for: the one under it, or the one its label belongs to. */
+    const known = new Map<Element | null, Element | null>();
+    /** The control that a tap here is for. */
     function controlAt(x: number, y: number): Element | null {
       const hit = document.elementFromPoint(x, y);
+      if (!known.has(hit)) known.set(hit, controlOf(hit));
+      return known.get(hit) ?? null;
+    }
+
+    /** The control that an element is a part of, or the one its label belongs to. */
+    function controlOf(hit: Element | null): Element | null {
       const control = hit?.closest(controls);
       if (control) return control;
       const label = hit?.closest('label');
@@ -93,13 +103,19 @@ const tapAreas = (page: Page, area = 'body') =>
         const { left, top, width, height } = control.getBoundingClientRect();
         if (width <= 1 || height <= 1) return [];
         const [x, y] = [left + width / 2, top + height / 2];
-        /** How far a tap still finds it from here. */
-        const reach = (x: number, y: number, dx: number, dy: number) => {
+        /** How far a tap still finds it from here, to half a pixel. It looks no further than `most`. */
+        const reach = (x: number, y: number, dx: number, dy: number, most: number) => {
+          const isFound = (far: number) => controlAt(x + dx * far, y + dy * far) === control;
           let far = 0;
-          while (far < 50 && controlAt(x + dx * far, y + dy * far) === control) far += 0.5;
-          return far;
+          while (far < most && isFound(far)) far += 1;
+          return far === 0 || far >= most || isFound(far - 0.5) ? far : far - 0.5;
         };
-        const heightAt = (x: number) => reach(x, y, 0, -1) + reach(x, y, 0, 1);
+        /** From one side to the other. Once it is enough for any control, the rest is not looked at. */
+        const across = (x: number, y: number, dx: number, dy: number) => {
+          const back = reach(x, y, -dx, -dy, enough);
+          return back + reach(x, y, dx, dy, enough - back);
+        };
+        const heightAt = (x: number) => across(x, y, 0, 1);
         const places = [x];
         // Not at the very ends, which can be round. The middle of text that wraps can be beside it.
         if (control.getClientRects().length === 1) {
@@ -114,14 +130,14 @@ const tapAreas = (page: Page, area = 'body') =>
             control: describe(control),
             // The heading of a table is lower than its rows.
             isMain: control.matches(main) && !control.closest('thead'),
-            width: reach(x, y, -1, 0) + reach(x, y, 1, 0),
+            width: across(x, y, 1, 0),
             height: Math.min(...places.map(heightAt)),
             drawnWidth: width,
             taker: taker ? describe(taker) : null,
           },
         ];
       });
-  });
+  }, MAIN);
 
 /** The controls that are too small for a finger, or that lose a part of themselves to another. */
 async function tooSmall(page: Page, area?: string) {
@@ -263,44 +279,51 @@ test('the menu of the app is large enough for a finger', phoneOnly, async ({ pag
   await expectLargeEnough(page, 'the menu', '[role=dialog]');
 });
 
-test(
-  'tables and the sidebar are large enough for a finger on a tablet',
-  phoneOnly,
-  async ({ page }) => {
-    test.slow();
-    await page.setViewportSize({ width: 1024, height: 768 });
-    const paths = [
-      '/transactions',
-      '/accounts',
-      '/settings/rules',
-      '/settings/payees',
-      '/recurring',
-      '/spending',
-    ];
-    for (const path of [...paths, '/net-worth', '/calendar?view=month', '/reports']) {
+/** Measuring a long page takes many seconds, so each has a test and a time limit of its own. */
+function expectPageLargeEnough(path: string, width: number, height: number) {
+  test(
+    `${path} is large enough for a finger at a width of ${width}`,
+    phoneOnly,
+    async ({ page }) => {
+      test.slow();
+      await page.setViewportSize({ width, height });
       await page.goto(path);
       await settle(page);
       await expectLargeEnough(page, path);
-    }
-    // A link counts as text above, but in the sidebar it is what a page is worked with.
-    const links = page.getByRole('navigation', { name: 'Main' }).getByRole('link');
-    const lowest = () =>
-      links.evaluateAll((all) =>
-        Math.min(...all.map((link) => link.getBoundingClientRect().height)),
-      );
-    expect.soft(await lowest(), 'with the names').toBeGreaterThanOrEqual(MAIN);
-    await page.getByRole('button', { name: 'Collapse sidebar' }).click();
-    expect.soft(await lowest(), 'with the icons alone').toBeGreaterThanOrEqual(MAIN);
+    },
+  );
+}
 
-    // Between a phone and a tablet there are tables too, and no sidebar.
-    await page.setViewportSize({ width: 700, height: 900 });
-    for (const path of ['/transactions', '/accounts', '/settings/rules', '/settings/payees']) {
-      await page.goto(path);
-      await settle(page);
-      await expectLargeEnough(page, `${path} at 700`);
-    }
-  },
-);
+// A tablet has tables and the sidebar.
+for (const path of [
+  '/transactions',
+  '/accounts',
+  '/settings/rules',
+  '/settings/payees',
+  '/recurring',
+  '/spending',
+  '/net-worth',
+  '/calendar?view=month',
+  '/reports',
+])
+  expectPageLargeEnough(path, 1024, 768);
+
+// Between a phone and a tablet there are tables too, and no sidebar.
+for (const path of ['/transactions', '/accounts', '/settings/rules', '/settings/payees'])
+  expectPageLargeEnough(path, 700, 900);
+
+test('the sidebar is large enough for a finger on a tablet', phoneOnly, async ({ page }) => {
+  await page.setViewportSize({ width: 1024, height: 768 });
+  await page.goto('/reports');
+  await settle(page);
+  // A link counts as text above, but in the sidebar it is what a page is worked with.
+  const links = page.getByRole('navigation', { name: 'Main' }).getByRole('link');
+  const lowest = () =>
+    links.evaluateAll((all) => Math.min(...all.map((link) => link.getBoundingClientRect().height)));
+  expect.soft(await lowest(), 'with the names').toBeGreaterThanOrEqual(MAIN);
+  await page.getByRole('button', { name: 'Collapse sidebar' }).click();
+  expect.soft(await lowest(), 'with the icons alone').toBeGreaterThanOrEqual(MAIN);
+});
 
 test(
   'the choice when an import is undone is large enough for a finger',

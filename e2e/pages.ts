@@ -97,8 +97,19 @@ export async function uploadStatement(page: Page, url: string) {
 
 /** Waits for what fades or slides in, which would be measured on its way. */
 export const standStill = (page: Page) =>
-  page.evaluate(() =>
-    Promise.allSettled(
+  page.evaluate(async () => {
+    // What has just opened stands where it starts from for a moment, before anything moves.
+    const start = performance.now();
+    for (;;) {
+      const waiting = document.querySelector('[data-starting-style]');
+      if (!waiting) break;
+      if (performance.now() - start > 5000) {
+        const { outerHTML } = waiting.cloneNode() as Element;
+        throw new Error(`This has not started to move after 5 seconds: ${outerHTML}`);
+      }
+      await new Promise(requestAnimationFrame);
+    }
+    await Promise.allSettled(
       document
         .getAnimations()
         // One that goes round and round, or is held, never ends.
@@ -107,8 +118,8 @@ export const standStill = (page: Page) =>
             playState === 'running' && effect?.getComputedTiming().endTime !== Infinity,
         )
         .map(({ finished }) => finished),
-    ),
-  );
+    );
+  });
 
 /** Waits until a page has its heading, has loaded and drawn everything it asks for, and stands still. */
 export async function settle(page: Page) {
