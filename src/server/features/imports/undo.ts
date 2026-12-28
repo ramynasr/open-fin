@@ -38,6 +38,7 @@ import { readWork } from './work.ts';
 
 type Batch = typeof importBatches.$inferSelect;
 type Row = typeof transactions.$inferSelect;
+type Balance = BatchChanges['balances'][number];
 
 const { id } = transactions;
 const hasParts = sql`exists (select 1 from ${transactions} as part where part.parent_id = ${id})`;
@@ -134,13 +135,34 @@ function readRestored(db: Db, { restored }: BatchChanges) {
 }
 type Restored = ReturnType<typeof readRestored>;
 
+const dayOf = (balance: { accountId: string; date: string }) =>
+  `${balance.accountId}|${balance.date}`;
+
+/**
+ * The days that still have the balance of this import, each with what was known before it. One that a
+ * sync or the owner gave since is not of this import, also when it says the same.
+ */
+function readInForce(db: Db, batch: Batch): Pick<Balance, 'accountId' | 'date' | 'before'>[] {
+  const source = batch.source === 'sync' ? 'sync' : 'import';
+  const days = Map.groupBy((batch.changes as BatchChanges).balances, dayOf);
+  // Two statements can have had one for the same day: the last one counts, and the first knows what
+  // was there before.
+  return [...days.values()].flatMap((given) => {
+    const [first, last] = [given[0], given.at(-1)];
+    if (!first || !last) return [];
+    const { accountId, date, before } = first;
+    const isDay = and(eq(anchors.accountId, accountId), eq(anchors.date, date));
+    const now = db.select().from(anchors).where(isDay).get();
+    const isOwn = now?.balance === last.balance && now.source === source;
+    return isOwn ? [{ accountId, date, before }] : [];
+  });
+}
+
 /**
  * Later imports that build on this one: they changed a transaction that this one added or changed,
  * or gave the balance of the same day. The balance from before is only right once theirs is gone.
  */
 function findLater(db: Db, batch: Batch, ids: Set<string>): UndoPlan['blockedBy'] {
-  const dayOf = (balance: { accountId: string; date: string }) =>
-    `${balance.accountId}|${balance.date}`;
   const days = new Set((batch.changes as BatchChanges).balances.map(dayOf));
   return db
     .select()
@@ -163,15 +185,16 @@ function findLater(db: Db, batch: Batch, ids: Set<string>): UndoPlan['blockedBy'
     .map(({ id, fileName, committedAt }) => ({ id, fileName, committedAt }));
 }
 
-function examine(db: Db, batch: Batch): { plan: UndoPlan; added: Added; back: Restored } {
+function examine(db: Db, batch: Batch) {
   if (batch.status !== 'committed') {
     fail(422, 'This import is not in place, so there is nothing to undo', {
       code: 'not_committed',
     });
   }
-  const { matched, restored, balances, profile } = batch.changes as BatchChanges;
+  const { matched, restored, profile } = batch.changes as BatchChanges;
   const added = readAdded(db, batch);
   const back = readRestored(db, batch.changes as BatchChanges);
+  const balances = readInForce(db, batch);
   const edited = [...added.edited, ...back.edited].map((row) => row.id);
   const work = [...readWork(db, edited)].sort(([a], [b]) => (a < b ? -1 : 1));
   const entries = [...entriesNaming(db, edited).values()].flat();
@@ -184,7 +207,7 @@ function examine(db: Db, batch: Batch): { plan: UndoPlan; added: Added; back: Re
     ),
   ].sort(([a], [b]) => (a < b ? -1 : 1));
   const own = new Set([...added.rows, ...matched, ...restored].map((row) => row.id));
-  const plan = {
+  const plan: UndoPlan = {
     removed: added.untouched.length + added.deleted.length,
     edited: edited.length,
     editedPlan: createHash('sha256')
@@ -199,7 +222,7 @@ function examine(db: Db, batch: Batch): { plan: UndoPlan; added: Added; back: Re
     way: profile && planRelearning(db, profile.id, batch.id),
     blockedBy: findLater(db, batch, own),
   };
-  return { plan, added, back };
+  return { plan, added, back, balances };
 }
 
 export const planUndo = (db: Db, batch: Batch): UndoPlan => examine(db, batch).plan;
@@ -214,7 +237,7 @@ export async function undoBatch(db: Db, batchId: string, choice: ImportUndo = {}
   const files = contentsAttachedTo(db, eq(transactions.importBatchId, batchId));
   const { transactionIds, source } = db.transaction((tx) => {
     const batch = findBatch(tx, batchId);
-    const { plan, added, back } = examine(tx, batch);
+    const { plan, added, back, balances } = examine(tx, batch);
     if (plan.blockedBy.length > 0) {
       fail(409, 'A later import builds on this one. Undo that one first.', {
         ...{ code: 'later_import', details: plan.blockedBy },
@@ -230,7 +253,7 @@ export async function undoBatch(db: Db, batchId: string, choice: ImportUndo = {}
       });
     }
     return {
-      transactionIds: takeBack(tx, batch, added, back, wantsRemoved),
+      transactionIds: takeBack(tx, batch, added, back, balances, wantsRemoved),
       source: batch.source === 'sync' ? ('sync' as const) : ('import' as const),
     };
   });
@@ -245,6 +268,7 @@ function takeBack(
   batch: Batch,
   { deleted, edited, untouched }: Added,
   back: Restored,
+  balances: ReturnType<typeof readInForce>,
   withEdited: boolean,
 ): string[] {
   const changes = batch.changes as BatchChanges;
@@ -279,13 +303,8 @@ function takeBack(
     deletedAgain.map(({ id, deletedAt }) => ({ id, changes: { deletedAt } })),
     'import',
   );
-  // One that a sync or the owner gave since is not of this import, also when it says the same.
-  const ownSource = batch.source === 'sync' ? 'sync' : 'import';
-  // Two statements can have had one for the same day. What was there before is that of the first.
-  for (const { accountId, date, balance, before } of changes.balances.toReversed()) {
+  for (const { accountId, date, before } of balances) {
     const isDay = and(eq(anchors.accountId, accountId), eq(anchors.date, date));
-    const now = db.select().from(anchors).where(isDay).get();
-    if (now?.balance !== balance || now.source !== ownSource) continue;
     if (before) saveAnchor(db, { accountId, date, ...before });
     else db.delete(anchors).where(isDay).run();
   }
