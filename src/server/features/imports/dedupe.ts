@@ -270,6 +270,10 @@ export function compareRows(rows: Incoming[], known: Known): Verdict[] {
     );
     const withId = sorted.filter((row) => row.externalId !== null);
     const contents = new Set(stored.flatMap(({ fingerprints }) => fingerprints.map(keyOf)));
+    // One that was moved to another currency is no reason to doubt the id.
+    const isHere = (row: Incoming) =>
+      contents.has(row.key) &&
+      stored.some((item) => hasPrint(row, item) && !isInOtherCurrency(row, item));
     const groups = Map.groupBy(withId, (row) => `${row.accountId}|${row.externalId}`);
     for (const [id, same] of groups) {
       const [row] = same;
@@ -291,7 +295,7 @@ export function compareRows(rows: Incoming[], known: Known): Verdict[] {
       if (same.length > 1 || (existing && isOther(row, existing)))
         for (const each of same) distrusted.add(each);
       // The other purchase was added since, and the next step finds it by its content.
-      else if (existing && isNotThis(row, existing) && contents.has(row.key))
+      else if (existing && isNotThis(row, existing) && isHere(row))
         reused.set(row, () => claimed.has(existing) || settle(row, existing));
       else if (existing && !claimed.has(existing)) settle(row, existing);
       else if (existing && isOtherOfTwo(row, existing))

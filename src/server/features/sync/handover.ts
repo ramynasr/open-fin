@@ -1,6 +1,7 @@
 import { and, eq } from 'drizzle-orm';
 import type { Db } from '../../../db/client.ts';
 import {
+  accounts,
   importTombstones,
   syncRuns,
   transactionExternalIds,
@@ -12,7 +13,14 @@ import { fail } from '../../lib/errors.ts';
 import { inIds } from '../../lib/in-ids.ts';
 import { contentKey, keyOf } from '../imports/dedupe.ts';
 import { contentSource, removedRow } from '../imports/known.ts';
-import { idSourceOf, isChecked, type MappedLink, mappedLinks, readingOf } from './service.ts';
+import {
+  hostOf,
+  idSourceOf,
+  isChecked,
+  type MappedLink,
+  mappedLinks,
+  readingOf,
+} from './service.ts';
 import { asHere, invertsAmounts, signed } from './signs.ts';
 import {
   type Connection,
@@ -58,13 +66,13 @@ export interface Handover {
   /**
    * How many rows at the end of `parsed.rows` are only there because the bank still has them, and how
    * many of those have a transaction that is not deleted. The import finds their transactions by their
-   * ids, and so gives those to no other row.
+   * ids, and so gives those to no other row. It leaves out those that posted for one in another currency.
    */
-  known: { rows: number; live: number };
+  known: { rows: number; live: number; leftOut: number };
   /** The ids of rows that come in as other transactions, because the owner said so; see posted.ts. */
   asAnother: string[];
   /** The transactions that the owner is asked about; see `PreviewState`. */
-  asked: { transactionId: string; externalId: string }[];
+  asked: { transactionId: string; externalId: string; byContent?: boolean }[];
   /** What the answer says of pending transactions that are here already. */
   seen: Seen[];
   parsed: {
@@ -80,6 +88,8 @@ export interface Handover {
 interface Imported {
   isLive: boolean;
   isPending: boolean;
+  /** Whether its account has another currency than the one that the ids are of. */
+  isElsewhere: boolean;
   /** The contents it is known by. */
   contents: string[];
 }
@@ -95,10 +105,13 @@ function findImported(
 ): Map<string, Imported> {
   const known = transactionExternalIds;
   const { id, status, deletedAt, fingerprint } = transactions;
+  const { currency } = accounts;
+  const own = db.select({ currency }).from(accounts).where(eq(accounts.id, accountId)).get();
   const found = db
-    .select({ externalId: known.externalId, id, status, deletedAt, fingerprint })
+    .select({ externalId: known.externalId, id, status, deletedAt, fingerprint, currency })
     .from(known)
     .innerJoin(transactions, eq(id, known.transactionId))
+    .innerJoin(accounts, eq(accounts.id, transactions.accountId))
     .where(
       and(eq(known.accountId, accountId), eq(known.source, source), inIds(known.externalId, ids)),
     )
@@ -116,14 +129,19 @@ function findImported(
     ({ transactionId }) => transactionId,
   );
   const here = new Map(
-    found.map(({ externalId, id, status, deletedAt, fingerprint }): [string, Imported] => {
-      const prints = [fingerprint ?? '', ...(later.get(id) ?? []).map(({ print }) => print)];
-      const contents = prints.map(keyOf);
-      return [
-        externalId,
-        { isLive: deletedAt === null, isPending: status === 'pending', contents },
-      ];
-    }),
+    found.map(
+      ({ externalId, id, status, deletedAt, fingerprint, currency }): [string, Imported] => {
+        const prints = [fingerprint ?? '', ...(later.get(id) ?? []).map(({ print }) => print)];
+        const contents = prints.map(keyOf);
+        return [
+          externalId,
+          {
+            ...{ isLive: deletedAt === null, isPending: status === 'pending', contents },
+            isElsewhere: currency !== own?.currency,
+          },
+        ];
+      },
+    ),
   );
   const others = ids.filter((id) => !here.has(id));
   return new Map([...here, ...findGone(db, { accountId, source }, others)]);
@@ -160,7 +178,7 @@ function findGone(
       const contents = same
         .flatMap(({ rowId }) => prints.get(rowId) ?? [])
         .flatMap(({ print }) => (print ? [keyOf(print)] : []));
-      return [externalId, { isLive: false, isPending: false, contents }];
+      return [externalId, { isLive: false, isPending: false, isElsewhere: false, contents }];
     }),
   );
 }
@@ -182,11 +200,11 @@ function knownBeside(db: Db, account: WaitingAccount, accountId: string, source:
     if (!found) return [];
     const { isLive } = found;
     const isPending = row.pending && isLive;
-    // The import would change one that the owner made pending again.
+    // The import would change one that the owner made pending again, but none in another currency.
+    const isPosted = !row.pending && found.isPending && isLive;
     const isAlike =
-      (row.pending || !found.isPending || !isLive) &&
-      found.contents.some((content) => contents.has(content));
-    return isPending || isAlike ? [{ row, isLive }] : [];
+      (!isPosted || found.isElsewhere) && found.contents.some((content) => contents.has(content));
+    return isPending || isAlike ? [{ row, isLive, isLeftOut: isPosted }] : [];
   });
 }
 
@@ -230,19 +248,31 @@ export function nextHandover(db: Db, connectionId: string): Handover | null {
       }));
     const rows = ready.flatMap((account) => toRows(account, account.rows));
     const known = ready.flatMap((account) =>
-      knownBeside(db, account, account.link.accountId, idSource).map(({ row, isLive }) => ({
-        ...{ rows: toRows(account, [row]), isLive },
+      knownBeside(db, account, account.link.accountId, idSource).map(({ row, ...one }) => ({
+        ...{ rows: toRows(account, [row]), ...one },
       })),
     );
     return {
       runId,
       // One run asks one host only.
       idSource,
-      known: { rows: known.length, live: known.filter(({ isLive }) => isLive).length },
+      known: {
+        rows: known.length,
+        live: known.filter(({ isLive, isLeftOut }) => isLive && !isLeftOut).length,
+        leftOut: known.filter(({ isLeftOut }) => isLeftOut).length,
+      },
       asAnother: ready.flatMap(({ asAnother = [] }) => asAnother),
-      asked: Object.entries(posted).flatMap(([transactionId, { row, before }]) =>
-        before ? [{ transactionId, externalId: row.externalId }] : [],
-      ),
+      asked: Object.entries(posted).flatMap(([transactionId, { linkId, row, before }]) => {
+        if (!before) return [];
+        const { externalId } = row;
+        const { date, amount } = asHere(connection, linkId, row);
+        const sent = ready.filter(({ link }) => link.id === linkId).flatMap(({ rows }) => rows);
+        // Another host has other ids. It can still have the row as it was, unless it has this one too.
+        const byContent =
+          hostOf(externalId) !== host &&
+          !sent.some((one) => one.date === date && one.amount === amount);
+        return [{ transactionId, externalId, ...(byContent && { byContent }) }];
+      }),
       seen: ready.flatMap(({ link, seen, host }) =>
         seen && host === connection.name ? [{ linkId: link.id, ...seen }] : [],
       ),
