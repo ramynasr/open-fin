@@ -195,7 +195,10 @@ it.each([
   button.focus();
   fireEvent.click(button);
   await waitFor(() => expect(screen.queryByText(oldFigures)).toBeNull());
-  expect(panel.contains(document.activeElement), 'the focus stays in the panel').toBe(true);
+  // It is moved just after the notice has gone.
+  await waitFor(() =>
+    expect(panel.contains(document.activeElement), 'the focus stays in the panel').toBe(true),
+  );
 });
 
 it.each([
