@@ -19,6 +19,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - uses: ./.github/actions/setup
+      - run: sh scripts/check.test.sh
       - run: pnpm typecheck
       - run: pnpm lint
       # Fails when the schema was changed without generating its migration.

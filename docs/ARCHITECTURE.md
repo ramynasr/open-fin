@@ -2683,20 +2683,22 @@ pnpm e2e          # build once, then run Playwright with seeded scratch database
 - **Call every tool with `pnpm <script>` or `pnpm exec <tool>`, never with `npx` or `pnpm dlx`.** `pnpm exec`
   stops when a tool is not installed. The other two download and run whatever package has that name: `biome` on
   npm is not our linter, which is `@biomejs/biome`.
-- **Before a push**: typecheck, lint, `db:check` if the schema is touched, and only the unit tests and e2e specs of
-  what the change touches, once: `pnpm test goals`, `pnpm e2e goals.spec`. Playwright builds `dist/` itself. No full suite and no fresh clone.
+- **Before a push** run typecheck and lint. Add `db:check` for schema or migration changes. Run only
+  affected tests once, selecting files explicitly. For example, use `pnpm test:quick goals` and
+  `pnpm e2e goals.spec --project=desktop`. Choose the relevant device. Playwright builds `dist/` itself.
 - **After merging `main` into a branch**: typecheck and the touched tests. A merge without conflicts may still not
   compile, for example when one side moved a file that the other imports.
-- **On `main`, after every few merges**: all six gates, in a fresh clone. A green run gets the tag
-  `stable-YYYY-MM-DD-N`. A red one is fixed forward by the owner of the area, before other work, starting from
-  `git diff <last stable tag>..main`.
+- **After merging** use the CI result for the merged commit on `main` as full verification.
+  Only tag a green commit as `stable-YYYY-MM-DD-N`. Investigate failures with focused local
+  tests and `git diff <last stable tag>..main`. [Agent review rules](../CLAUDE.md) apply throughout the run.
 - **CI** runs all six on a PR and on `main`, in jobs beside each other (`.github/workflows/ci.yml`). The job `gates`
   passes when all of them did, and a PR is merged only then. Its machines can be five times slower
   than a fast desktop: a test that needs long there sets its own limit in its file.
 - On macOS, use the package scripts above. `scripts/check.sh` queues them and `pnpm routes` across all
-  checkouts under the same user. A kernel lock in the user's temporary directory releases automatically
-  on exit. Direct tool invocations bypass this queue. A nested step must call its underlying tool directly.
-- The first job in line samples CPU usage over one second and checks macOS memory pressure. It waits
+  checkouts under the same user. One job per checkout protects generated files and build outputs.
+  Up to two checkouts run at once. Locks in the user's temporary directory release on exit.
+  Direct tool invocations bypass this queue. A nested step must call its underlying tool directly.
+- Each admitted job samples CPU usage over one second and checks macOS memory pressure. It waits
   15 seconds between retries until at least 40% of CPU is idle and pressure is normal. Once started,
   the job runs at background priority with two Go and Rayon threads per pool. New load does not suspend it.
   Cancel a queued check with Ctrl-C.

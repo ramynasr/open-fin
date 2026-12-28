@@ -158,18 +158,20 @@ Read [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) first. Before the first `pnp
 | `pnpm build` | The web app for production |
 | `pnpm e2e` | Builds the app and runs browser tests. `pnpm e2e goals.spec` runs one file |
 
-On macOS these commands run one at a time across this user's checkouts, at background priority.
+On macOS up to two checks run at background priority per user, one per checkout.
 They wait for at least 40% idle CPU and normal memory pressure before starting. The defaults are
 two Vitest workers and one Playwright worker. See [Testing and gates](docs/ARCHITECTURE.md#testing-and-gates).
 
-Run all six checks with one build:
+During development, run typecheck, lint and the tests for the changed area. Include
+`pnpm db:check` for schema or migration changes. GitHub Actions runs the full suite on PRs
+and pushes to `main`. To reproduce all six checks locally with one build, run
 
 ```
 pnpm typecheck && pnpm lint && pnpm db:check && pnpm test:full
 ```
 
-**Stable versions.** The full gates run on `main` after every few merges, not for each one, so the latest commit
-can be broken for a while. A commit that passed all six gets a tag `stable-<date>-<n>`. To use the last one:
+**Stable versions.** Tags named `stable-<date>-<n>` mark commits that passed all six checks on
+`main`. To use the last one, run
 
 ```
 git fetch --tags && git switch --detach "$(git tag --list 'stable-*' --sort=-creatordate | head -n 1)"
