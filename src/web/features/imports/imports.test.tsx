@@ -1212,6 +1212,20 @@ describe('undoing', () => {
     await waitFor(() => expect(body(changes)).toEqual({ edited: 'remove', expect: 'edited 0' }));
   });
 
+  it.each([
+    [1, 5, '5 transactions will be removed. 1 balance from the file will be removed.'],
+    [0, 5, '5 transactions will be removed.'],
+    [0, 0, 'No transaction will be removed.'],
+  ])('says that %i balances go along with %i transactions', async (balances, removed, said) => {
+    const answer = { ...plan, removed, edited: 0, restored: 0, balances };
+    open(batch, ({ path, method }) =>
+      path.endsWith('/undo') && method === 'GET' ? answer : undefined,
+    );
+    fireEvent.click(await screen.findByRole('button', { name: 'Undo…' }));
+    const dialog = await screen.findByRole('alertdialog', { name: 'Undo march.csv?' });
+    expect(within(dialog).getByText(said)).toBeTruthy();
+  });
+
   it('still says what the records did not come to, which nobody may have seen before', async () => {
     const gap = { accountId: testId(1), date: '2026-03-16', balance: 507_873, ledger: 607_873 };
     open({ ...batch, source: 'folder', gaps: [gap] });

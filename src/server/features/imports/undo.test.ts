@@ -80,6 +80,9 @@ const corrections = async () => {
   ]);
 };
 
+/** How many balances the question before an undo says will go. */
+const balancesToGo = async (id: string) => (await call<UndoPlan>('GET', `/${id}/undo`)).balances;
+
 /** Everything an import can touch. */
 const tables: Table[] = [
   ...[transactions, transactionExternalIds, transactionTags, transfers, importTombstones],
@@ -434,6 +437,23 @@ describe('several imports of one account', () => {
       ['2026-02-28', 10_000],
       ['2026-03-31', 9500],
     ]);
+    await undo(one.id);
+    expect(balances()).toEqual([['2026-02-28', 10_000]]);
+  });
+
+  it('put back the balance of a sync that came between them, which then stays', async () => {
+    const synced = { accountId, date: '2026-03-31', balance: 9500, source: 'sync' } as const;
+    const one = await importFile(first);
+    saveAnchor(db, synced);
+    const two = await importFile(first);
+    const now = () => db.select().from(anchors).where(eq(anchors.date, synced.date)).all();
+    expect(now()).toMatchObject([{ source: 'import' }]);
+    expect(await balancesToGo(two.id)).toBe(1);
+    await undo(two.id);
+    expect(now()).toMatchObject([synced]);
+    expect(await balancesToGo(one.id)).toBe(0);
+    await undo(one.id);
+    expect(now()).toMatchObject([synced]);
   });
 
   it('can go in any order when none builds on another', async () => {
@@ -1013,7 +1033,9 @@ it('puts back the balance from before two statements for one account and day', a
     await commit(id);
     return id;
   };
-  await undo(await importBoth());
+  const both = await importBoth();
+  expect(await balancesToGo(both), 'one for the day').toBe(1);
+  await undo(both);
   expect(balances()).toEqual([]);
   saveAnchor(db, { accountId, date: day, balance: 5, source: 'import' });
   await undo(await importBoth());
@@ -1022,6 +1044,7 @@ it('puts back the balance from before two statements for one account and day', a
   const id = await importBoth();
   const imported = balances()[0]?.[1] as number;
   saveAnchor(db, { accountId, date: day, balance: imported, source: 'manual' });
+  expect(await balancesToGo(id)).toBe(0);
   await undo(id);
   expect(balances()).toEqual([[day, imported]]);
 });

@@ -564,6 +564,50 @@ describe('the balance of the bank', () => {
   });
 
   it.each([
+    ['the same', '89.00'],
+    ['another amount', '70.00'],
+  ])('stays when a file that gave %s for that day is undone', async (_name, balance) => {
+    const { connection, accountId } = await started(posted('T1', '2026-03-09', '-10.00'));
+    const files = importCalls(() => ({ app, accountId }));
+    const { id } = await files.importFile(
+      'Date,Description,Amount,Balance\n2026-03-09,SHOP,-5.00,95.00\n2026-03-10,SHOP,-6.00,89.00\n',
+    );
+    expect(anchors()[1]).toEqual({ date: '2026-03-10', balance: 8900, source: 'import' });
+    days(1);
+    Object.assign(bridge.set.accounts[0] ?? {}, { balance, 'balance-date': at('2026-03-11') });
+    await sync(connection);
+    const known = anchors();
+    expect(known[1]).toMatchObject({ balance: Number(balance) * 100, source: 'sync' });
+    expect(await files.call('GET', `/${id}/undo`)).toMatchObject({ balances: 0 });
+    await files.undo(id);
+    expect(anchors()).toEqual(known);
+  });
+
+  it('goes with the import of the sync that gave it', async () => {
+    const { accountId } = await started(posted('T1', '2026-03-09', '-10.00'));
+    expect(anchors()).toMatchObject([{ date: '2026-03-09', source: 'sync' }]);
+    const { call: ask, undo } = importCalls(() => ({ app, accountId }));
+    const id = batches()[0]?.id ?? '';
+    expect(await ask('GET', `/${id}/undo`)).toMatchObject({ balances: 1 });
+    await undo(id);
+    expect(anchors()).toEqual([]);
+  });
+
+  it('stays when an earlier sync is undone that gave another amount for that day', async () => {
+    const { connection, accountId } = await started(posted('T1', '2026-03-09', '-10.00'));
+    const { call: ask, undo } = importCalls(() => ({ app, accountId }));
+    Object.assign(bridge.set.accounts[0] ?? {}, { balance: '70.00' });
+    await sync(connection);
+    expect(batches(), 'the later one brings no rows').toHaveLength(1);
+    const known = [{ date: '2026-03-09', balance: 7000, source: 'sync' }];
+    expect(anchors()).toEqual(known);
+    const id = batches()[0]?.id ?? '';
+    expect(await ask('GET', `/${id}/undo`)).toMatchObject({ balances: 0 });
+    await undo(id);
+    expect(anchors()).toEqual(known);
+  });
+
+  it.each([
     ['corrects an amount', [posted('T1', '2026-03-08', '-12.50')], '997.50'],
     [
       'posts a row late under an older day',

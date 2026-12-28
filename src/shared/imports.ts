@@ -497,6 +497,7 @@ export interface UndoPlan {
   restored: number;
   /** Deleted ones that are deleted again. */
   deletedAgain: number;
+  /** Days whose balance is still that of the import. One that was given since stays. */
   balances: number;
   /**
    * What becomes of the saved way to read a file that this import taught something. Null when it stays

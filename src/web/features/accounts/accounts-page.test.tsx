@@ -706,6 +706,16 @@ describe('the page of an account', () => {
     ]);
     expect(items.map((item) => within(item).queryAllByRole('button').length)).toEqual([1, 0]);
   });
+
+  it('lets the keyboard reach the list, which can scroll without a button in it', async () => {
+    const corrections: BalanceCorrection[] = [
+      { id: testId(51), date: '2026-01-01', balance: 283_348, source: 'import' },
+    ];
+    open(() => ({ ...detail, corrections }), path);
+    const list = await screen.findByRole('list', { name: 'Balance corrections' });
+    expect(within(list).queryByRole('button')).toBeNull();
+    expect(list.tabIndex).toBe(0);
+  });
 });
 
 describe('how far an account is imported', () => {
