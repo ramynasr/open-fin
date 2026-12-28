@@ -163,7 +163,9 @@ it('keeps figures that could not be refreshed, says so until a refresh succeeds'
   expect(await screen.findByText('30.00')).toBeTruthy();
   await waitFor(() => expect(screen.queryByText(oldText)).toBeNull());
   expect(tryAgain()).toBeNull();
-  expect(document.activeElement, 'the button that had it is gone').toBe(screen.getByRole('main'));
+  await waitFor(() =>
+    expect(document.activeElement, 'the button that had it is gone').toBe(screen.getByRole('main')),
+  );
 });
 
 it('says it once for all that failed, and asks once for each', async () => {
